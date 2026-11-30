@@ -15,7 +15,12 @@ test("conversation can be given back only during an active takeover with an admi
         defineEventHandler: (handler: unknown) => handler,
         requireProjectAccess: () => ({project: {_id: "project"}}),
         getRouterParam: () => session._id,
-        useCollections: () => ({sessions: {findOne: () => session}, messages: collection, questions: {find: () => ({sort: () => ({toArray: () => []})})}}),
+        useCollections: () => ({
+            sessions: {findOne: () => session},
+            messages: collection,
+            questions: {find: () => ({sort: () => ({toArray: () => []})})},
+            uploads: {find: () => ({toArray: () => []})}
+        }),
         SESSION_SAFE_PROJECTION: {},
         sessionEnded: () => !!session.endedAt
     }

@@ -3,7 +3,7 @@
 import {inflateSync} from "node:zlib"
 import {unzipSync} from "fflate"
 import {DOMParser} from "linkedom"
-import {getDocumentProxy} from "unpdf"
+import {getResolvedPDFJS} from "unpdf"
 import type {UploadThreat} from "#shared/types"
 import {isBlockedUploadExtension, UPLOAD_IMAGE_EXTENSIONS, uploadExtension} from "../../shared/utils/uploads"
 import {DOCX_MIME, imageSize, PPTX_MIME, XLSX_MIME} from "./ingest/binary"
@@ -238,6 +238,11 @@ function relationshipElements(data: Uint8Array): any[] {
     }
 }
 
+/** A template target on the visitor's own machine: a drive-letter path or a local file URL (file:///C:\…, file:///Users/… or file://localhost/…). */
+function isLocalTemplateTarget(target: string): boolean {
+    return /^[a-z]:[\\/]/i.test(target) || /^file:\/{3}[a-z]:[\\/]/i.test(target) || /^file:\/{3}(?!\/)/i.test(target) || /^file:\/\/localhost\//i.test(target)
+}
+
 /** Macros, embedded objects, external templates and DDE commands of an Office file. */
 function officeThreat(files: Record<string, Uint8Array>): UploadThreat | undefined {
     for (const [name, data] of Object.entries(files)) {
@@ -249,7 +254,8 @@ function officeThreat(files: Record<string, Uint8Array>): UploadThreat | undefin
                 const type = (rel.getAttribute("Type") || "").toLowerCase()
                 const target = (rel.getAttribute("Target") || "").trim()
                 if (["oleobject", "frame", "subdocument", "package"].some((kind) => type.endsWith(`/relationships/${kind}`))) return "active_content"
-                if (type.endsWith("/relationships/attachedtemplate") && /^(?:https?|ftp|mhtml):/i.test(target)) return "active_content"
+                // Templates are fetched by Word: UNC paths and remote file URLs leak the user's credentials. Only local paths are fine.
+                if (type.endsWith("/relationships/attachedtemplate") && !isLocalTemplateTarget(target)) return "active_content"
             }
         }
         if (/^(word|xl|ppt)\/.*\.xml$/i.test(name)) {
@@ -298,11 +304,16 @@ async function scanPdf(b: Uint8Array): Promise<ScanResult> {
         }
     }
     let timer: ReturnType<typeof setTimeout> | undefined
+    let task: {destroy: () => Promise<void>} | undefined
     try {
         const timeout = new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error("timeout")), PDF_TIMEOUT_MS)
+            timer = setTimeout(() => {
+                // Actually cancel the parse: without destroy pdf.js keeps running after the race is lost
+                void task?.destroy().catch(() => {})
+                reject(new Error("timeout"))
+            }, PDF_TIMEOUT_MS)
         })
-        return await Promise.race([inspectPdf(b), timeout])
+        return await Promise.race([inspectPdf(b, (t) => (task = t)), timeout])
     } catch (err: any) {
         if (err?.name === "PasswordException") return {rejected: "Password protected files can't be checked and are not accepted"}
         return {rejected: "This PDF is damaged or not supported"}
@@ -311,10 +322,45 @@ async function scanPdf(b: Uint8Array): Promise<ScanResult> {
     }
 }
 
+// Cached like unpdf does it
+let wasmCompilable: boolean | undefined
+function canCompileWasm(): boolean {
+    if (wasmCompilable === undefined)
+        try {
+            new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))
+            wasmCompilable = true
+        } catch {
+            wasmCompilable = false
+        }
+    return wasmCompilable
+}
+
+/** The pdf.js loading task with the same options as unpdf's getDocumentProxy, so a timeout can cancel the parse while the document is still loading. */
+async function pdfLoadingTask(data: Uint8Array, options: Record<string, unknown>): Promise<any> {
+    const {getDocument} = await getResolvedPDFJS()
+    let nodeDefaults: Record<string, unknown> = {}
+    try {
+        const nodeProcess = globalThis.process as any
+        const {dirname, join} = nodeProcess.getBuiltinModule("node:path")
+        const {fileURLToPath} = nodeProcess.getBuiltinModule("node:url")
+        const pdfjsDir = dirname(fileURLToPath(import.meta.resolve("pdfjs-dist/package.json")))
+        nodeDefaults = {
+            useSystemFonts: false,
+            standardFontDataUrl: `${join(pdfjsDir, "standard_fonts")}/`,
+            cMapUrl: `${join(pdfjsDir, "cmaps")}/`,
+            cMapPacked: true,
+            wasmUrl: `${join(pdfjsDir, "wasm")}/`
+        }
+    } catch {}
+    return getDocument({data, useSystemFonts: true, useWasm: canCompileWasm(), ...nodeDefaults, ...options})
+}
+
 /** Scripts and attachments as the PDF parser sees them. */
-async function inspectPdf(b: Uint8Array): Promise<ScanResult> {
+async function inspectPdf(b: Uint8Array, onTask: (task: any) => void): Promise<ScanResult> {
     // pdf.js may detach the buffer it receives
-    const pdf: any = await getDocumentProxy(b.slice(), {maxImageSize: 16_777_216})
+    const task = await pdfLoadingTask(b.slice(), {maxImageSize: 16_777_216})
+    onTask(task)
+    const pdf: any = await task.promise
     try {
         if (await pdf.getJSActions()) return {malicious: "active_content"}
         const attachments = Object.values((await pdf.getAttachments()) ?? {}) as Array<{filename?: string; content?: Uint8Array}>
@@ -323,7 +369,7 @@ async function inspectPdf(b: Uint8Array): Promise<ScanResult> {
         }
         return {kind: "pdf", mime: "application/pdf"}
     } finally {
-        await pdf.loadingTask.destroy().catch(() => {})
+        await task.destroy().catch(() => {})
     }
 }
 

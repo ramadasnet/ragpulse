@@ -8,6 +8,21 @@ const UPLOAD_FIELDS = ["uploadsEnabled", "uploadPreset", "uploadExtensions", "up
 
 const MAX_INDEX_DIMENSIONS = 8192
 
+/** Retained files keep their original endpoint and bucket: new credentials must still be able to read and delete them there. */
+async function assertRetainedUploadsAccessible(candidate: AppSettings) {
+    const {uploads} = await useCollections()
+    const rows = await uploads.aggregate<{_id: {endpoint?: string; bucket?: string}}>([{$match: {storage: "r2", discardedAt: {$exists: false}}}, {$group: {_id: {endpoint: "$endpoint", bucket: "$bucket"}}}]).toArray()
+    for (const target of rows.map((r) => r._id)) {
+        if (!target.endpoint || !target.bucket) continue
+        if (uploadBucketConfigured(candidate) && target.endpoint === candidate.uploadR2Endpoint && target.bucket === candidate.uploadR2Bucket) continue
+        try {
+            await testUploadBucket(candidate, target)
+        } catch {
+            throw createError({statusCode: 400, statusMessage: `Files already uploaded are still stored in the bucket "${target.bucket}". Use credentials with access to that bucket, or wait until those files are deleted.`})
+        }
+    }
+}
+
 export default defineEventHandler(async (event) => {
     const admin = await requireAdmin(event)
     const input = await readZodBody(event, settingsPatchSchema)
@@ -34,10 +49,12 @@ export default defineEventHandler(async (event) => {
 
     const candidate: AppSettings = {...current, ...patch}
     if (candidate.uploadsEnabled && candidate.uploadPreset === "custom" && !candidate.uploadExtensions.length) throw createError({statusCode: 400, statusMessage: "Enter at least one allowed extension"})
-    if (BUCKET_FIELDS.some((key) => candidate[key] !== current[key]) && BUCKET_FIELDS.some((key) => candidate[key])) {
+    const bucketChanged = BUCKET_FIELDS.some((key) => candidate[key] !== current[key])
+    if (bucketChanged && BUCKET_FIELDS.some((key) => candidate[key])) {
         if (!uploadBucketConfigured(candidate)) throw createError({statusCode: 400, statusMessage: "The bucket needs an endpoint, a bucket name, an access key ID and a secret access key"})
         await testUploadBucket(candidate)
     }
+    if (bucketChanged) await assertRetainedUploadsAccessible(candidate)
     // A picked model must belong to an enabled provider
     assertGlobalModelProviders(current, {...candidate, embeddingModel: input.embeddingModel ?? candidate.embeddingModel})
 

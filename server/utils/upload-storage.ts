@@ -91,8 +91,8 @@ export async function sweepTempUploads(): Promise<number> {
 }
 
 /** Writes, reads and deletes a test object. Throws a 400 when the bucket doesn't work. */
-export async function testUploadBucket(s: BucketSettings): Promise<void> {
-    const client = r2Client(s)
+export async function testUploadBucket(s: BucketSettings, target?: Pick<Upload, "endpoint" | "bucket">): Promise<void> {
+    const client = r2Client(s, target)
     const key = `ragpulse-uploads/test-${newId()}`
     try {
         await client.write(key, "RAGPulse bucket check")

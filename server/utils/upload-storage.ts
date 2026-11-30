@@ -41,15 +41,31 @@ export function uploadTarget(s: BucketSettings): Pick<Upload, "storage" | "endpo
     return uploadBucketConfigured(s) ? {storage: "r2", endpoint: s.uploadR2Endpoint, bucket: s.uploadR2Bucket} : {storage: "temp"}
 }
 
+/** A store that hangs beyond this fails instead: an upload never stays incomplete past its cleanup grace because of one stuck write */
+const STORE_TIMEOUT_MS = 120_000
+
 export async function storeUpload(upload: Upload, bytes: Uint8Array): Promise<void> {
-    if (upload.storage === "r2") {
-        // Never served with the visitor's content type
-        await r2Client(await getAppSettings(), upload).write(r2Key(upload), bytes, {type: "application/octet-stream"})
-        return
+    const store = async () => {
+        if (upload.storage === "r2") {
+            // Never served with the visitor's content type
+            await r2Client(await getAppSettings(), upload).write(r2Key(upload), bytes, {type: "application/octet-stream"})
+            return
+        }
+        await mkdir(uploadsDir(), {recursive: true, mode: 0o700})
+        // Not readable by other users of the machine, not executable, never overwrites
+        await writeFile(tempPath(upload._id), bytes, {mode: 0o600, flag: "wx"})
     }
-    await mkdir(uploadsDir(), {recursive: true, mode: 0o700})
-    // Not readable by other users of the machine, not executable, never overwrites
-    await writeFile(tempPath(upload._id), bytes, {mode: 0o600, flag: "wx"})
+    let timeout: ReturnType<typeof setTimeout>
+    try {
+        await Promise.race([
+            store(),
+            new Promise<never>((_, reject) => {
+                timeout = setTimeout(() => reject(new Error("Storing the upload timed out")), STORE_TIMEOUT_MS)
+            })
+        ])
+    } finally {
+        clearTimeout(timeout!)
+    }
 }
 
 /** The stored file, null when it isn't on this machine (temp folder) or no longer exists. */

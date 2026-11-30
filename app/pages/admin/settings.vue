@@ -332,16 +332,20 @@ async function save() {
                     humanTakeoverWaitMinutes: Number(f.humanTakeoverWaitMinutes),
                     chatAutoCloseDays: Number(f.chatAutoCloseDays),
                     uploadsEnabled: f.uploadsEnabled,
-                    uploadPreset: f.uploadPreset,
-                    uploadExtensions: parseUploadExtensions(f.uploadExtensionsText),
-                    uploadMaxMb: Number(f.uploadMaxMb),
-                    uploadMaxFiles: Number(f.uploadMaxFiles),
-                    uploadDiscard: f.uploadDiscard,
-                    uploadDiscardDays: Number(f.uploadDiscardDays),
-                    uploadR2Endpoint: f.uploadR2Endpoint.trim(),
-                    uploadR2Bucket: f.uploadR2Bucket.trim(),
-                    uploadR2AccessKeyId: f.uploadR2AccessKeyId.trim(),
-                    ...(f.uploadR2SecretAccessKey.trim() ? {uploadR2SecretAccessKey: f.uploadR2SecretAccessKey.trim()} : {})
+                    ...(f.uploadsEnabled
+                        ? {
+                              uploadPreset: f.uploadPreset,
+                              ...(f.uploadPreset === "custom" ? {uploadExtensions: parseUploadExtensions(f.uploadExtensionsText)} : {}),
+                              uploadMaxMb: Number(f.uploadMaxMb),
+                              uploadMaxFiles: Number(f.uploadMaxFiles),
+                              uploadDiscard: f.uploadDiscard,
+                              ...(f.uploadDiscard === "days" ? {uploadDiscardDays: Number(f.uploadDiscardDays)} : {}),
+                              uploadR2Endpoint: f.uploadR2Endpoint.trim(),
+                              uploadR2Bucket: f.uploadR2Bucket.trim(),
+                              uploadR2AccessKeyId: f.uploadR2AccessKeyId.trim(),
+                              ...(f.uploadR2SecretAccessKey.trim() ? {uploadR2SecretAccessKey: f.uploadR2SecretAccessKey.trim()} : {})
+                          }
+                        : {})
                 }
             }),
         embeddingChanged.value ? "Settings saved — re-indexing started" : "Settings saved"
@@ -368,7 +372,7 @@ async function removeBucket() {
         f.uploadR2AccessKeyId = ""
         f.uploadR2SecretAccessKey = ""
     }
-    original.value = JSON.stringify(f)
+    original.value = JSON.stringify(toForm(saved.settings))
 }
 
 onBeforeRouteLeave(async () => {

@@ -89,11 +89,13 @@ const presetHint = computed(() => {
                 <UiInput v-if="form.uploadDiscard === 'days'" v-model.number="form.uploadDiscardDays" type="number" :min="1" :max="UPLOAD_DISCARD_MAX_DAYS" label="Delete after (days)" :error="errors.uploadDiscardDays" />
                 <div class="bucket">
                     <p class="small strong">Cloudflare R2 bucket</p>
-                    <p class="tiny dim">Without a bucket, files are stored in the temp folder of the server that received them. With separate admin and chat servers, the team can only download files from a bucket.</p>
-                    <UiInput v-model="form.uploadR2Endpoint" label="S3 API endpoint" optional inputmode="url" autocomplete="off" placeholder="https://ACCOUNT-ID.r2.cloudflarestorage.com" />
-                    <UiInput v-model="form.uploadR2Bucket" label="Bucket name" optional autocomplete="off" />
-                    <UiInput v-model="form.uploadR2AccessKeyId" label="Access key ID" optional autocomplete="off" />
-                    <UiInput v-model="form.uploadR2SecretAccessKey" secret label="Secret access key" optional :placeholder="settings.hasUploadR2SecretAccessKey ? 'Saved, leave empty to keep' : ''" hint="The bucket is tested when it is saved.">
+                    <p class="tiny dim">
+                        Optional. Fill in all four fields to use a bucket. Without a bucket, files are stored in the temp folder of the server that received them. With separate admin and chat servers, the team can only download files from a bucket.
+                    </p>
+                    <UiInput v-model="form.uploadR2Endpoint" label="S3 API endpoint" inputmode="url" autocomplete="off" placeholder="https://ACCOUNT-ID.r2.cloudflarestorage.com" />
+                    <UiInput v-model="form.uploadR2Bucket" label="Bucket name" autocomplete="off" />
+                    <UiInput v-model="form.uploadR2AccessKeyId" label="Access key ID" autocomplete="off" />
+                    <UiInput v-model="form.uploadR2SecretAccessKey" secret label="Secret access key" :placeholder="settings.hasUploadR2SecretAccessKey ? 'Saved, leave empty to keep' : ''" hint="The bucket is tested when it is saved.">
                         <template v-if="settings.uploadR2Endpoint || settings.uploadR2Bucket" #aside>
                             <button type="button" class="link-btn tiny" @click="emit('removeBucket')">Remove bucket</button>
                         </template>

@@ -2,6 +2,7 @@
 import {AlertTriangle, ArrowLeft, Bot, Check, CircleCheck, FileText, Headset, LogOut, Paperclip, Send, ShieldAlert, UserRound} from "lucide-vue-next"
 import type {ChatMessage, ChatSession, Question} from "#shared/types"
 import {UPLOAD_THREAT_LABELS} from "#shared/types"
+import {attachmentsText} from "#shared/utils/uploads"
 
 interface Detail {
     session: Omit<ChatSession, "tokenHash" | "ipHash">
@@ -193,6 +194,11 @@ function uploadDiscarded(uploadId: string) {
     return !!data.value?.discardedUploads?.includes(uploadId)
 }
 
+/** File-only messages carry the file names as their content: the chips already show them. */
+function visibleText(m: ChatMessage): string {
+    return m.attachments?.length && m.content === attachmentsText(m.attachments) ? "" : m.content
+}
+
 /** Shows a day separator when the date changes between messages. */
 function dayLabel(i: number): string | null {
     const list = data.value?.messages ?? []
@@ -250,8 +256,8 @@ function dayLabel(i: number): string | null {
                                     <span>· {{ time(m.createdAt) }}</span>
                                     <span v-if="m.latencyMs" :title="m.model">· {{ (m.latencyMs / 1000).toFixed(1) }}s</span>
                                 </div>
-                                <div class="bubble">
-                                    <p v-if="m.role === 'user'" class="pre-wrap">{{ m.content }}</p>
+                                <div v-if="m.role !== 'user' || visibleText(m)" class="bubble">
+                                    <p v-if="m.role === 'user'" class="pre-wrap">{{ visibleText(m) }}</p>
                                     <AdminMarkdownContent v-else :content="m.content" />
                                 </div>
                                 <div v-if="m.sources?.length" class="chips">

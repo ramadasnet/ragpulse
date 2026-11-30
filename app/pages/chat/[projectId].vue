@@ -519,12 +519,12 @@ async function send(content: string) {
             showBanner(data?.statusMessage || data?.message || `Request failed (${res.status})`)
             return
         }
+        // The message is committed even when the stream drops now: clear the sent chips at once (chips added after Send stay)
+        const sent = new Set(ready.map((c) => c.id))
+        chips.value = chips.value.filter((c) => !sent.has(c.id))
         await readSse(res.body, (name, data) => {
             if (name === "meta") {
                 user._id = data.userMessageId
-                // The files were committed with the message: their chips are gone (chips added after Send stay)
-                const sent = new Set(ready.map((c) => c.id))
-                chips.value = chips.value.filter((c) => !sent.has(c.id))
                 if (session.value) session.value.userMessageCount++
             } else if (name === "delta") {
                 showBot()

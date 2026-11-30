@@ -158,6 +158,8 @@ async function ensureIndexes(c: Collections) {
         c.uploads.createIndex({discardedAt: 1, createdAt: 1}),
         // Failed deletions are retried after uploads that never failed
         c.uploads.createIndex({discardFailedAt: 1, createdAt: 1}),
+        // Uploads of deleted conversations, cleaned up every minute
+        c.uploads.createIndex({orphanedAt: 1}, {partialFilterExpression: {orphanedAt: {$exists: true}}}),
         // Refreshed on every sync that still uses the entry
         c.extractions.createIndex({usedAt: 1}, {expireAfterSeconds: 90 * 24 * 3600})
     ])

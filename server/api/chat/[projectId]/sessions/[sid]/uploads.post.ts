@@ -85,9 +85,12 @@ export default defineEventHandler(async (event) => {
             logger.error("Chat.upload", `Upload failed for session ${session._id}`, err)
             return {status: "rejected", message: err?.statusCode === 409 ? "This conversation has ended" : "The file could not be checked right now, please try again later"}
         } finally {
-            activeUploads.delete(session._id)
-            // Only files the AI really processed count
-            if (reserved && !processed) await releaseReservation(session).catch((err) => logger.warn("Chat.upload", `Upload count of session ${session._id} not released`, err))
+            try {
+                // Only files the AI really processed count
+                if (reserved && !processed) await releaseReservation(session).catch((err) => logger.warn("Chat.upload", `Upload count of session ${session._id} not released`, err))
+            } finally {
+                activeUploads.delete(session._id)
+            }
         }
     }
 

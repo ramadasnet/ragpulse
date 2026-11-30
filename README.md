@@ -130,6 +130,9 @@ All settings are environment variables, see [`.env.example`](.env.example). Both
 | `NUXT_SYNC_HISTORY_DAYS`                                                             | Days sync runs are kept in each source's history (default 30, max 365). Change it on **Global Settings** instead (see below)                                                             |
 | `NUXT_ANSWER_EMAIL_DELAY_MINUTES`                                                    | Minutes before an answer is emailed to a visitor who isn't in the chat (default 10, max 1440). Change it on **Global Settings** instead                                                  |
 | `NUXT_HUMAN_TAKEOVER_WAIT_MINUTES`                                                   | Minutes an escalated chat waits for a human to take over before telling the visitor the answer comes by email (default 5, max 1440). Change it on **Global Settings** instead            |
+| `NUXT_UPLOADS_DIR`                                                                   | Folder for visitor uploads (default: one per database in the system temp directory). Only used while no Cloudflare R2 bucket is configured on **Global Settings**                        |
+| `NUXT_UPLOADS_R2_ENDPOINT` / `NUXT_UPLOADS_R2_BUCKET`                                | Cloudflare R2 bucket for visitor uploads: the S3 API endpoint of the account and the bucket name. Change them on **Global Settings** instead (see below)                                 |
+| `NUXT_UPLOADS_R2_ACCESS_KEY_ID` / `NUXT_UPLOADS_R2_SECRET_ACCESS_KEY`                | R2 API token of the uploads bucket. Change it on **Global Settings** instead (see below)                                                                                                 |
 | `RAGPULSE_LOG_LEVEL`                                                                 | Minimum log level: `debug`, `info`, `warn` or `error` (default `info`)                                                                                                                   |
 | `RAGPULSE_LOG_JSON`                                                                  | One JSON line per log entry for log collectors (default enabled in production, disabled in development)                                                                                  |
 | `RAGPULSE_ALLOW_PRIVATE_URLS`                                                        | Allow source, branding, AI-provider and webhook URLs at private/internal addresses (intranet installs, local inference). Keep unset otherwise                                            |
@@ -292,6 +295,24 @@ questions only records the answer (FAQ, email) without posting it to the chat. E
 Each answered question has exactly one FAQ entry: learning skips everything up to the conversation's last answered question, and
 answering a question of an already finished conversation reuses the entry learned from it.
 Conversations without activity for 180 days (`NUXT_CHAT_SESSION_RETENTION_DAYS`) are deleted automatically by the scheduler.
+
+### Chat file uploads
+
+Visitors can attach files to their messages once **Global Settings → Chat file uploads** allows it. The **Allowed file types**
+preset picks what can be uploaded: images, images and documents, everything, a custom list of extensions, or none. Extensions of
+programs, scripts and other files that can run code are never accepted, not even by "everything" or a custom list. Every file is
+checked before it is stored: its real type is sniffed from its content, executables, active content (macros, PDF JavaScript,
+scripts hidden in images), dangerous archives, malware signatures, deceptive file names and instructions hidden in the text are
+rejected or block the conversation's uploads entirely, and text read from the file is additionally screened by an AI guard
+before the assistant may see it. File contents are shown to the assistant as untrusted data, delimited by a random marker.
+
+The assistant reads up to a configurable number of files per conversation (default 3); further files are kept for the team and
+the chat is escalated. Files are stored in the Cloudflare R2 bucket when one is configured, otherwise in the temp folder of the
+server that received them (`NUXT_UPLOADS_DIR`, or a per-database folder in the system temp directory). The temp folder is local
+to each instance: in split admin/chat deployments the team can only download files from a bucket, so configure one there.
+Uploaded files are deleted when the conversation ends, after a number of days, or never (**Delete uploaded files**), and always
+when the conversation is deleted. The team downloads files from the conversation page; discarded files keep their name but can
+no longer be downloaded.
 
 ### Admin Dashboard
 

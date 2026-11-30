@@ -1,4 +1,5 @@
 import {afterEach, describe, expect, mock, test} from "bun:test"
+import {deflateSync} from "node:zlib"
 import {strToU8, zipSync} from "fflate"
 
 mock.module("#shared/types", () => import("../shared/types/index.ts"))
@@ -12,7 +13,7 @@ import type {UploadedTexts} from "../server/utils/rag"
 
 // Server modules resolve `#shared` at runtime, so they are imported after the mocks above
 const {parseGuardReply, discardDueUploads} = await import("../server/utils/uploads")
-const {toLlmHistory} = await import("../server/utils/rag")
+const {toLlmHistory, loadUploadedTexts} = await import("../server/utils/rag")
 const {settingsPatchSchema} = await import("../server/utils/settings")
 
 // ---------- shared utils ----------
@@ -36,7 +37,7 @@ describe("uploadExtensionIssue", () => {
         expect(uploadExtensionIssue("pdf")).toBeNull()
     })
     test("rejects script and phishing types", () => {
-        for (const ext of ["py", "php", "applescript", "one", "library-ms", "appref-ms", "searchconnector-ms", "msh", "vsto", "accde"]) {
+        for (const ext of ["py", "php", "applescript", "one", "library-ms", "appref-ms", "searchconnector-ms", "msh", "vsto", "accde", "bash", "cjs", "aspx", "jsp", "cgi", "htc", "msu", "application"]) {
             expect(uploadExtensionIssue(ext)).toBeTruthy()
         }
     })
@@ -139,7 +140,7 @@ describe("hasHiddenInstructions", () => {
     })
 })
 
-/** Minimal PNG: signature, IHDR length/type and a small size at the right offsets. */
+/** Minimal PNG: signature and width/height at the IHDR offsets, everything else zero. */
 function png(width = 4, height = 4): Uint8Array {
     const b = new Uint8Array(33)
     b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
@@ -177,13 +178,11 @@ describe("scanUpload", () => {
         const archive = zipSync({"a.txt": strToU8("hello")})
         expect(await scanUpload("files.zip", archive)).toMatchObject({kind: "other"})
     })
-    const docx = (relationship: string) =>
+    const docx = (relationship: string, documentXml?: string) =>
         zipSync({
             "[Content_Types].xml": strToU8(`<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>`),
-            "word/document.xml": strToU8(`<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>`),
-            "word/_rels/document.xml.rels": strToU8(
-                `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relationship}</Relationships>`
-            )
+            "word/document.xml": strToU8(documentXml ?? `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>`),
+            "word/_rels/document.xml.rels": strToU8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relationship}</Relationships>`)
         })
     const template = (target: string, mode: string | null = "External") =>
         `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate" Target="${target}"${mode === null ? "" : ` TargetMode="${mode}"`}/>`
@@ -201,6 +200,19 @@ describe("scanUpload", () => {
         for (const target of ["file:///C:\\Users\\a\\Templates\\t.dotx", "C:\\Users\\a\\Templates\\t.dotx", "file:///Users/a/t.dotx", "file://localhost/Users/a/t.dotx"]) {
             expect(await scanUpload("a.docx", docx(template(target)))).toMatchObject({kind: "office"})
         }
+    })
+    test("DDE field codes hidden behind character references are active content", async () => {
+        const rel = `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="document.xml"/>`
+        const doc = (instr: string) => docx(rel, `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:instrText>${instr}</w:instrText></w:r></w:p></w:body></w:document>`)
+        expect(await scanUpload("a.docx", doc("D&#68;E c:\\windows\\system32\\cmd.exe"))).toEqual({malicious: "active_content"})
+        expect(await scanUpload("a.docx", doc("&#x44;DE c:\\windows\\system32\\cmd.exe"))).toEqual({malicious: "active_content"})
+        expect(await scanUpload("a.docx", doc("SUM(1,2)"))).toMatchObject({kind: "office"})
+    })
+    test("EICAR past the first 200 bytes of a zip entry is malware", async () => {
+        const eicar = "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!"
+        // Compressed, so only the inflated entry data can carry the signature
+        const archive = zipSync({"notes.txt": strToU8("a".repeat(300) + eicar)}, {level: 9})
+        expect(await scanUpload("files.zip", archive)).toEqual({malicious: "malware"})
     })
     test("a zip with a patched entries-on-this-disk count is rejected", async () => {
         const patch = (b: Uint8Array) => {
@@ -221,6 +233,16 @@ describe("scanUpload", () => {
     test("a PDF with JavaScript or OpenAction is active content", async () => {
         const pdf = strToU8("%PDF-1.4\n1 0 obj<</OpenAction<</JavaScript(app.alert)>>>>endobj")
         expect(await scanUpload("doc.pdf", pdf)).toEqual({malicious: "active_content"})
+    })
+    test("a PDF whose object stream inflates past the budget is rejected", async () => {
+        const payload = deflateSync(new Uint8Array(11 * 1024 * 1024))
+        const head = strToU8("%PDF-1.4\n1 0 obj<</Type/ObjStm/N 1/First 4>>stream\n")
+        const tail = strToU8("\nendstream\nendobj")
+        const pdf = new Uint8Array(head.length + payload.length + tail.length)
+        pdf.set(head)
+        pdf.set(payload, head.length)
+        pdf.set(tail, head.length + payload.length)
+        expect(await scanUpload("doc.pdf", pdf)).toEqual({rejected: "This PDF is too complex to be checked"})
     })
     test("plain UTF-8 text is text", async () => {
         expect(await scanUpload("notes.txt", strToU8("Hello there, general notes."))).toMatchObject({kind: "text", text: "Hello there, general notes."})
@@ -267,11 +289,35 @@ describe("toLlmHistory with uploads", () => {
     })
     test("files without text are only named", () => {
         const [m] = toLlmHistory([message([{uploadId: "u2", name: "a.bin", mime: "x", size: 5}])], uploaded)
-        expect(m!.content).toContain("(you can't read this file)")
+        expect(m!.content).toContain("(the content of this file is not available)")
     })
     test("no change without uploaded texts", () => {
         const [m] = toLlmHistory([message([{uploadId: "u1", name: "a.txt", mime: "text/plain", size: 5}])])
         expect(m!.content).toBe("Look at this")
+    })
+})
+
+describe("loadUploadedTexts", () => {
+    const msg = (id: string, uploadId: string): any => ({_id: id, sessionId: "s", role: "user", content: "", attachments: [{uploadId, name: "a.txt", mime: "text/plain", size: 5}], createdAt: new Date()})
+
+    test("an older file drops out when the newest ones fill the budget", async () => {
+        const uploads = [
+            {_id: "u1", sessionId: "s", text: "x".repeat(5000)},
+            {_id: "u2", sessionId: "s", text: "x".repeat(10000)},
+            {_id: "u3", sessionId: "s", text: "x".repeat(13000)}
+        ]
+        const db = fakeUploadsDb(uploads, [])
+        Object.assign(globals, {useCollections: async () => db})
+        const result = await loadUploadedTexts([msg("m1", "u1"), msg("m2", "u2"), msg("m3", "u3")])
+        // u3 + u2 = 23000 chars fit, the oldest u1 would pass 24000
+        expect([...result!.texts.keys()].sort()).toEqual(["u2", "u3"])
+    })
+
+    test("files without text are never in the map", async () => {
+        const db = fakeUploadsDb([{_id: "u1", sessionId: "s"}], [])
+        Object.assign(globals, {useCollections: async () => db})
+        const result = await loadUploadedTexts([msg("m1", "u1")])
+        expect(result!.texts.size).toBe(0)
     })
 })
 

@@ -269,6 +269,7 @@ export async function discardDueUploads(now = new Date()): Promise<number> {
     }
     const list = await uploads
         .find({...kept, $or: due})
+        .sort({discardFailedAt: 1, createdAt: 1})
         .limit(DISCARD_BATCH)
         .toArray()
     let discarded = 0
@@ -279,8 +280,9 @@ export async function discardDueUploads(now = new Date()): Promise<number> {
             await uploads.updateOne({_id: upload._id}, {$set: {discardedAt: now}, $unset: {text: ""}})
             discarded++
         } catch (err) {
-            // Kept for the next run
+            // Kept for a later run, after uploads that never failed
             failed = err
+            await uploads.updateOne({_id: upload._id}, {$set: {discardFailedAt: now}}).catch(() => {})
         }
     }
     if (failed) logger.warn("Uploads.discard", `${list.length - discarded} upload(s) could not be deleted`, failed)

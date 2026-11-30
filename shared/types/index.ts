@@ -274,6 +274,8 @@ export interface Upload {
     /** The conversation or project was deleted: the file is deleted regardless of the discard setting */
     orphanedAt?: Date
     discardedAt?: Date
+    /** Last failed attempt to delete the stored file: retried after uploads that never failed */
+    discardFailedAt?: Date
     createdAt: Date
 }
 

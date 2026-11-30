@@ -156,6 +156,8 @@ async function ensureIndexes(c: Collections) {
         c.uploads.createIndex({projectId: 1}),
         // Discarding uploads: discarded ones only keep their metadata
         c.uploads.createIndex({discardedAt: 1, createdAt: 1}),
+        // Failed deletions are retried after uploads that never failed
+        c.uploads.createIndex({discardFailedAt: 1, createdAt: 1}),
         // Refreshed on every sync that still uses the entry
         c.extractions.createIndex({usedAt: 1}, {expireAfterSeconds: 90 * 24 * 3600})
     ])

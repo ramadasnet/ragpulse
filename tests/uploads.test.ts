@@ -281,10 +281,26 @@ function fakeUploadsDb(uploads: any[], sessions: any[]) {
         uploads: {
             docs: uploads,
             distinct: async (_field: string, filter: any) => [...new Set(uploads.filter((u) => match(u, filter)).map((u) => u.sessionId))],
-            find: (filter: any, _opts?: any) => ({
-                toArray: async () => uploads.filter((u) => match(u, filter)),
-                limit: (n: number) => ({toArray: async () => uploads.filter((u) => match(u, filter)).slice(0, n)})
-            }),
+            find: (filter: any, _opts?: any) => {
+                const sorted = (list: any[], spec: any) =>
+                    [...list].sort((a, b) => {
+                        for (const [key, dir] of Object.entries(spec)) {
+                            const av = a[key] ?? null
+                            const bv = b[key] ?? null
+                            if (av === bv) continue
+                            if (av === null) return -(dir as number)
+                            if (bv === null) return dir as number
+                            return av < bv ? -(dir as number) : (dir as number)
+                        }
+                        return 0
+                    })
+                const chain = (list: any[]): any => ({
+                    sort: (spec: any) => chain(sorted(list, spec)),
+                    limit: (n: number) => chain(list.slice(0, n)),
+                    toArray: async () => list
+                })
+                return chain(uploads.filter((u) => match(u, filter)))
+            },
             updateOne: async (filter: any, update: any) => {
                 const doc = uploads.find((u) => u._id === filter._id)
                 if (!doc) return {modifiedCount: 0}

@@ -1,6 +1,6 @@
 // Where uploaded files are kept: the Cloudflare R2 bucket of the Global Settings, or a temp folder of this machine.
 import {createHash} from "node:crypto"
-import {mkdir, readdir, readFile, rm, stat, writeFile} from "node:fs/promises"
+import {mkdir, readdir, readFile, rename, rm, stat, writeFile} from "node:fs/promises"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
 import type {AppSettings, Upload} from "#shared/types"
@@ -86,8 +86,19 @@ export async function deleteStoredUpload(upload: Upload): Promise<void> {
     else await rm(tempPath(upload._id), {force: true})
 }
 
+/** Files a custom NUXT_UPLOADS_DIR holds directly (stored before the per-database subfolder existed) are moved into the subfolder, or they would be unreachable. */
+async function migrateLegacyTempUploads(): Promise<void> {
+    const custom = String(useRuntimeConfig().uploads?.dir || "").trim()
+    if (!custom) return
+    const legacy = (await readdir(custom).catch(() => [] as string[])).filter((n) => TEMP_FILE_RE.test(n))
+    if (!legacy.length) return
+    await mkdir(uploadsDir(), {recursive: true, mode: 0o700})
+    for (const name of legacy) await rename(join(custom, name), join(uploadsDir(), name)).catch(() => {})
+}
+
 /** Deletes the files in this machine's temp folder that were discarded or whose record is gone. */
 export async function sweepTempUploads(): Promise<number> {
+    await migrateLegacyTempUploads()
     const names = await readdir(uploadsDir()).catch(() => [] as string[])
     const ids = names.map((n) => TEMP_FILE_RE.exec(n)?.[1]).filter((id): id is string => !!id)
     if (!ids.length) return 0

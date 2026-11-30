@@ -15,6 +15,7 @@ import type {UploadedTexts} from "../server/utils/rag"
 const {parseGuardReply, discardDueUploads} = await import("../server/utils/uploads")
 const {toLlmHistory, loadUploadedTexts} = await import("../server/utils/rag")
 const {settingsPatchSchema} = await import("../server/utils/settings")
+const {sweepTempUploads} = await import("../server/utils/upload-storage")
 
 // ---------- shared utils ----------
 
@@ -341,7 +342,7 @@ describe("settingsPatchSchema", () => {
 // ---------- discardDueUploads ----------
 
 const globals = globalThis as typeof globalThis & Record<string, unknown>
-const stubbed = ["useCollections", "getAppSettings", "deleteStoredUpload"] as const
+const stubbed = ["useCollections", "getAppSettings", "deleteStoredUpload", "useRuntimeConfig"] as const
 const originalDescriptors = new Map(stubbed.map((name) => [name, Object.getOwnPropertyDescriptor(globals, name)]))
 
 afterEach(() => {
@@ -495,5 +496,35 @@ describe("discardDueUploads", () => {
         expect(db.uploads.docs.some((u) => u._id === "u-orphan")).toBe(false)
         expect(db.uploads.docs.some((u) => u._id === "u-orphan-done")).toBe(false)
         expect(db.uploads.docs.find((u) => u._id === "u-active").discardedAt).toBeUndefined()
+    })
+})
+
+// ---------- sweepTempUploads ----------
+
+describe("sweepTempUploads", () => {
+    test("legacy files stored directly in a custom uploads dir are moved into the per-database subfolder", async () => {
+        const {mkdtemp, writeFile, readdir, stat} = await import("node:fs/promises")
+        const {tmpdir} = await import("node:os")
+        const {join} = await import("node:path")
+        const {createHash} = await import("node:crypto")
+        const root = await mkdtemp(join(tmpdir(), "ragpulse-sweep-test-"))
+        const mongodbUri = "mongodb://localhost/sweep-test"
+        const sub = join(root, `ragpulse-uploads-${createHash("sha256").update(mongodbUri).digest("hex").slice(0, 12)}`)
+        // An active record whose file was stored before the subfolder existed, and a file of another program
+        await writeFile(join(root, "abcdefghijklmnop.upload"), "legacy")
+        await writeFile(join(root, "other-program.txt"), "untouched")
+        Object.assign(globals, {
+            useRuntimeConfig: () => ({uploads: {dir: root}, mongodbUri}),
+            useCollections: async () => ({
+                uploads: {
+                    find: () => ({toArray: async () => [{_id: "abcdefghijklmnop"}]})
+                }
+            })
+        })
+        expect(await sweepTempUploads()).toBe(0)
+        // Migrated into the subfolder and kept (its record is active), files of other programs untouched
+        expect((await readdir(root)).sort()).toEqual(["other-program.txt", sub.split("/").pop()].sort())
+        expect(await readdir(sub)).toEqual(["abcdefghijklmnop.upload"])
+        expect(await stat(join(sub, "abcdefghijklmnop.upload")).then((s) => s.isFile())).toBe(true)
     })
 })

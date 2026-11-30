@@ -266,8 +266,10 @@ export async function discardDueUploads(now = new Date()): Promise<number> {
     // Never marked ready: the server restarted between the insert and the store, the file is incomplete
     due.push({ready: {$exists: false}, createdAt: {$lt: new Date(now.getTime() - INCOMPLETE_UPLOAD_GRACE_MS)}})
     if (uploadDiscard === "days") due.push({createdAt: {$lt: new Date(now.getTime() - uploadDiscardDays * 24 * 3600 * 1000)}})
-    // Uploads can outlive their conversation (inserted after the purge marked the existing ones): missing sessions are due in every mode
-    const open = await uploads.distinct("sessionId", kept)
+    // Uploads can outlive their conversation (inserted after the purge marked the existing ones): missing sessions are due in every mode.
+    // Only uploads past the grace of an incomplete store are scanned: a fresh upload never triggers the scan, anything missed is caught on a later run
+    const settled = {...kept, createdAt: {$lt: new Date(now.getTime() - INCOMPLETE_UPLOAD_GRACE_MS)}}
+    const open = await uploads.distinct("sessionId", settled)
     const found = open.length ? await sessions.find({_id: {$in: open}}, {projection: {_id: 1, endedAt: 1}}).toArray() : []
     const present = new Set(found.map((s) => s._id))
     const missing = open.filter((id) => !present.has(id))

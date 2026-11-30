@@ -461,6 +461,16 @@ describe("discardDueUploads", () => {
         }
     })
 
+    test("uploads younger than the grace window are not scanned for a missing session yet", async () => {
+        const uploads = [
+            {_id: "u-fresh-gone", sessionId: "s-gone-fresh", createdAt: new Date(now.getTime() - 10 * 60 * 1000), ready: true},
+            {_id: "u-old-gone", sessionId: "s-gone-old", createdAt: new Date(now.getTime() - 2 * 3600 * 1000), ready: true}
+        ]
+        const {deleted} = stubDiscard(uploads, [], {uploadDiscard: "never", uploadDiscardDays: 30})
+        expect(await discardDueUploads(now)).toBe(1)
+        expect(deleted).toEqual(["u-old-gone"])
+    })
+
     test("never-ready uploads are discarded after an hour, recent and ready ones are kept", async () => {
         const uploads = [
             {_id: "u-stuck", sessionId: "s", createdAt: new Date(now.getTime() - 2 * 3600 * 1000)},

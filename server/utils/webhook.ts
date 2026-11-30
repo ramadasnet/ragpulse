@@ -75,7 +75,7 @@ export async function sendMaliciousUploadWebhook(project: Project, session: Chat
     const webhook = project.escalationWebhook
     if (!webhook?.url) return
     try {
-        const template = webhook.bodyTemplate.trim()
+        const template = (webhook.bodyTemplate || "").trim()
         const custom = !!template && template !== DEFAULT_ESCALATION_WEBHOOK_BODY.trim()
         const conversationUrl = publicUrl("admin", `/admin/projects/${project._id}/conversations/${session._id}`)
         const result = await postEscalationWebhook(

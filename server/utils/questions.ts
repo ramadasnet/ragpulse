@@ -94,8 +94,7 @@ export async function createQuestion(params: {project: Project; session: ChatSes
                 }
             })
             .catch((err) => logger.error("Questions.create", `Support notification failed for ${question._id}`, err))
-            .finally(() => pendingSupportEmails.delete(task))
-        pendingSupportEmails.add(task)
+        trackSupportEmail(task)
     }
 
     // Fire and forget: an optional third-party POST must not delay the escalation response (it never throws)

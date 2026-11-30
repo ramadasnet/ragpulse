@@ -2,6 +2,7 @@
 // Pure module (no Nuxt auto-imports). The AI check of the extracted text is in uploads.ts.
 import {inflateSync} from "node:zlib"
 import {unzipSync} from "fflate"
+import {DOMParser} from "linkedom"
 import {getDocumentProxy} from "unpdf"
 import type {UploadThreat} from "#shared/types"
 import {isBlockedUploadExtension, UPLOAD_IMAGE_EXTENSIONS, uploadExtension} from "../../shared/utils/uploads"
@@ -148,6 +149,8 @@ function zipEntries(b: Uint8Array): ZipEntry[] | undefined {
     }
     if (eocd < 0) return undefined
     const count = dv.getUint16(eocd + 10, true)
+    // fflate uses the entries-on-this-disk count: multi-disk metadata must not make the readers disagree
+    if (dv.getUint16(eocd + 8, true) !== count) return undefined
     let at = dv.getUint32(eocd + 16, true)
     const entries: ZipEntry[] = []
     for (let i = 0; i < count; i++) {
@@ -212,16 +215,41 @@ function sniffPacked(b: Uint8Array): string {
     return latin1.decode(b.subarray(257, 262)) === "ustar" ? "tar" : ""
 }
 
+/** Relationship elements of an Office XML part, parsed so character references in attributes are decoded. linkedom never resolves external entities. */
+function relationshipElements(data: Uint8Array): any[] {
+    try {
+        const doc = new DOMParser().parseFromString(new TextDecoder().decode(data), "text/xml")
+        if (!doc?.documentElement) return []
+        const out: any[] = []
+        const walk = (node: any) => {
+            for (const child of Array.from(node.childNodes ?? []) as any[]) {
+                if (child.nodeType !== 1) continue
+                const local = String(child.localName || child.nodeName || "")
+                    .split(":")
+                    .pop()
+                if (local === "Relationship") out.push(child)
+                walk(child)
+            }
+        }
+        walk(doc)
+        return out
+    } catch {
+        return []
+    }
+}
+
 /** Macros, embedded objects, external templates and DDE commands of an Office file. */
 function officeThreat(files: Record<string, Uint8Array>): UploadThreat | undefined {
     for (const [name, data] of Object.entries(files)) {
         if (/vbaProject|vbaData|(^|\/)activeX\//i.test(name) || (/\.(bin|ole)$/i.test(name) && utf16Includes(data, "Ole10Native"))) return "active_content"
         if (/\/embeddings\//.test(name) && isBlockedUploadExtension(uploadExtension(name)) && !/\.bin$/i.test(name)) return "active_content"
         if (/\.rels$/i.test(name)) {
-            for (const [rel] of new TextDecoder().decode(data).matchAll(/<(?:\w+:)?Relationship\b[^>]*>/g)) {
-                if (!/TargetMode\s*=\s*["']External/i.test(rel)) continue
-                if (/relationships\/(?:oleObject|frame|subDocument|package)["']/i.test(rel)) return "active_content"
-                if (/relationships\/attachedTemplate["']/i.test(rel) && /Target\s*=\s*["'](?:https?|ftp|mhtml):/i.test(rel)) return "active_content"
+            for (const rel of relationshipElements(data)) {
+                if ((rel.getAttribute("TargetMode") || "").toLowerCase() !== "external") continue
+                const type = (rel.getAttribute("Type") || "").toLowerCase()
+                const target = (rel.getAttribute("Target") || "").trim()
+                if (["oleobject", "frame", "subdocument", "package"].some((kind) => type.endsWith(`/relationships/${kind}`))) return "active_content"
+                if (type.endsWith("/relationships/attachedtemplate") && /^(?:https?|ftp|mhtml):/i.test(target)) return "active_content"
             }
         }
         if (/^(word|xl|ppt)\/.*\.xml$/i.test(name)) {

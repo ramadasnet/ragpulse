@@ -20,6 +20,7 @@ const MAX_UNZIPPED_BYTES = 60 * 1024 * 1024
 /** Compression ratio of zip bombs, office XML stays well below it */
 const MAX_ZIP_RATIO = 300
 const MAX_PDF_STREAM_BYTES = 10 * 1024 * 1024
+const MAX_PDF_INFLATED_BYTES = 50 * 1024 * 1024
 const MAX_PDF_STREAMS = 500
 const PDF_TIMEOUT_MS = 20_000
 
@@ -195,7 +196,7 @@ function scanZip(b: Uint8Array, archive: boolean): {files: Record<string, Uint8A
     }
     for (const [name, data] of Object.entries(files)) {
         if (isExecutable(data) || hasEmbeddedProgram(latin1.decode(data))) return {malicious: "executable"}
-        if (latin1.decode(data.subarray(0, 200)).includes(EICAR)) return {malicious: "malware"}
+        if (latin1.decode(data.subarray(0, 4096)).includes(EICAR)) return {malicious: "malware"}
         if (archive && isPacked(`x.${sniffPacked(data)}`)) return {rejected: "Archives inside archives can't be checked and are not accepted"}
         // Documents inside an archive would skip their own checks
         if (archive && (name.match(/\.(docx|xlsx|pptx|pdf|doc|xls|ppt)$/i) || startsWith(data, 0x25, 0x50, 0x44, 0x46) || isCompoundFile(data))) return {rejected: "Please upload documents directly instead of in an archive"}
@@ -243,6 +244,18 @@ function isLocalTemplateTarget(target: string): boolean {
     return /^[a-z]:[\\/]/i.test(target) || /^file:\/{3}[a-z]:[\\/]/i.test(target) || /^file:\/{3}(?!\/)/i.test(target) || /^file:\/\/localhost\//i.test(target)
 }
 
+/** Decodes XML character references (decimal, hex) and the five predefined named entities. */
+function decodeXmlEntities(text: string): string {
+    return text.replace(/&(#x?[0-9a-f]+|amp|lt|gt|quot|apos);/gi, (match, entity) => {
+        if (entity[0] === "#") {
+            const hex = entity[1]?.toLowerCase() === "x"
+            const code = parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10)
+            return Number.isNaN(code) || code > 0x10ffff ? match : String.fromCodePoint(code)
+        }
+        return ({amp: "&", lt: "<", gt: ">", quot: '"', apos: "'"} as Record<string, string>)[entity.toLowerCase()] ?? match
+    })
+}
+
 /** Macros, embedded objects, external templates and DDE commands of an Office file. */
 function officeThreat(files: Record<string, Uint8Array>): UploadThreat | undefined {
     for (const [name, data] of Object.entries(files)) {
@@ -261,8 +274,8 @@ function officeThreat(files: Record<string, Uint8Array>): UploadThreat | undefin
         if (/^(word|xl|ppt)\/.*\.xml$/i.test(name)) {
             const xml = new TextDecoder().decode(data)
             if (/<(?:\w+:)?ddeLink\b/i.test(xml)) return "active_content"
-            // Field codes can be split over several runs
-            const fields = [...xml.matchAll(/<w:instrText\b[^>]*>([^<]*)/g)].map((m) => m[1]).join("") + [...xml.matchAll(/w:instr="([^"]*)"/g)].map((m) => m[1]).join(" ")
+            // Field codes can be split over several runs; character references would hide the command
+            const fields = decodeXmlEntities([...xml.matchAll(/<w:instrText\b[^>]*>([^<]*)/g)].map((m) => m[1]).join("")) + decodeXmlEntities([...xml.matchAll(/w:instr="([^"]*)"/g)].map((m) => m[1]).join(" "))
             if (/\bDDE(?:AUTO)?\b/i.test(fields)) return "active_content"
         }
     }
@@ -292,14 +305,19 @@ async function scanPdf(b: Uint8Array): Promise<ScanResult> {
     if (PDF_ACTIVE_RE.test(unescapePdfNames(raw))) return {malicious: "active_content"}
     // Objects may be packed into compressed object streams
     let streams = 0
+    let inflated = 0
     for (const match of raw.matchAll(/\/ObjStm\b[\s\S]{0,400}?stream\r?\n/g)) {
         if (++streams > MAX_PDF_STREAMS) return {rejected: "This PDF is too complex to be checked"}
         const start = match.index + match[0].length
         const end = raw.indexOf("endstream", start)
         try {
             const data = inflateSync(b.subarray(start, end < 0 ? undefined : end), {maxOutputLength: MAX_PDF_STREAM_BYTES})
+            inflated += data.byteLength
+            if (inflated > MAX_PDF_INFLATED_BYTES) return {rejected: "This PDF is too complex to be checked"}
             if (PDF_ACTIVE_RE.test(unescapePdfNames(data.toString("latin1")))) return {malicious: "active_content"}
-        } catch {
+        } catch (err: any) {
+            // A stream past its budget is a bomb, not an encoding variation
+            if (err?.code === "ERR_BUFFER_TOO_LARGE") return {rejected: "This PDF is too complex to be checked"}
             // Other encodings are covered by the parsed document below
         }
     }

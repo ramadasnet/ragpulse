@@ -94,13 +94,23 @@ export default defineEventHandler(async (event) => {
         const userMessage: ChatMessage = {_id: newId(), projectId: project._id, sessionId: session._id, role: "user", content, createdAt: now}
         if (attachments.length) {
             userMessage.attachments = attachments
-            const claimed = await uploads.updateMany(pendingUploads, {$set: {messageId: userMessage._id}})
-            if (claimed.modifiedCount !== attachments.length) {
-                send("error", {message: "An attached file is no longer available, please upload it again."})
-                return
+            // Claims are rolled back whenever the message is not committed: a partial claim, a failed claim update or a failed insert
+            const releaseClaims = () => uploads.updateMany({_id: {$in: uploadIds}, sessionId: session._id, messageId: userMessage._id}, {$unset: {messageId: ""}})
+            let inserted = false
+            try {
+                const claimed = await uploads.updateMany(pendingUploads, {$set: {messageId: userMessage._id}})
+                if (claimed.modifiedCount !== attachments.length) {
+                    send("error", {message: "An attached file is no longer available, please upload it again."})
+                    return
+                }
+                await messages.insertOne(userMessage)
+                inserted = true
+            } finally {
+                if (!inserted) await releaseClaims().catch((err) => logger.warn("Chat.messages", `Attachment claims of message ${userMessage._id} not released`, err))
             }
+        } else {
+            await messages.insertOne(userMessage)
         }
-        await messages.insertOne(userMessage)
         // Visitor messages while a human handles the chat don't consume the assistant budget
         const inc: Record<string, number> = {messageCount: 1}
         if (!human) inc.userMessageCount = 1

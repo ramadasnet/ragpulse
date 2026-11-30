@@ -11,11 +11,11 @@ type BucketSettings = Pick<AppSettings, "uploadR2Endpoint" | "uploadR2Bucket" | 
 /** Files of other programs in a custom folder are never touched */
 const TEMP_FILE_RE = /^([0-9A-Za-z]{16})\.upload$/
 
-/** The temp folder: NUXT_UPLOADS_DIR, or one per database in the system's temp directory. */
+/** The temp folder: a per-database subfolder of NUXT_UPLOADS_DIR or of the system's temp directory, so several databases never sweep each other's files. */
 function uploadsDir(): string {
     const config = useRuntimeConfig()
     const custom = String(config.uploads?.dir || "").trim()
-    return custom || join(tmpdir(), `ragpulse-uploads-${createHash("sha256").update(String(config.mongodbUri)).digest("hex").slice(0, 12)}`)
+    return join(custom || tmpdir(), `ragpulse-uploads-${createHash("sha256").update(String(config.mongodbUri)).digest("hex").slice(0, 12)}`)
 }
 
 function tempPath(id: string): string {
@@ -97,8 +97,11 @@ export async function testUploadBucket(s: BucketSettings, target?: Pick<Upload, 
     try {
         await client.write(key, "RAGPulse bucket check")
         if ((await client.file(key).text()) !== "RAGPulse bucket check") throw new Error("the test file could not be read back")
+        // Deleting must work too, or discarded uploads would stay in the bucket
         await client.delete(key)
     } catch (err: any) {
+        // The test object must not stay in the bucket when the read-back failed
+        await client.delete(key).catch(() => {})
         // Status texts must stay printable ASCII
         const detail = String(err?.code || err?.message || "request failed")
             .replace(/[^\x20-\x7e]+/g, " ")

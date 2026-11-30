@@ -13,10 +13,10 @@ export function chatSessionRetentionDays(value: unknown): number {
 }
 
 /**
- * Deletes chat sessions without activity for more than `retentionDays`, with their messages and questions.
+ * Deletes chat sessions without activity for more than `retentionDays`, with their messages, questions and uploads.
  * @returns Number of deleted sessions.
  */
-export async function purgeOldChatSessions(c: Pick<Collections, "sessions" | "messages" | "questions">, retentionDays: number, now = new Date()): Promise<number> {
+export async function purgeOldChatSessions(c: Pick<Collections, "sessions" | "messages" | "questions" | "uploads">, retentionDays: number, now = new Date()): Promise<number> {
     if (!(retentionDays > 0)) return 0
     const cutoff = new Date(now.getTime() - retentionDays * DAY_MS)
     let deleted = 0
@@ -28,7 +28,7 @@ export async function purgeOldChatSessions(c: Pick<Collections, "sessions" | "me
         if (!batch.length) return deleted
         const ids = batch.map((s) => s._id)
         // Children first, so an interrupted run leaves no orphans behind
-        await Promise.all([c.messages.deleteMany({sessionId: {$in: ids}}), c.questions.deleteMany({sessionId: {$in: ids}})])
+        await Promise.all([c.messages.deleteMany({sessionId: {$in: ids}}), c.questions.deleteMany({sessionId: {$in: ids}}), c.uploads.updateMany({sessionId: {$in: ids}}, {$set: {orphanedAt: now}})])
         const result = await c.sessions.deleteMany({_id: {$in: ids}})
         deleted += result.deletedCount
         if (batch.length < BATCH_SIZE) return deleted

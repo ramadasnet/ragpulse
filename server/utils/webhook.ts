@@ -1,5 +1,6 @@
-import type {ChatSession, EscalationWebhook, Project, Question} from "#shared/types"
-import {DEFAULT_ESCALATION_WEBHOOK_BODY, renderWebhookBody} from "#shared/utils/webhook"
+import type {ChatSession, EscalationWebhook, Project, Question, UploadThreat} from "#shared/types"
+import {UPLOAD_THREAT_LABELS} from "../../shared/types"
+import {DEFAULT_ESCALATION_WEBHOOK_BODY, DEFAULT_MALICIOUS_UPLOAD_WEBHOOK_BODY, renderWebhookBody} from "#shared/utils/webhook"
 import logger from "./logger"
 import {safeFetch} from "./public-url"
 
@@ -63,6 +64,45 @@ export async function sendEscalationWebhook(project: Project, session: ChatSessi
         logger.info("Webhook.escalation", `Project ${project._id}`, `Question ${question._id}`, `Delivered to ${urlForLog(webhook.url)}`)
     } catch (err) {
         logger.warn("Webhook.escalation", `Project ${project._id} webhook failed`, err)
+    }
+}
+
+/**
+ * POSTs a malicious upload to the project's webhook. The default body is replaced by one of its own (event `upload.malicious`);
+ * custom templates are rendered with reason `malicious_upload` and a description as `question`, so chat tools get it too. Never throws.
+ */
+export async function sendMaliciousUploadWebhook(project: Project, session: ChatSession, upload: {threat: UploadThreat; fileName: string; at: Date}): Promise<void> {
+    const webhook = project.escalationWebhook
+    if (!webhook?.url) return
+    try {
+        const template = webhook.bodyTemplate.trim()
+        const custom = !!template && template !== DEFAULT_ESCALATION_WEBHOOK_BODY.trim()
+        const conversationUrl = publicUrl("admin", `/admin/projects/${project._id}/conversations/${session._id}`)
+        const result = await postEscalationWebhook(
+            {...webhook, bodyTemplate: custom ? webhook.bodyTemplate : DEFAULT_MALICIOUS_UPLOAD_WEBHOOK_BODY},
+            {
+                projectId: project._id,
+                projectTitle: project.title,
+                chatUrl: session.origin || publicUrl("chat", `/chat/${project._id}`),
+                questionUrl: conversationUrl,
+                conversationUrl,
+                sessionId: session._id,
+                questionId: "",
+                reason: "malicious_upload",
+                threat: upload.threat,
+                fileName: upload.fileName,
+                visitorName: session.visitorName,
+                visitorEmail: session.visitorEmail || "",
+                question: `Malicious file upload blocked: ${upload.fileName} (${UPLOAD_THREAT_LABELS[upload.threat]})`,
+                messages: [],
+                createdAt: upload.at.toISOString()
+            }
+        )
+        if ("invalidJson" in result) logger.warn("Webhook.upload", `Body of project ${project._id} does not render valid JSON, webhook not sent`)
+        else if (!result.ok) logger.warn("Webhook.upload", `Project ${project._id} webhook returned ${result.status}`)
+        else logger.info("Webhook.upload", `Project ${project._id}`, `Session ${session._id}`, `Delivered to ${urlForLog(webhook.url)}`)
+    } catch (err) {
+        logger.warn("Webhook.upload", `Project ${project._id} webhook failed`, err)
     }
 }
 

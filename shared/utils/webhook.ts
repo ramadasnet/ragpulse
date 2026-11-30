@@ -27,6 +27,26 @@ export const DEFAULT_ESCALATION_WEBHOOK_BODY = `{
     "createdAt": {{createdAt}}
 }`
 
+/** Body sent instead of the default one when a visitor uploaded a malicious file. */
+export const DEFAULT_MALICIOUS_UPLOAD_WEBHOOK_BODY = `{
+    "event": "upload.malicious",
+    "project": {
+        "id": {{projectId}},
+        "name": {{projectTitle}}
+    },
+    "chatUrl": {{chatUrl}},
+    "conversationUrl": {{conversationUrl}},
+    "sessionId": {{sessionId}},
+    "reason": {{reason}},
+    "threat": {{threat}},
+    "fileName": {{fileName}},
+    "visitor": {
+        "name": {{visitorName}},
+        "email": {{visitorEmail}}
+    },
+    "createdAt": {{createdAt}}
+}`
+
 /** Quoted ("{{key}}") or bare ({{key}}) placeholder, matched in a single pass so substituted values are never rescanned. */
 const PLACEHOLDER_RE = /"\{\{\s*([a-zA-Z]\w*)\s*\}\}"|\{\{\s*([a-zA-Z]\w*)\s*\}\}/g
 

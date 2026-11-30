@@ -3,7 +3,8 @@ export default defineEventHandler(async (event) => {
     const {project} = await requireProjectAccess(event, "sessions:read")
     const {uploads} = await useCollections()
     const upload = await uploads.findOne({_id: getRouterParam(event, "uploadId"), sessionId: getRouterParam(event, "sid"), projectId: project._id})
-    if (!upload || upload.discardedAt || upload.orphanedAt || !upload.ready) throw createError({statusCode: 404, statusMessage: "This file was discarded"})
+    if (!upload || upload.orphanedAt || !upload.ready) throw createError({statusCode: 404, statusMessage: "File not found"})
+    if (upload.discardedAt) throw createError({statusCode: 404, statusMessage: "This file was discarded"})
     const bytes = await readUpload(upload)
     if (!bytes) throw createError({statusCode: 404, statusMessage: "This file is not available on this server. Configure a bucket on Global Settings or share the uploads folder."})
     setResponseHeaders(event, {

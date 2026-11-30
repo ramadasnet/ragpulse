@@ -32,7 +32,7 @@ export default defineEventHandler(async (event) => {
     if (!human && (session.limitReached || (project.rateLimit > 0 && session.userMessageCount >= project.rateLimit))) {
         throw createError({statusCode: 403, statusMessage: "You've reached the message limit for this conversation"})
     }
-    const rawName = rawFileName((getRequestHeader(event, "x-file-name") || "").slice(0, 2000))
+    const rawName = rawFileName(getRequestHeader(event, "x-file-name") || "").slice(0, 2000)
     const name = safeUploadName(rawName)
     if (!name || !isUploadNameAllowed(name, extensions)) throw createError({statusCode: 415, statusMessage: "This file type is not allowed"})
 
@@ -41,7 +41,8 @@ export default defineEventHandler(async (event) => {
     // Without a declared length the raw body would be buffered whole before the size check: refuse it outright
     const lengthHeader = getRequestHeader(event, "content-length") || ""
     const declared = Number(lengthHeader)
-    if (!lengthHeader || !Number.isInteger(declared) || declared <= 0) throw createError({statusCode: 411, statusMessage: "The file size is missing"})
+    if (!lengthHeader || !Number.isInteger(declared)) throw createError({statusCode: 411, statusMessage: "The file size is missing"})
+    if (declared <= 0) throw createError({statusCode: 400, statusMessage: "The file is empty"})
     if (declared > maxBytes) throw tooLarge()
     const body = await readRawBody(event, false)
     if (!body?.length) throw createError({statusCode: 400, statusMessage: "The file is empty"})
@@ -53,7 +54,7 @@ export default defineEventHandler(async (event) => {
     let reserved = false
     try {
         const {sessions, uploads} = await useCollections()
-        if ((await uploads.countDocuments({sessionId: session._id}, {limit: UPLOAD_MAX_STORED_PER_SESSION})) >= UPLOAD_MAX_STORED_PER_SESSION) {
+        if ((await uploads.countDocuments({sessionId: session._id, discardedAt: {$exists: false}}, {limit: UPLOAD_MAX_STORED_PER_SESSION})) >= UPLOAD_MAX_STORED_PER_SESSION) {
             throw createError({statusCode: 403, statusMessage: "This conversation can't receive more files"})
         }
         if (!human) {

@@ -36,7 +36,8 @@ const BLOCKED_EXTENSIONS = new Set(
         "ocx pif pkg ps1 ps1xml ps2 psc1 psd1 psm1 reg rpm run scf scr sct settingcontent-ms sh shb shtml shs so svg svgz swf sys url vb vbe vbs vhd vhdx vxd war wasm website workflow wsc wsf wsh xhtml xht xll xbap zsh " +
         "docm dotm potm ppam ppsm pptm sldm xlam xlsb xlsm xltm xla xlm iqy slk " +
         "py pyc pyo pyw pyz pyzw php phar phtml pl pm rb lua tcl applescript scpt scptd terminal desktop one onepkg appref-ms library-ms searchconnector-ms " +
-        "msh msh1 msh2 mshxml msh1xml msh2xml ws vsto xnk mda mdb accde mam maf mag maq mar mas mat mav maw"
+        "msh msh1 msh2 mshxml msh1xml msh2xml ws vsto xnk mda mdb accde mam maf mag maq mar mas mat mav maw " +
+        "bash cjs asp aspx ashx asmx jsp jspx cgi htc msu application"
     ).split(" ")
 )
 

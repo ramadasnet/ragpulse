@@ -15,6 +15,8 @@ const MAX_SCANNED_PDF_PAGES = 20
 const VISION_TIMEOUT_MS = 90_000
 const GUARD_TIMEOUT_MS = 45_000
 const DISCARD_BATCH = 200
+/** Age after which an upload record that never became ready (interrupted store) is cleaned up */
+const INCOMPLETE_UPLOAD_GRACE_MS = 3_600_000
 
 /** Files kept per session, including those for the team, so a conversation can't fill the storage */
 export const UPLOAD_MAX_STORED_PER_SESSION = 30
@@ -261,11 +263,18 @@ export async function discardDueUploads(now = new Date()): Promise<number> {
     const {uploadDiscard, uploadDiscardDays} = await getAppSettings()
     const kept = {discardedAt: {$exists: false}}
     const due: Record<string, unknown>[] = [{orphanedAt: {$exists: true}}]
+    // Never marked ready: the server restarted between the insert and the store, the file is incomplete
+    due.push({ready: {$exists: false}, createdAt: {$lt: new Date(now.getTime() - INCOMPLETE_UPLOAD_GRACE_MS)}})
     if (uploadDiscard === "days") due.push({createdAt: {$lt: new Date(now.getTime() - uploadDiscardDays * 24 * 3600 * 1000)}})
+    // Uploads can outlive their conversation (inserted after the purge marked the existing ones): missing sessions are due in every mode
+    const open = await uploads.distinct("sessionId", kept)
+    const found = open.length ? await sessions.find({_id: {$in: open}}, {projection: {_id: 1, endedAt: 1}}).toArray() : []
+    const present = new Set(found.map((s) => s._id))
+    const missing = open.filter((id) => !present.has(id))
+    if (missing.length) due.push({sessionId: {$in: missing}})
     if (uploadDiscard === "ended") {
-        const open = await uploads.distinct("sessionId", kept)
-        const ended = open.length ? await sessions.find({_id: {$in: open}, endedAt: {$exists: true}}, {projection: {_id: 1}}).toArray() : []
-        if (ended.length) due.push({sessionId: {$in: ended.map((s) => s._id)}})
+        const ended = found.filter((s) => s.endedAt).map((s) => s._id)
+        if (ended.length) due.push({sessionId: {$in: ended}})
     }
     const list = await uploads
         .find({...kept, $or: due})

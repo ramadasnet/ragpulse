@@ -2,6 +2,7 @@
 import {MessageSquarePlus, RotateCcw, X} from "lucide-vue-next"
 import type {ChatTheme} from "#shared/types"
 import {DEFAULT_THEME} from "#shared/types"
+import {isUploadNameAllowed, UPLOAD_MAX_PER_MESSAGE} from "#shared/utils/uploads"
 
 definePageMeta({layout: "blank"})
 
@@ -13,6 +14,8 @@ interface ChatConfig {
     icon?: string
     rateLimit: number
     hasSupport: boolean
+    /** Present when visitors may upload files (unset extensions = any type that isn't blocked) */
+    uploads?: {extensions?: string[]; maxBytes: number}
 }
 interface PublicSession {
     _id: string
@@ -21,6 +24,8 @@ interface PublicSession {
     userMessageCount: number
     limitReached: boolean
     humanHandling?: boolean
+    /** A malicious file was uploaded: no more uploads in this conversation */
+    uploadsBlocked?: boolean
     /** The conversation ended: by the visitor, or `inactive` after a period without messages */
     endedAt?: string
     endReason?: "visitor" | "inactive"
@@ -111,6 +116,118 @@ const composerHint = computed(() => {
     if (humanHandling.value) return "A team member is replying to you here"
     return remaining.value !== null && remaining.value <= 3 && !limit.value ? `${remaining.value} message${remaining.value === 1 ? "" : "s"} left in this conversation` : ""
 })
+
+// ---------- Uploads ----------
+interface PendingUpload {
+    id: string
+    name: string
+    size: number
+    status: "uploading" | "ready"
+    uploadId?: string
+}
+const chips = ref<PendingUpload[]>([])
+const uploadError = ref("")
+/** Announced to screen readers (uploads have no visible progress beyond the chips) */
+const uploadNote = ref("")
+
+const canAttach = computed(() => {
+    if (!config.value?.uploads || preview || ended.value || session.value?.uploadsBlocked) return false
+    if (!humanHandling.value && (session.value?.limitReached || (remaining.value !== null && remaining.value <= 0))) return false
+    return true
+})
+const acceptTypes = computed(() => config.value?.uploads?.extensions?.map((e) => `.${e}`).join(",") || undefined)
+
+function removeChip(id: string) {
+    chips.value = chips.value.filter((c) => c.id !== id)
+}
+
+/** Checks files client-side, creates the session when needed and uploads them one after another. */
+async function addFiles(list: File[]) {
+    const cfg = config.value?.uploads
+    if (!cfg || !canAttach.value || !list.length) return
+    uploadError.value = ""
+    const maxMb = Math.round((cfg.maxBytes / (1024 * 1024)) * 10) / 10
+    const accepted: File[] = []
+    for (const file of list) {
+        if (chips.value.length + accepted.length >= UPLOAD_MAX_PER_MESSAGE) {
+            uploadError.value = `At most ${UPLOAD_MAX_PER_MESSAGE} files can be attached to a message`
+            break
+        }
+        if (!isUploadNameAllowed(file.name, cfg.extensions ?? null)) {
+            uploadError.value = `“${file.name}” is not an allowed file type`
+            continue
+        }
+        if (file.size > cfg.maxBytes) {
+            uploadError.value = `Files are limited to ${maxMb} MB`
+            continue
+        }
+        accepted.push(file)
+    }
+    if (!accepted.length) return
+    const st = await ensureSession()
+    if (!st?.token) return
+    for (const file of accepted) {
+        const chip: PendingUpload = reactive({id: `f${++localId}`, name: file.name, size: file.size, status: "uploading"})
+        chips.value.push(chip)
+        // The server accepts one upload at a time per session: chips appear at once, network requests run in order
+        uploadQueue = uploadQueue.then(() => uploadOne(chip, file, st))
+    }
+}
+
+// One network upload at a time, even when batches overlap (see addFiles)
+let uploadQueue: Promise<void> = Promise.resolve()
+
+async function uploadOne(chip: PendingUpload, file: File, st: Stored) {
+    // The conversation was reset (or the chip removed) while this upload waited in the queue: no-op
+    const stale = () => stored.value?.token !== st.token || !chips.value.includes(chip)
+    if (stale()) return
+    uploadNote.value = `Uploading ${file.name}`
+    try {
+        const res = await fetch(`${api}/sessions/${st.sessionId}/uploads`, {
+            method: "POST",
+            headers: {"x-session-token": st.token, "x-file-name": encodeURIComponent(file.name)},
+            body: file
+        })
+        if (!res.ok) {
+            const data: any = await res.json().catch(() => null)
+            if (stale()) return
+            chips.value = chips.value.filter((c) => c !== chip)
+            uploadError.value = data?.statusMessage || data?.message || `Upload failed (${res.status})`
+            if (res.status === 403 && session.value && /blocked/i.test(uploadError.value)) session.value.uploadsBlocked = true
+            return
+        }
+        const result = JSON.parse((await res.text()).trim())
+        if (stale()) return
+        if (result.status === "ok") {
+            chip.status = "ready"
+            chip.uploadId = result.upload.uploadId
+            chip.name = result.upload.name
+            uploadNote.value = `${chip.name} is ready`
+        } else if (result.status === "escalated") {
+            // The file was posted for the team right away: no chip, the messages show in the conversation
+            chips.value = chips.value.filter((c) => c !== chip)
+            if (result.session) session.value = result.session
+            for (const m of result.messages ?? []) {
+                if (!messages.value.some((x) => x._id === m._id)) messages.value.push(m)
+            }
+            uploadNote.value = `${chip.name} was sent to the team`
+            scrollToBottom(true)
+        } else if (result.status === "rejected") {
+            chips.value = chips.value.filter((c) => c !== chip)
+            uploadError.value = result.message || "This file was rejected"
+            uploadNote.value = `${chip.name} was rejected`
+        } else if (result.status === "blocked") {
+            chips.value = []
+            uploadError.value = result.message || "Uploads are blocked in this conversation"
+            uploadNote.value = uploadError.value
+            if (session.value) session.value.uploadsBlocked = true
+        }
+    } catch {
+        if (stale()) return
+        chips.value = chips.value.filter((c) => c !== chip)
+        uploadError.value = "The upload failed. Check your connection and try again."
+    }
+}
 
 function showBanner(text: string) {
     banner.value = text
@@ -268,6 +385,8 @@ function resetConversation() {
     messages.value = []
     limit.value = null
     escalation.value = null
+    chips.value = []
+    uploadError.value = ""
     draft.value = ""
     phase.value = "chat"
 }
@@ -333,11 +452,14 @@ async function send(content: string) {
         streaming.value = false
         return
     }
+    const ready = chips.value.filter((c) => c.status === "ready" && c.uploadId)
+    const attachments = ready.map((c) => ({uploadId: c.uploadId!, name: c.name, size: c.size}))
     draft.value = ""
     banner.value = ""
+    uploadError.value = ""
     const userId = `local-u${++localId}`
     const botId = `local-a${localId}`
-    messages.value.push({_id: userId, role: "user", content})
+    messages.value.push({_id: userId, role: "user", content, ...(attachments.length ? {attachments} : {})})
     const user = messages.value[messages.value.length - 1]!
     const bot = reactive<ChatUiMessage>({_id: botId, role: "assistant", content: "", streaming: true})
     const showBot = () => {
@@ -353,7 +475,7 @@ async function send(content: string) {
         const res = await fetch(`${api}/sessions/${st.sessionId}/messages`, {
             method: "POST",
             headers: {"content-type": "application/json", "x-session-token": st.token},
-            body: JSON.stringify({content})
+            body: JSON.stringify({content, ...(attachments.length ? {uploadIds: attachments.map((a) => a.uploadId)} : {})})
         })
         if (!res.ok || !res.body) {
             const data: any = await res.json().catch(() => null)
@@ -378,6 +500,9 @@ async function send(content: string) {
         await readSse(res.body, (name, data) => {
             if (name === "meta") {
                 user._id = data.userMessageId
+                // The files were committed with the message: their chips are gone (chips added after Send stay)
+                const sent = new Set(ready.map((c) => c.id))
+                chips.value = chips.value.filter((c) => !sent.has(c.id))
                 if (session.value) session.value.userMessageCount++
             } else if (name === "delta") {
                 showBot()
@@ -658,7 +783,23 @@ onBeforeUnmount(() => {
         <footer class="rp-foot">
             <div class="rp-col">
                 <p v-if="banner" class="rp-banner" role="alert">{{ banner }}</p>
-                <ChatComposer v-if="phase === 'chat' && !showLimit && !ended" ref="composer" v-model="draft" :placeholder="theme.placeholder" :busy="streaming" :max="MAX_CHARS" :hint="composerHint" @send="send" />
+                <p v-if="uploadError" class="rp-banner" role="alert">{{ uploadError }}</p>
+                <p class="sr-only" aria-live="polite">{{ uploadNote }}</p>
+                <ChatComposer
+                    v-if="phase === 'chat' && !showLimit && !ended"
+                    ref="composer"
+                    v-model="draft"
+                    :placeholder="theme.placeholder"
+                    :busy="streaming"
+                    :max="MAX_CHARS"
+                    :hint="composerHint"
+                    :can-attach="canAttach"
+                    :accept="acceptTypes"
+                    :chips="chips"
+                    @send="send"
+                    @attach="addFiles"
+                    @remove-chip="removeChip"
+                />
                 <p v-if="theme.showPoweredBy" class="rp-powered">Powered by <a href="https://ragpulse.dev" target="_blank" rel="noopener">RAGPulse</a></p>
             </div>
         </footer>
@@ -1117,5 +1258,14 @@ onBeforeUnmount(() => {
     .rp-scroll {
         scroll-behavior: auto;
     }
+}
+
+.rp .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
 }
 </style>

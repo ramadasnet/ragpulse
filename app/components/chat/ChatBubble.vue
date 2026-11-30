@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {CircleAlert, Headset} from "lucide-vue-next"
+import {CircleAlert, File as FileIcon, Headset} from "lucide-vue-next"
 import {DEFAULT_SUPPORT_DISPLAY_NAME} from "#shared/types"
 
 const props = defineProps<{message: ChatUiMessage; botInitial: string; botIcon?: string; grouped?: boolean}>()
@@ -26,6 +26,11 @@ const linkSources = computed(() => (props.message.sources || []).filter((s) => s
                 <p v-else-if="message.error" class="err"><CircleAlert :size="15" /> {{ message.error }}</p>
                 <p v-else-if="message.role === 'user'" class="plain">{{ message.content }}</p>
                 <ChatMarkdown v-else :content="message.content" :streaming="message.streaming" />
+                <span v-if="message.role === 'user' && message.attachments?.length" class="attachments">
+                    <span v-for="a in message.attachments" :key="a.uploadId" class="attachment"
+                        ><FileIcon :size="11" aria-hidden="true" /> <span class="attachment-name">{{ a.name }}</span> <span class="attachment-size">{{ formatBytes(a.size) }}</span></span
+                    >
+                </span>
                 <ChatSources v-if="linkSources.length && !message.streaming && !message.error" :sources="linkSources" />
             </div>
             <slot />
@@ -117,6 +122,34 @@ const linkSources = computed(() => (props.message.sources || []).filter((s) => s
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     margin: 0;
+}
+.attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 8px;
+}
+.attachment {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    padding: 3px 8px;
+    border-radius: 99px;
+    font-size: 11.5px;
+    background: color-mix(in srgb, currentColor 14%, transparent);
+    color: inherit;
+}
+.attachment-name {
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.attachment-size {
+    opacity: 0.75;
+    font-size: 10.5px;
+    flex-shrink: 0;
 }
 .bubble.error {
     background: var(--c-error-soft);

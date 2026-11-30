@@ -4,6 +4,7 @@ import type {AppSettingsView, EmbeddingStatus} from "#shared/types"
 import {ANSWER_EMAIL_MAX_DELAY_MINUTES, CHAT_AUTO_CLOSE_MAX_DAYS, HUMAN_TAKEOVER_MAX_WAIT_MINUTES, QUESTION_RETENTION_MAX_DAYS, SYNC_HISTORY_MAX_DAYS} from "#shared/types"
 import {AI_PROVIDERS, aiProviderInfo, EMBEDDING_PROVIDER_NAMES, type AiProviderId} from "#shared/utils/ai-providers"
 import {DEFAULT_GLOBAL_INSTRUCTIONS} from "#shared/utils/instructions"
+import {parseUploadExtensions, UPLOAD_DISCARD_MAX_DAYS, UPLOAD_MAX_FILES_LIMIT, UPLOAD_MAX_MB_LIMIT, uploadExtensionIssue, type UploadDiscard, type UploadPreset} from "#shared/utils/uploads"
 
 interface SettingsResponse {
     settings: AppSettingsView
@@ -47,6 +48,19 @@ interface Form {
     answerEmailDelayMinutes: number | string
     humanTakeoverWaitMinutes: number | string
     chatAutoCloseDays: number | string
+    uploadsEnabled: boolean
+    uploadPreset: UploadPreset
+    /** Custom preset extensions as typed (comma or space separated) */
+    uploadExtensionsText: string
+    uploadMaxMb: number | string
+    uploadMaxFiles: number | string
+    uploadDiscard: UploadDiscard
+    uploadDiscardDays: number | string
+    uploadR2Endpoint: string
+    uploadR2Bucket: string
+    uploadR2AccessKeyId: string
+    /** Only sent when typed (the saved secret is never shown) */
+    uploadR2SecretAccessKey: string
 }
 
 function toForm(s: AppSettingsView): Form {
@@ -66,7 +80,18 @@ function toForm(s: AppSettingsView): Form {
         globalInstructions: s.globalInstructions,
         answerEmailDelayMinutes: s.answerEmailDelayMinutes,
         humanTakeoverWaitMinutes: s.humanTakeoverWaitMinutes,
-        chatAutoCloseDays: s.chatAutoCloseDays
+        chatAutoCloseDays: s.chatAutoCloseDays,
+        uploadsEnabled: s.uploadsEnabled,
+        uploadPreset: s.uploadPreset,
+        uploadExtensionsText: s.uploadExtensions.join(", "),
+        uploadMaxMb: s.uploadMaxMb,
+        uploadMaxFiles: s.uploadMaxFiles,
+        uploadDiscard: s.uploadDiscard,
+        uploadDiscardDays: s.uploadDiscardDays,
+        uploadR2Endpoint: s.uploadR2Endpoint,
+        uploadR2Bucket: s.uploadR2Bucket,
+        uploadR2AccessKeyId: s.uploadR2AccessKeyId,
+        uploadR2SecretAccessKey: ""
     }
 }
 
@@ -137,8 +162,27 @@ const errors = computed(() => {
     const closeDays = Number(f.chatAutoCloseDays)
     if (!Number.isInteger(closeDays) || closeDays < 0 || closeDays > CHAT_AUTO_CLOSE_MAX_DAYS) e.chatAutoCloseDays = `Between 0 and ${CHAT_AUTO_CLOSE_MAX_DAYS} days`
     if (f.globalInstructions.trim().length > 20_000) e.globalInstructions = "At most 20000 characters"
+    if (f.uploadsEnabled) {
+        if (f.uploadPreset === "custom") {
+            const extensions = parseUploadExtensions(f.uploadExtensionsText)
+            if (!extensions.length) e.uploadExtensionsText = "Enter at least one extension"
+            else {
+                const issue = extensions.map((ext) => uploadExtensionIssue(ext)).find(Boolean)
+                if (issue) e.uploadExtensionsText = issue
+            }
+        }
+        const maxMb = Number(f.uploadMaxMb)
+        if (!Number.isFinite(maxMb) || maxMb < 0.1 || maxMb > UPLOAD_MAX_MB_LIMIT) e.uploadMaxMb = `Between 0.1 and ${UPLOAD_MAX_MB_LIMIT} MB`
+        const maxFiles = Number(f.uploadMaxFiles)
+        if (!Number.isInteger(maxFiles) || maxFiles < 1 || maxFiles > UPLOAD_MAX_FILES_LIMIT) e.uploadMaxFiles = `Between 1 and ${UPLOAD_MAX_FILES_LIMIT}`
+        if (f.uploadDiscard === "days") {
+            const discardDays = Number(f.uploadDiscardDays)
+            if (!Number.isInteger(discardDays) || discardDays < 1 || discardDays > UPLOAD_DISCARD_MAX_DAYS) e.uploadDiscardDays = `Between 1 and ${UPLOAD_DISCARD_MAX_DAYS} days`
+        }
+    }
     return e
 })
+
 const valid = computed(() => Object.keys(errors.value).length === 0)
 
 // --- AI providers: credentials are tested and saved on their own (Test and save), not with the form ---
@@ -286,7 +330,18 @@ async function save() {
                     globalInstructions: f.globalInstructions.trim(),
                     answerEmailDelayMinutes: Number(f.answerEmailDelayMinutes),
                     humanTakeoverWaitMinutes: Number(f.humanTakeoverWaitMinutes),
-                    chatAutoCloseDays: Number(f.chatAutoCloseDays)
+                    chatAutoCloseDays: Number(f.chatAutoCloseDays),
+                    uploadsEnabled: f.uploadsEnabled,
+                    uploadPreset: f.uploadPreset,
+                    uploadExtensions: parseUploadExtensions(f.uploadExtensionsText),
+                    uploadMaxMb: Number(f.uploadMaxMb),
+                    uploadMaxFiles: Number(f.uploadMaxFiles),
+                    uploadDiscard: f.uploadDiscard,
+                    uploadDiscardDays: Number(f.uploadDiscardDays),
+                    uploadR2Endpoint: f.uploadR2Endpoint.trim(),
+                    uploadR2Bucket: f.uploadR2Bucket.trim(),
+                    uploadR2AccessKeyId: f.uploadR2AccessKeyId.trim(),
+                    ...(f.uploadR2SecretAccessKey.trim() ? {uploadR2SecretAccessKey: f.uploadR2SecretAccessKey.trim()} : {})
                 }
             }),
         embeddingChanged.value ? "Settings saved — re-indexing started" : "Settings saved"
@@ -299,6 +354,21 @@ async function save() {
 
 function discard() {
     if (data.value) form.value = toForm(data.value.settings)
+}
+
+/** Removes the Cloudflare R2 bucket: empty endpoint, bucket and access key ID also forget the saved secret. */
+async function removeBucket() {
+    const saved = await run(() => $fetch<SettingsResponse>("/api/system/settings", {method: "PATCH", body: {uploadR2Endpoint: "", uploadR2Bucket: "", uploadR2AccessKeyId: ""}}), "Bucket removed")
+    if (!saved) return
+    data.value = saved
+    const f = form.value
+    if (f) {
+        f.uploadR2Endpoint = ""
+        f.uploadR2Bucket = ""
+        f.uploadR2AccessKeyId = ""
+        f.uploadR2SecretAccessKey = ""
+    }
+    original.value = JSON.stringify(f)
 }
 
 onBeforeRouteLeave(async () => {
@@ -555,6 +625,8 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                     />
                 </div>
             </UiCard>
+
+            <AdminUploadsCard v-if="form" :form="form" :errors="errors" :settings="data.settings" @remove-bucket="removeBucket" />
 
             <UiCard>
                 <template #header>

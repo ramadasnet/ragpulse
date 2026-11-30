@@ -147,7 +147,7 @@ async function addFiles(list: File[]) {
     if (!cfg || !canAttach.value || !list.length) return
     uploadError.value = ""
     const maxMb = Math.round((cfg.maxBytes / (1024 * 1024)) * 10) / 10
-    const accepted: File[] = []
+    const accepted: Array<{file: File; chip: PendingUpload}> = []
     for (const file of list) {
         if (chips.value.length + accepted.length >= UPLOAD_MAX_PER_MESSAGE) {
             uploadError.value = `At most ${UPLOAD_MAX_PER_MESSAGE} files can be attached to a message`
@@ -161,14 +161,19 @@ async function addFiles(list: File[]) {
             uploadError.value = `Files are limited to ${maxMb} MB`
             continue
         }
-        accepted.push(file)
+        const chip: PendingUpload = reactive({id: `f${++localId}`, name: file.name, size: file.size, status: "uploading"})
+        accepted.push({file, chip})
     }
     if (!accepted.length) return
+    // Chips count towards the limit before the session is awaited, so overlapping batches can't pass it together
+    chips.value.push(...accepted.map((a) => a.chip))
     const st = await ensureSession()
-    if (!st?.token) return
-    for (const file of accepted) {
-        const chip: PendingUpload = reactive({id: `f${++localId}`, name: file.name, size: file.size, status: "uploading"})
-        chips.value.push(chip)
+    if (!st?.token) {
+        const pending = new Set(accepted.map((a) => a.chip))
+        chips.value = chips.value.filter((c) => !pending.has(c))
+        return
+    }
+    for (const {chip, file} of accepted) {
         // The server accepts one upload at a time per session: chips appear at once, network requests run in order
         uploadQueue = uploadQueue.then(() => uploadOne(chip, file, st))
     }
@@ -346,20 +351,35 @@ function parentOrigin(): string {
 }
 
 // The session is created lazily on the visitor's first message, keeping details already shared on escalation
+let conversationVersion = 0
+let pendingSession: {version: number; promise: Promise<Stored | null>} | null = null
+
 async function ensureSession(): Promise<Stored | null> {
     if (stored.value?.token) return stored.value
+    if (pendingSession?.version === conversationVersion) return pendingSession.promise
+    const version = conversationVersion
+    const promise = (async () => {
+        try {
+            const res = await $fetch<{sessionId: string; token: string; session: PublicSession}>(`${api}/sessions`, {
+                method: "POST",
+                body: {name: stored.value?.name || "", email: stored.value?.email || "", parentOrigin: parentOrigin() || undefined}
+            })
+            // A reset while this request was pending invalidates it: it must not write credentials of the old conversation
+            if (version !== conversationVersion) return null
+            stored.value = {sessionId: res.sessionId, token: res.token, name: stored.value?.name, email: stored.value?.email}
+            writeStored(stored.value)
+            session.value = res.session
+            return stored.value
+        } catch (err) {
+            if (version === conversationVersion) showBanner(errorText(err))
+            return null
+        }
+    })()
+    pendingSession = {version, promise}
     try {
-        const res = await $fetch<{sessionId: string; token: string; session: PublicSession}>(`${api}/sessions`, {
-            method: "POST",
-            body: {name: stored.value?.name || "", email: stored.value?.email || "", parentOrigin: parentOrigin() || undefined}
-        })
-        stored.value = {sessionId: res.sessionId, token: res.token, name: stored.value?.name, email: stored.value?.email}
-        writeStored(stored.value)
-        session.value = res.session
-        return stored.value
-    } catch (err) {
-        showBanner(errorText(err))
-        return null
+        return await promise
+    } finally {
+        if (pendingSession?.promise === promise) pendingSession = null
     }
 }
 
@@ -378,6 +398,7 @@ async function showEndedSession(st: Stored): Promise<boolean> {
 }
 
 function resetConversation() {
+    conversationVersion++
     const prev = stored.value
     writeStored(null)
     stored.value = prev ? {...prev, sessionId: "", token: ""} : null

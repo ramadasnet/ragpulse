@@ -215,6 +215,7 @@ async function uploadOne(chip: PendingUpload, file: File, st: Stored) {
             for (const m of result.messages ?? []) {
                 if (!messages.value.some((x) => x._id === m._id)) messages.value.push(m)
             }
+            attachDetailsForm()
             uploadNote.value = `${chip.name} was sent to the team`
             scrollToBottom(true)
         } else if (result.status === "rejected") {

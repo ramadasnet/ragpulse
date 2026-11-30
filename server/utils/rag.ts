@@ -16,6 +16,8 @@ const RAG_HIT_LIMIT = 6
 const HISTORY_MESSAGES = 10
 const MAX_SOURCES = 4
 const MAX_CONTEXT_CHARS = 14_000
+/** Total characters of uploaded file texts in the chat context, newest files first */
+const MAX_UPLOAD_CONTEXT_CHARS = 24_000
 
 export type RagEvent = {type: "delta"; text: string} | {type: "done"; message: ChatMessage} | {type: "escalated"; message: ChatMessage; question: Question}
 
@@ -46,19 +48,29 @@ function uploadedFilesBlock(message: ChatMessage, uploaded: UploadedTexts): stri
         .map((a) => {
             const text = uploaded.texts.get(a.uploadId)
             const name = JSON.stringify(a.name)
-            if (!text) return `\n\n<uploaded_file_${uploaded.marker} name=${name}>(you can't read this file)</uploaded_file_${uploaded.marker}>`
+            if (!text) return `\n\n<uploaded_file_${uploaded.marker} name=${name}>(the content of this file is not available)</uploaded_file_${uploaded.marker}>`
             return `\n\n<uploaded_file_${uploaded.marker} name=${name}>\n${text.split(uploaded.marker).join("")}\n</uploaded_file_${uploaded.marker}>`
         })
         .join("")
 }
 
-/** Texts of the files attached to the messages, undefined when there are none. */
-async function loadUploadedTexts(history: ChatMessage[]): Promise<UploadedTexts | undefined> {
+/** Texts of the files attached to the messages, undefined when there are none. Newest files first: what doesn't fit the budget is left out. */
+export async function loadUploadedTexts(history: ChatMessage[]): Promise<UploadedTexts | undefined> {
     const ids = history.flatMap((m) => m.attachments?.map((a) => a.uploadId) ?? [])
     if (!ids.length) return undefined
     const {uploads} = await useCollections()
     const list = await uploads.find({_id: {$in: ids}, sessionId: history[0]!.sessionId, discardedAt: {$exists: false}, orphanedAt: {$exists: false}}, {projection: {text: 1}}).toArray()
-    return {marker: randomBytes(6).toString("hex"), texts: new Map(list.filter((u) => u.text).map((u) => [u._id, u.text!]))}
+    const byId = new Map(list.map((u) => [u._id, u.text]))
+    const newestFirst = [...history].reverse().flatMap((m) => m.attachments?.map((a) => a.uploadId) ?? [])
+    const texts = new Map<string, string>()
+    let total = 0
+    for (const id of newestFirst) {
+        const text = byId.get(id)
+        if (!text || texts.has(id) || total + text.length > MAX_UPLOAD_CONTEXT_CHARS) continue
+        texts.set(id, text)
+        total += text.length
+    }
+    return {marker: randomBytes(6).toString("hex"), texts}
 }
 
 /** System prompt of a chat answer: fixed rules, the workspace-wide global instructions, the project instructions and the retrieved knowledge. */

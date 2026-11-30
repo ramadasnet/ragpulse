@@ -132,6 +132,15 @@ export default defineNuxtConfig({
         answerEmailDelayMinutes: 10,
         // Minutes an escalated chat waits for a human to take over before telling the visitor the answer comes by email, can be changed on the Settings page
         humanTakeoverWaitMinutes: 5,
+        // Visitor uploads: temp folder (empty = a folder in the system's temp directory) and the Cloudflare R2 bucket used instead
+        // when it is complete (can be changed on the Settings page)
+        uploads: {
+            dir: "",
+            r2Endpoint: "",
+            r2Bucket: "",
+            r2AccessKeyId: "",
+            r2SecretAccessKey: ""
+        },
         // Cloudflare Email Service by default: set NUXT_SMTP_PASS (API token) and NUXT_SMTP_FROM to send email
         smtp: {
             host: "smtp.mx.cloudflare.net",

@@ -1,6 +1,10 @@
 import type {AppSettings} from "#shared/types"
 import {AI_PROVIDERS} from "#shared/utils/ai-providers"
+import {uploadBucketConfigured} from "#shared/utils/uploads"
 import logger from "../../utils/logger"
+
+const BUCKET_FIELDS = ["uploadR2Endpoint", "uploadR2Bucket", "uploadR2AccessKeyId", "uploadR2SecretAccessKey"] as const
+const UPLOAD_FIELDS = ["uploadsEnabled", "uploadPreset", "uploadExtensions", "uploadMaxMb", "uploadMaxFiles", "uploadDiscard", "uploadDiscardDays", ...BUCKET_FIELDS] as const
 
 const MAX_INDEX_DIMENSIONS = 8192
 
@@ -24,8 +28,16 @@ export default defineEventHandler(async (event) => {
     if (input.answerEmailDelayMinutes !== undefined) patch.answerEmailDelayMinutes = input.answerEmailDelayMinutes
     if (input.humanTakeoverWaitMinutes !== undefined) patch.humanTakeoverWaitMinutes = input.humanTakeoverWaitMinutes
     if (input.chatAutoCloseDays !== undefined) patch.chatAutoCloseDays = input.chatAutoCloseDays
+    Object.assign(patch, Object.fromEntries(UPLOAD_FIELDS.filter((key) => input[key] !== undefined).map((key) => [key, input[key]])))
+    // Clearing the bucket also forgets its secret
+    if (input.uploadR2Endpoint === "" && input.uploadR2Bucket === "" && input.uploadR2AccessKeyId === "") patch.uploadR2SecretAccessKey = ""
 
     const candidate: AppSettings = {...current, ...patch}
+    if (candidate.uploadsEnabled && candidate.uploadPreset === "custom" && !candidate.uploadExtensions.length) throw createError({statusCode: 400, statusMessage: "Enter at least one allowed extension"})
+    if (BUCKET_FIELDS.some((key) => candidate[key] !== current[key]) && BUCKET_FIELDS.some((key) => candidate[key])) {
+        if (!uploadBucketConfigured(candidate)) throw createError({statusCode: 400, statusMessage: "The bucket needs an endpoint, a bucket name, an access key ID and a secret access key"})
+        await testUploadBucket(candidate)
+    }
     // A picked model must belong to an enabled provider
     assertGlobalModelProviders(current, {...candidate, embeddingModel: input.embeddingModel ?? candidate.embeddingModel})
 

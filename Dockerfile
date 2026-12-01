@@ -4,6 +4,8 @@ WORKDIR /app
 COPY package.json bun.lock* ./
 RUN bun install --frozen-lockfile
 COPY . .
+# Self-contained startup settings loader (SetMeUp included), so the runtime image needs no node_modules
+RUN bun build ./server/preload.ts --target=bun --outfile=preload.js
 
 FROM source AS build-admin
 RUN bun run build:admin
@@ -15,10 +17,9 @@ FROM oven/bun:1-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production PORT=3000 HOST=0.0.0.0
 EXPOSE 3000
-# Loads secrets from Infisical (when RAGPULSE_INFISICAL_CLIENT_ID is set) before the server reads its configuration
-COPY --from=source /app/server/preload.ts ./server/preload.ts
-COPY --from=source /app/server/utils/infisical.ts ./server/utils/infisical.ts
-CMD ["bun", "--preload", "./server/preload.ts", ".output/server/index.mjs"]
+# Loads the settings (settings.json, Infisical when RAG_INFISICAL_CLIENT_ID is set, RAG_ variables) before the server reads its configuration
+COPY --from=source /app/preload.js /app/settings.json ./
+CMD ["bun", "--preload", "./preload.js", ".output/server/index.mjs"]
 
 FROM runtime AS chat
 COPY --from=build-chat /app/.output ./.output

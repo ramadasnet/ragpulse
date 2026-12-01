@@ -98,7 +98,7 @@ export function createBinaryExtractor(detail: IngestDetail = "balanced"): (file:
 
     const viaVision = async (file: BinaryFile, title?: string): Promise<ExtractResult> => {
         const kind = file.mime === "application/pdf" ? "scanned PDF" : "image"
-        if (!model) return {skipped: `${kind}, no vision model configured (NUXT_VISION_MODEL)`}
+        if (!model) return {skipped: `${kind}, no vision model configured (RAG_visionModel)`}
         if (file.bytes.byteLength > MAX_VISION_BYTES) return {skipped: `${kind} larger than ${MAX_VISION_BYTES / 1024 / 1024} MB`}
 
         const {extractions} = await useCollections()

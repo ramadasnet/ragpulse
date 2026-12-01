@@ -41,7 +41,7 @@ async function fetchSource(source: Source, ctx: FetchContext): Promise<FetchOutc
     if (source.type === "git") return fetchGitSource(source.url, source.options || {}, ctx)
     if (source.type === "drive") {
         const raw = source.options?.serviceAccountKey || useRuntimeConfig().googleServiceAccountKey
-        if (!raw) throw new Error("No Google service account key configured (NUXT_GOOGLE_SERVICE_ACCOUNT_KEY)")
+        if (!raw) throw new Error("No Google service account key configured (RAG_googleServiceAccountKey)")
         return fetchDriveSource(source.url, {serviceAccountKey: parseServiceAccountKey(raw)}, ctx)
     }
     return fetchUrlSource(source.url, {crawl: source.options?.crawl, maxPages: source.options?.maxPages}, ctx)

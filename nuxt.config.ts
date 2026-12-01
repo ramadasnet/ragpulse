@@ -1,4 +1,5 @@
 import {fileURLToPath} from "node:url"
+import setmeup from "setmeup"
 import {marketingPaths} from "./shared/marketing"
 
 // Build target: `admin` (dashboard, admin API, MCP, sync scheduler), `chat` (public chat page, chat API, embed.js),
@@ -6,6 +7,9 @@ import {marketingPaths} from "./shared/marketing"
 const target = process.env.RAGPULSE_APP || ""
 if (target && target !== "admin" && target !== "chat" && target !== "landing") throw new Error(`Invalid RAGPULSE_APP "${target}", expected admin, chat or landing`)
 const landing = target === "landing"
+
+const settings = setmeup.newInstance()
+settings.load(fileURLToPath(new URL("./settings.json", import.meta.url)))
 
 const chatOnly = ["app/pages/chat/**", "server/api/chat/**", "server/routes/embed.js.ts", "server/middleware/chat-security.ts"]
 const adminOnly = [
@@ -83,94 +87,12 @@ export default defineNuxtConfig({
         }
     },
 
+    // Defaults from settings.json: server/preload.ts loads the actual values at startup
     runtimeConfig: {
+        ...settings.settings,
         session: {maxAge: 30 * 24 * 60 * 60},
         // Build target (RAGPULSE_APP): empty when one server serves both the admin and the chat
-        appTarget: target,
-        mongodbUri: "mongodb://127.0.0.1:27017/ragpulse?directConnection=true",
-        // AI provider API keys: a provider with a key is enabled (keys saved on Global Settings → AI Providers override these)
-        anthropicApiKey: "",
-        geminiApiKey: "",
-        mistralApiKey: "",
-        openaiApiKey: "",
-        opencodeApiKey: "",
-        opencodeGoApiKey: "",
-        openrouterApiKey: "",
-        openrouterBaseUrl: "https://openrouter.ai/api/v1",
-        xaiApiKey: "",
-        // Custom OpenAI-compatible provider, enabled by its base URL. With customAiProvider, model ids without a provider prefix belong to it instead of OpenRouter.
-        customAiProvider: false,
-        aiProviderBaseUrl: "",
-        aiProviderApiKey: "",
-        // Defaults: the embedding model can be changed on the Settings page (stored chunks are then re-embedded)
-        embeddingModel: "openai/text-embedding-3-small",
-        embeddingDimensions: 1536,
-        // Default chat model of projects without their own (can be changed on the Settings page)
-        defaultChatModel: "openrouter/free",
-        // Chat model tried when the model of a request fails (empty = no fallback; can be changed on the Settings page)
-        fallbackModel: "",
-        // Small, cheap model for yes / no decisions such as tagging escalated questions as user specific (empty = the project's model; can be changed on the Settings page)
-        decisionModel: "openai/gpt-6-luna",
-        // Vision model for images and scanned PDFs (empty disables them; PDFs with text are always read locally)
-        visionModel: "openrouter/free",
-        // Max images / scanned PDFs sent to the vision model per source sync, the rest continues on the next sync
-        visionMaxPerSync: 100,
-        // Model that summarizes source code of git repositories (empty disables summaries; can be changed on the Settings page)
-        codeSummaryModel: "openrouter/free",
-        // Max new code files summarized per source sync, the rest continues on the next sync (within an hour)
-        codeSummaryMaxPerSync: 500,
-        // Website crawler User-Agent (empty = RAGPulseBot/1.0 (+chat URL)) and minimum delay between requests to one site
-        crawlerUserAgent: "",
-        crawlerRequestIntervalMs: 500,
-        // Google Drive sources: service account JSON key (single-line JSON or base64); folders are shared with its client_email
-        googleServiceAccountKey: "",
-        // Comma separated list of emails that are auto-provisioned as admins on first login
-        adminEmails: "",
-        // Enables /auth/dev?email=... (only works in development builds)
-        devLogin: false,
-        // Seconds between scheduler ticks checking for sources due for a refresh
-        syncTickSeconds: 60,
-        // Days without activity after which the scheduler deletes chat sessions with their messages and questions (0 keeps them forever)
-        chatSessionRetentionDays: 180,
-        // Days sync runs are kept in each source's history, can be changed on the Settings page
-        syncHistoryDays: 30,
-        // Minutes to wait before emailing an answer to a visitor who is not in the chat, can be changed on the Settings page
-        answerEmailDelayMinutes: 10,
-        // Minutes an escalated chat waits for a human to take over before telling the visitor the answer comes by email, can be changed on the Settings page
-        humanTakeoverWaitMinutes: 5,
-        // Visitor uploads: temp folder (empty = a folder in the system's temp directory) and the Cloudflare R2 bucket used instead
-        // when it is complete (can be changed on the Settings page)
-        uploads: {
-            dir: "",
-            // Model that checks uploads for instructions to an AI, ideally one that reads images (empty = the decision model; can be changed on the Settings page)
-            checkModel: "openai/gpt-6-luna",
-            r2Endpoint: "",
-            r2Bucket: "",
-            r2AccessKeyId: "",
-            r2SecretAccessKey: ""
-        },
-        // Cloudflare Email Service by default: set NUXT_SMTP_PASS (API token) and NUXT_SMTP_FROM to send email
-        smtp: {
-            host: "smtp.mx.cloudflare.net",
-            port: 465,
-            // Empty: implicit TLS on port 465, STARTTLS on other ports
-            secure: "",
-            user: "api_token",
-            pass: "",
-            from: ""
-        },
-        oauth: {
-            google: {clientId: "", clientSecret: "", redirectURL: ""},
-            microsoft: {clientId: "", clientSecret: "", tenant: "common", redirectURL: ""}
-        },
-        public: {
-            appName: "RAGPulse",
-            // Public URLs of the admin and chat instances, e.g. https://admin.ragpulse.example.com (empty = current origin)
-            adminUrl: "",
-            chatUrl: "",
-            // Project whose live chat is embedded on the landing page
-            chatProject: ""
-        }
+        appTarget: target
     },
 
     // Landing is a fully static site: its headers live in landing/public/_headers instead (routeRules would

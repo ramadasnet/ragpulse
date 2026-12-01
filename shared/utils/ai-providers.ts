@@ -22,15 +22,15 @@ export interface AiProviderInfo {
 
 /** Ordered by name, the custom provider last. */
 export const AI_PROVIDERS: AiProviderInfo[] = [
-    {id: "anthropic", name: "Anthropic", baseUrl: "https://api.anthropic.com/v1", env: "NUXT_ANTHROPIC_API_KEY", configKey: "anthropicApiKey", keyPlaceholder: "sk-ant-…", embeddings: false, streamUsage: true},
-    {id: "gemini", name: "Google Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", env: "NUXT_GEMINI_API_KEY", configKey: "geminiApiKey", keyPlaceholder: "AIza…", embeddings: true, streamUsage: true},
-    {id: "mistral", name: "Mistral", baseUrl: "https://api.mistral.ai/v1", env: "NUXT_MISTRAL_API_KEY", configKey: "mistralApiKey", keyPlaceholder: "", embeddings: true, streamUsage: false},
-    {id: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1", env: "NUXT_OPENAI_API_KEY", configKey: "openaiApiKey", keyPlaceholder: "sk-…", embeddings: true, streamUsage: true},
-    {id: "opencode-go", name: "OpenCode Go", baseUrl: "https://opencode.ai/inference/go/openai/v1", env: "NUXT_OPENCODE_GO_API_KEY", configKey: "opencodeGoApiKey", keyPlaceholder: "sk-…", embeddings: false, streamUsage: true},
-    {id: "opencode", name: "OpenCode Zen", baseUrl: "https://opencode.ai/inference/openai/v1", env: "NUXT_OPENCODE_API_KEY", configKey: "opencodeApiKey", keyPlaceholder: "sk-…", embeddings: true, streamUsage: true},
-    {id: "openrouter", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", env: "NUXT_OPENROUTER_API_KEY", configKey: "openrouterApiKey", keyPlaceholder: "sk-or-…", embeddings: true, streamUsage: true},
-    {id: "xai", name: "xAI", baseUrl: "https://api.x.ai/v1", env: "NUXT_XAI_API_KEY", configKey: "xaiApiKey", keyPlaceholder: "xai-…", embeddings: false, streamUsage: true},
-    {id: "custom", name: "Custom AI provider", baseUrl: "", env: "NUXT_AI_PROVIDER_API_KEY", configKey: "aiProviderApiKey", keyPlaceholder: "sk-…", embeddings: true, streamUsage: true}
+    {id: "anthropic", name: "Anthropic", baseUrl: "https://api.anthropic.com/v1", env: "RAG_anthropicApiKey", configKey: "anthropicApiKey", keyPlaceholder: "sk-ant-…", embeddings: false, streamUsage: true},
+    {id: "gemini", name: "Google Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", env: "RAG_geminiApiKey", configKey: "geminiApiKey", keyPlaceholder: "AIza…", embeddings: true, streamUsage: true},
+    {id: "mistral", name: "Mistral", baseUrl: "https://api.mistral.ai/v1", env: "RAG_mistralApiKey", configKey: "mistralApiKey", keyPlaceholder: "", embeddings: true, streamUsage: false},
+    {id: "openai", name: "OpenAI", baseUrl: "https://api.openai.com/v1", env: "RAG_openaiApiKey", configKey: "openaiApiKey", keyPlaceholder: "sk-…", embeddings: true, streamUsage: true},
+    {id: "opencode-go", name: "OpenCode Go", baseUrl: "https://opencode.ai/inference/go/openai/v1", env: "RAG_opencodeGoApiKey", configKey: "opencodeGoApiKey", keyPlaceholder: "sk-…", embeddings: false, streamUsage: true},
+    {id: "opencode", name: "OpenCode Zen", baseUrl: "https://opencode.ai/inference/openai/v1", env: "RAG_opencodeApiKey", configKey: "opencodeApiKey", keyPlaceholder: "sk-…", embeddings: true, streamUsage: true},
+    {id: "openrouter", name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", env: "RAG_openrouterApiKey", configKey: "openrouterApiKey", keyPlaceholder: "sk-or-…", embeddings: true, streamUsage: true},
+    {id: "xai", name: "xAI", baseUrl: "https://api.x.ai/v1", env: "RAG_xaiApiKey", configKey: "xaiApiKey", keyPlaceholder: "xai-…", embeddings: false, streamUsage: true},
+    {id: "custom", name: "Custom AI provider", baseUrl: "", env: "RAG_aiProviderApiKey", configKey: "aiProviderApiKey", keyPlaceholder: "sk-…", embeddings: true, streamUsage: true}
 ]
 
 /** Names of the providers with embedding models, for messages: "Google Gemini, Mistral, … or Custom AI provider" */

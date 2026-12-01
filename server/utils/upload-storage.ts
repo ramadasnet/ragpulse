@@ -12,7 +12,7 @@ type BucketSettings = Pick<AppSettings, "uploadR2Endpoint" | "uploadR2Bucket" | 
 /** Files of other programs in a custom folder are never touched */
 const TEMP_FILE_RE = /^([0-9A-Za-z]{16})\.upload$/
 
-/** The temp folder: a per-database subfolder of NUXT_UPLOADS_DIR or of the system's temp directory, so several databases never sweep each other's files. */
+/** The temp folder: a per-database subfolder of RAG_uploads_dir or of the system's temp directory, so several databases never sweep each other's files. */
 function uploadsDir(): string {
     const config = useRuntimeConfig()
     const custom = String(config.uploads?.dir || "").trim()
@@ -116,7 +116,7 @@ export async function deleteStoredUpload(upload: Upload): Promise<void> {
     else await rm(tempPath(upload._id), {force: true})
 }
 
-/** Files a custom NUXT_UPLOADS_DIR holds directly (stored before the per-database subfolder existed) are moved into the subfolder, or they would be unreachable. */
+/** Files a custom RAG_uploads_dir holds directly (stored before the per-database subfolder existed) are moved into the subfolder, or they would be unreachable. */
 async function migrateLegacyTempUploads(): Promise<void> {
     const custom = String(useRuntimeConfig().uploads?.dir || "").trim()
     if (!custom) return

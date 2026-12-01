@@ -56,7 +56,7 @@ The bundled MongoDB port is exposed only on localhost; the application container
 
 ```bash
 bun install                       # or: make install
-docker compose up -d mongodb      # or: make db, or point NUXT_MONGODB_URI to Atlas
+docker compose up -d mongodb      # or: make db, or point RAG_mongodbUri to Atlas
 bun run dev                       # or: make dev, all apps on one origin at http://localhost:3000
 bun run dev:admin                 # or: make dev-admin, admin instance on http://localhost:3030
 bun run dev:chat                  # or: make dev-chat, chat instance on http://localhost:3031
@@ -69,9 +69,9 @@ scripts mirror the production split as separate instances that can run at the sa
 directory); they point the public admin and chat URLs at `http://localhost:3030` / `:3031` automatically, so embed snippets,
 the appearance preview and origin checks work across them.
 
-Set `NUXT_DEV_LOGIN=true` to use `/auth/dev?email=you@example.com` in development without OAuth — `http://localhost:3000/auth/dev?...`
+Set `RAG_devLogin=true` to use `/auth/dev?email=you@example.com` in development without OAuth — `http://localhost:3000/auth/dev?...`
 for `bun run dev`, `http://localhost:3030/auth/dev?...` for `bun run dev:admin` (the email must be listed in
-`NUXT_ADMIN_EMAILS` or already invited). This shortcut does not exist in production builds.
+`RAG_adminEmails` or already invited). This shortcut does not exist in production builds.
 
 ### Production build
 
@@ -83,7 +83,7 @@ bun run build:landing                  # landing: static HTML + assets in .outpu
 
 The landing page is a fully static site: deploy `.output/public` to Cloudflare Pages or Workers static assets,
 no server needed (Pages: build command `bun run build:landing`, output directory `.output/public`). Set
-`NUXT_PUBLIC_CHAT_URL` and `NUXT_PUBLIC_CHAT_PROJECT` at build time so the live chat embedded on the page points at the chat instance.
+`RAG_public_chatUrl` and `RAG_public_chatProject` at build time so the live chat embedded on the page points at the chat instance.
 
 `make docker-build` builds both Docker images, `make up` / `make down` start and stop the Docker Compose stack.
 
@@ -105,38 +105,38 @@ The redeploy step is skipped unless both `DOKPLOY_URL` and `DOKPLOY_API_KEY` are
 
 ## Configuration
 
-All settings are environment variables, see [`.env.example`](.env.example). Both apps take the same configuration. The important ones:
+Settings are loaded with [SetMeUp](https://github.com/igoramadas/setmeup) once at startup: the defaults in [`settings.json`](settings.json), then [Infisical](#secrets-from-infisical), then `RAG_` environment variables, with one underscore per level of `settings.json` (`smtp.pass` = `RAG_smtp_pass`), see [`.env.example`](.env.example). Both apps take the same configuration. The important ones:
 
-| Variable                                                                             | Description                                                                                                                                                                                        |
-| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NUXT_PUBLIC_ADMIN_URL`                                                              | Public URL of the admin app (OAuth redirects, MCP endpoint, links in support emails)                                                                                                               |
-| `NUXT_PUBLIC_CHAT_URL`                                                               | Public URL of the chat app (embed snippets, chat links, appearance preview)                                                                                                                        |
-| `NUXT_APP_SECRET`                                                                    | 32+ chars secret for the admin session cookie and visitor IP hashing                                                                                                                               |
-| `NUXT_ADMIN_EMAILS`                                                                  | Emails auto-provisioned as admins on first login. Everyone else must be invited from **Users**                                                                                                     |
-| `NUXT_MONGODB_URI`                                                                   | MongoDB connection string                                                                                                                                                                          |
-| `NUXT_<PROVIDER>_API_KEY`                                                            | Enables a provider: `OPENROUTER`, `ANTHROPIC`, `GEMINI`, `MISTRAL`, `OPENAI`, `OPENCODE`, `OPENCODE_GO`, `XAI`. Change keys on **Global Settings** instead                                         |
-| `NUXT_CUSTOM_AI_PROVIDER` / `NUXT_AI_PROVIDER_BASE_URL` / `NUXT_AI_PROVIDER_API_KEY` | Custom OpenAI-compatible endpoint, enabled by its base URL. `NUXT_CUSTOM_AI_PROVIDER` makes unprefixed model ids belong to it instead of OpenRouter                                                |
-| `NUXT_EMBEDDING_MODEL` / `NUXT_EMBEDDING_DIMENSIONS`                                 | Default embedding model (default `openai/text-embedding-3-small`, 1536). Change it on **Global Settings** instead (see below)                                                                      |
-| `NUXT_VISION_MODEL` / `NUXT_VISION_MAX_PER_SYNC`                                     | Vision model for images and scanned PDFs (default `openrouter/free`, empty disables), max new files per sync (100)                                                                                 |
-| `NUXT_DEFAULT_CHAT_MODEL`                                                            | Default chat model of projects without a model of their own (default `openrouter/free`). Change it on **Global Settings** instead (see below)                                                      |
-| `NUXT_FALLBACK_MODEL`                                                                | Chat model retried once when a request to the project's model fails (empty = none). Change it on **Global Settings** instead (see below)                                                           |
-| `NUXT_DECISION_MODEL`                                                                | Small, cheap model for yes / no decisions such as tagging user-specific questions (default `openai/gpt-6-luna`, empty = the project's model). Change it on **Global Settings** instead             |
-| `NUXT_CODE_SUMMARY_MODEL` / `NUXT_CODE_SUMMARY_MAX_PER_SYNC`                         | Default model for source code summaries (`openrouter/free`, empty disables), max new files per sync (500)                                                                                          |
-| `NUXT_CRAWLER_USER_AGENT` / `NUXT_CRAWLER_REQUEST_INTERVAL_MS`                       | Default website crawler User-Agent (empty = `RAGPulseBot/1.0 (+chat URL)`) and delay between requests to one site (500)                                                                            |
-| `NUXT_OAUTH_GOOGLE_*`, `NUXT_OAUTH_MICROSOFT_*`                                      | Social login. Redirect URIs: `/auth/google`, `/auth/microsoft`                                                                                                                                     |
-| `NUXT_GOOGLE_SERVICE_ACCOUNT_KEY`                                                    | Service account JSON key (single-line or base64) for Google Drive sources; folders are shared with its client_email                                                                                |
-| `NUXT_SMTP_PASS` / `NUXT_SMTP_FROM`                                                  | Outgoing email for escalations, replies and invites: Cloudflare API token and sender address (see below)                                                                                           |
-| `NUXT_CHAT_SESSION_RETENTION_DAYS`                                                   | Days without activity after which chat sessions, their messages and questions are deleted (default 180, `0` keeps them forever)                                                                    |
-| `NUXT_SYNC_HISTORY_DAYS`                                                             | Days sync runs are kept in each source's history (default 30, max 365). Change it on **Global Settings** instead (see below)                                                                       |
-| `NUXT_ANSWER_EMAIL_DELAY_MINUTES`                                                    | Minutes before an answer is emailed to a visitor who isn't in the chat (default 10, max 1440). Change it on **Global Settings** instead                                                            |
-| `NUXT_HUMAN_TAKEOVER_WAIT_MINUTES`                                                   | Minutes an escalated chat waits for a human to take over before telling the visitor the answer comes by email (default 5, max 1440). Change it on **Global Settings** instead                      |
-| `NUXT_UPLOADS_DIR`                                                                   | Base folder for visitor uploads; a subfolder per database is used (default: the system temp directory). Only used while no Cloudflare R2 bucket is configured on **Global Settings**               |
-| `NUXT_UPLOADS_CHECK_MODEL`                                                           | Model that checks uploads for instructions to an AI, ideally one that reads images (default `openai/gpt-6-luna`, empty = the decision model). Change it on **Global Settings** instead (see below) |
-| `NUXT_UPLOADS_R2_ENDPOINT` / `NUXT_UPLOADS_R2_BUCKET`                                | Cloudflare R2 bucket for visitor uploads: the S3 API endpoint of the account and the bucket name. Change them on **Global Settings** instead (see below)                                           |
-| `NUXT_UPLOADS_R2_ACCESS_KEY_ID` / `NUXT_UPLOADS_R2_SECRET_ACCESS_KEY`                | R2 API token of the uploads bucket. Change it on **Global Settings** instead (see below)                                                                                                           |
-| `RAGPULSE_LOG_LEVEL`                                                                 | Minimum log level: `debug`, `info`, `warn` or `error` (default `info`)                                                                                                                             |
-| `RAGPULSE_LOG_JSON`                                                                  | One JSON line per log entry for log collectors (default enabled in production, disabled in development)                                                                                            |
-| `RAGPULSE_ALLOW_PRIVATE_URLS`                                                        | Allow source, branding, AI-provider and webhook URLs at private/internal addresses (intranet installs, local inference). Keep unset otherwise                                                      |
+| Variable                                                                  | Description                                                                                                                                                                                        |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RAG_public_adminUrl`                                                     | Public URL of the admin app (OAuth redirects, MCP endpoint, links in support emails)                                                                                                               |
+| `RAG_public_chatUrl`                                                      | Public URL of the chat app (embed snippets, chat links, appearance preview)                                                                                                                        |
+| `RAG_appSecret`                                                           | 32+ chars secret for the admin session cookie and visitor IP hashing                                                                                                                               |
+| `RAG_adminEmails`                                                         | Emails auto-provisioned as admins on first login. Everyone else must be invited from **Users**                                                                                                     |
+| `RAG_mongodbUri`                                                          | MongoDB connection string                                                                                                                                                                          |
+| `RAG_<provider>ApiKey`                                                    | Enables a provider: `openrouter`, `anthropic`, `gemini`, `mistral`, `openai`, `opencode`, `opencodeGo`, `xai`. Change keys on **Global Settings** instead                                          |
+| `RAG_customAiProvider` / `RAG_aiProviderBaseUrl` / `RAG_aiProviderApiKey` | Custom OpenAI-compatible endpoint, enabled by its base URL. `RAG_customAiProvider` makes unprefixed model ids belong to it instead of OpenRouter                                                   |
+| `RAG_embeddingModel` / `RAG_embeddingDimensions`                          | Default embedding model (default `openai/text-embedding-3-small`, 1536). Change it on **Global Settings** instead (see below)                                                                      |
+| `RAG_visionModel` / `RAG_visionMaxPerSync`                                | Vision model for images and scanned PDFs (default `openrouter/free`, empty disables), max new files per sync (100)                                                                                 |
+| `RAG_defaultChatModel`                                                    | Default chat model of projects without a model of their own (default `openrouter/free`). Change it on **Global Settings** instead (see below)                                                      |
+| `RAG_fallbackModel`                                                       | Chat model retried once when a request to the project's model fails (empty = none). Change it on **Global Settings** instead (see below)                                                           |
+| `RAG_decisionModel`                                                       | Small, cheap model for yes / no decisions such as tagging user-specific questions (default `openai/gpt-6-luna`, empty = the project's model). Change it on **Global Settings** instead             |
+| `RAG_codeSummaryModel` / `RAG_codeSummaryMaxPerSync`                      | Default model for source code summaries (`openrouter/free`, empty disables), max new files per sync (500)                                                                                          |
+| `RAG_crawlerUserAgent` / `RAG_crawlerRequestIntervalMs`                   | Default website crawler User-Agent (empty = `RAGPulseBot/1.0 (+chat URL)`) and delay between requests to one site (500)                                                                            |
+| `RAG_oauth_google_*`, `RAG_oauth_microsoft_*`                             | Social login. Redirect URIs: `/auth/google`, `/auth/microsoft`                                                                                                                                     |
+| `RAG_googleServiceAccountKey`                                             | Service account JSON key (single-line or base64) for Google Drive sources; folders are shared with its client_email                                                                                |
+| `RAG_smtp_pass` / `RAG_smtp_from`                                         | Outgoing email for escalations, replies and invites: Cloudflare API token and sender address (see below)                                                                                           |
+| `RAG_chatSessionRetentionDays`                                            | Days without activity after which chat sessions, their messages and questions are deleted (default 180, `0` keeps them forever)                                                                    |
+| `RAG_syncHistoryDays`                                                     | Days sync runs are kept in each source's history (default 30, max 365). Change it on **Global Settings** instead (see below)                                                                       |
+| `RAG_answerEmailDelayMinutes`                                             | Minutes before an answer is emailed to a visitor who isn't in the chat (default 10, max 1440). Change it on **Global Settings** instead                                                            |
+| `RAG_humanTakeoverWaitMinutes`                                            | Minutes an escalated chat waits for a human to take over before telling the visitor the answer comes by email (default 5, max 1440). Change it on **Global Settings** instead                      |
+| `RAG_uploads_dir`                                                         | Base folder for visitor uploads; a subfolder per database is used (default: the system temp directory). Only used while no Cloudflare R2 bucket is configured on **Global Settings**               |
+| `RAG_uploads_checkModel`                                                  | Model that checks uploads for instructions to an AI, ideally one that reads images (default `openai/gpt-6-luna`, empty = the decision model). Change it on **Global Settings** instead (see below) |
+| `RAG_uploads_r2Endpoint` / `RAG_uploads_r2Bucket`                         | Cloudflare R2 bucket for visitor uploads: the S3 API endpoint of the account and the bucket name. Change them on **Global Settings** instead (see below)                                           |
+| `RAG_uploads_r2AccessKeyId` / `RAG_uploads_r2SecretAccessKey`             | R2 API token of the uploads bucket. Change it on **Global Settings** instead (see below)                                                                                                           |
+| `RAG_log_level`                                                           | Minimum log level: `debug`, `info`, `warn` or `error` (default `info`)                                                                                                                             |
+| `RAG_log_json`                                                            | One JSON line per log entry for log collectors (default enabled in production, disabled in development)                                                                                            |
+| `RAG_allowPrivateUrls`                                                    | Allow source, branding, AI-provider and webhook URLs at private/internal addresses (intranet installs, local inference). Keep unset otherwise                                                      |
 
 ### Global Settings page
 
@@ -148,7 +148,7 @@ Admins can change these workspace-wide settings on **Global Settings**; saved va
   are tested when the page opens, and the other settings can only be saved while every enabled provider passed its test.
   Providers with a key are enabled (the custom one with a base URL). Several can be enabled at once: the model pickers list
   the models of all of them, and model ids carry their provider as a prefix (`openai:gpt-5-mini`, `openrouter:z-ai/glm-4.6`). Ids without a prefix, saved
-  before multiple providers were supported, belong to OpenRouter (or to the custom provider when `NUXT_CUSTOM_AI_PROVIDER` or
+  before multiple providers were supported, belong to OpenRouter (or to the custom provider when `RAG_customAiProvider` or
   the former custom provider toggle was on).
 - **Global system instructions**: base rules added to the chat answers of **all projects**, with precedence over each project's
   own instructions. The default forbids sharing credentials, private keys, environment variables, secrets and personal
@@ -172,32 +172,32 @@ Admins can change these workspace-wide settings on **Global Settings**; saved va
 ### Email
 
 Outgoing email uses [Cloudflare Email Service](https://developers.cloudflare.com/email-service/api/send-emails/smtp/) by default
-(`smtp.mx.cloudflare.net`, port 465 with implicit TLS, user `api_token`). Set `NUXT_SMTP_PASS` to a Cloudflare API token with the
-**Email Sending: Edit** permission and `NUXT_SMTP_FROM` to a sender on a domain onboarded for Email Sending, e.g.
-`RAGPulse <support@example.com>`. To use another server, override `NUXT_SMTP_HOST`, `NUXT_SMTP_PORT` and `NUXT_SMTP_USER`
-(port 465 uses implicit TLS, other ports STARTTLS; `NUXT_SMTP_SECURE=true|false` overrides it). Empty values use the defaults.
+(`smtp.mx.cloudflare.net`, port 465 with implicit TLS, user `api_token`). Set `RAG_smtp_pass` (or the `CLOUDFLARE_API_TOKEN` environment
+variable, used only while host, port, TLS and user are the defaults) to a Cloudflare API token with the **Email Sending: Edit** permission and `RAG_smtp_from` to a sender on a domain onboarded for Email Sending, e.g.
+`RAGPulse <support@example.com>`. To use another server, override `RAG_smtp_host`, `RAG_smtp_port` and `RAG_smtp_user`
+(port 465 uses implicit TLS, other ports STARTTLS; `RAG_smtp_secure=true|false` overrides it). Empty values use the defaults.
 Without a sender, or without a password on Cloudflare, email is disabled and **System** shows a warning.
 
 ### Secrets from Infisical
 
 Instead of putting every secret in `.env`, both apps can load them from Infisical when they start. Create a machine identity
-with Universal Auth and read access to the project environment, then set only `RAGPULSE_INFISICAL_CLIENT_ID`,
-`RAGPULSE_INFISICAL_CLIENT_SECRET` and `RAGPULSE_INFISICAL_PROJECT_ID` (plus `RAGPULSE_INFISICAL_ENVIRONMENT` if it is not
-`prod`) in the environment. Store the other variables in Infisical with the same names (`NUXT_APP_SECRET`, `NUXT_MONGODB_URI`, ...).
+with Universal Auth and read access to the project environment, then set only `RAG_INFISICAL_CLIENT_ID`,
+`RAG_INFISICAL_CLIENT_SECRET` and `RAG_INFISICAL_PROJECT_ID` (plus `RAG_INFISICAL_ENVIRONMENT` if it is not
+`prod`) in the environment. Store the settings in Infisical with the variable names without the `RAG_` prefix (`appSecret`, `mongodbUri`, `smtp_pass`, ...).
 
-| Variable                           | Description                                                                                     | Default when unset                                  |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `RAGPULSE_INFISICAL_CLIENT_ID`     | Infisical Universal Auth client ID; when set, startup loads the other variables from Infisical. | Unset; Infisical is not used                        |
-| `RAGPULSE_INFISICAL_CLIENT_SECRET` | Infisical Universal Auth client secret.                                                         | Unset; required with `RAGPULSE_INFISICAL_CLIENT_ID` |
-| `RAGPULSE_INFISICAL_PROJECT_ID`    | Infisical project ID.                                                                           | Unset; required with `RAGPULSE_INFISICAL_CLIENT_ID` |
-| `RAGPULSE_INFISICAL_ENVIRONMENT`   | Infisical environment slug.                                                                     | `prod`                                              |
-| `RAGPULSE_INFISICAL_SECRET_PATH`   | Infisical folder path that holds the secrets.                                                   | `/`                                                 |
-| `RAGPULSE_INFISICAL_SITE_URL`      | Infisical instance URL, for the EU cloud or a self-hosted instance.                             | `https://app.infisical.com`                         |
+| Variable                      | Description                                                                              | Default when unset                             |
+| ----------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `RAG_INFISICAL_CLIENT_ID`     | Infisical Universal Auth client ID; when set, startup loads the settings from Infisical. | Unset; Infisical is not used                   |
+| `RAG_INFISICAL_CLIENT_SECRET` | Infisical Universal Auth client secret.                                                  | Unset; required with `RAG_INFISICAL_CLIENT_ID` |
+| `RAG_INFISICAL_PROJECT_ID`    | Infisical project ID.                                                                    | Unset; required with `RAG_INFISICAL_CLIENT_ID` |
+| `RAG_INFISICAL_ENVIRONMENT`   | Infisical environment slug.                                                              | `prod`                                         |
+| `RAG_INFISICAL_SECRET_PATH`   | Infisical folder path that holds the secrets.                                            | `/`                                            |
+| `RAG_INFISICAL_SITE_URL`      | Infisical instance URL, for the EU cloud or a self-hosted instance.                      | `https://app.infisical.com`                    |
 
 `bun run dev`, `bun run start` and the Docker images preload `server/preload.ts` before the runtime
-config is read. Builds, typechecks and tests do not contact Infisical. Variables that already have a non-empty value in the
-environment (`.env`, `docker-compose.yml`) are kept, so they win over Infisical; remove placeholders such as the example
-`NUXT_APP_SECRET` from `.env`. If Infisical cannot be reached, the process exits on startup (and the container restart policy
+config is read. Builds, typechecks and tests do not contact Infisical. `RAG_` variables with a non-empty value in the
+environment (`.env`, `docker-compose.yml`) win over Infisical; remove placeholders such as the example
+`RAG_appSecret` from `.env`. If Infisical cannot be reached, the process exits on startup (and the container restart policy
 tries again). Secrets are never written to disk or baked into the images; rotate a secret in Infisical and restart to apply it.
 
 ## Concepts
@@ -220,9 +220,9 @@ the icon as the assistant's avatar.
 - **Git repositories** — shallow-cloned; documentation files (`*.md`, `*.mdx`, `*.txt`, `*.rst`, `*.adoc`, `README*`, `*.pdf`, `docs/**`)
   and source code (common programming languages plus manifests such as `package.json`, `Dockerfile`, compose files; tests and
   generated files are skipped) by default, customizable include/exclude globs, optional access token for private repos.
-  Each code file is summarized by `NUXT_CODE_SUMMARY_MODEL` with the repository (README, file tree) as context, and an
+  Each code file is summarized by `RAG_codeSummaryModel` with the repository (README, file tree) as context, and an
   **"How the application works"** document is written from all summaries, so the assistant can answer technical questions.
-  Summaries are cached; at most `NUXT_CODE_SUMMARY_MAX_PER_SYNC` new files are summarized per sync and the rest follow within an hour.
+  Summaries are cached; at most `RAG_codeSummaryMaxPerSync` new files are summarized per sync and the rest follow within an hour.
   The overview is written again only when at least 10% of its inputs (file summaries, README) changed since it was written.
   Before cloning, the branch's latest commit is checked with `git ls-remote`: when neither the commit nor the source settings
   (index detail, include/exclude patterns, models) changed since the last complete sync, the repository isn't cloned at all.
@@ -235,17 +235,17 @@ Requests` responses slow the site down and are retried after `Retry-After`. A cr
   and converted to Markdown, Office files, PDFs, images and text/markdown/csv files are indexed as well. Shortcuts to files
   are followed, shortcuts to folders are skipped. Files are compared by Drive version and only re-downloaded when they changed.
   Setup: create a service account in Google Cloud, enable the Google Drive API, share each folder with its `client_email` as
-  **Viewer**, and set `NUXT_GOOGLE_SERVICE_ACCOUNT_KEY` to the JSON key (a different key can be pasted per source).
+  **Viewer**, and set `RAG_googleServiceAccountKey` to the JSON key (a different key can be pasted per source).
 - **PDFs, images and Office files** (PNG, JPEG, WebP, GIF, Word, PowerPoint, Excel, up to 20 MB) from repositories, URLs and
   Drive — the text of PDFs is extracted locally and Word/PowerPoint/Excel files are converted to Markdown locally.
-  Images and scanned PDFs are transcribed by the configured vision model (`NUXT_VISION_MODEL`); tiny images such as icons are
+  Images and scanned PDFs are transcribed by the configured vision model (`RAG_visionModel`); tiny images such as icons are
   skipped and results are cached, so unchanged files are never sent twice.
 
 Everything is converted to Markdown, split into heading-aware chunks, embedded through the configured AI provider and stored in MongoDB.
 Unchanged documents and chunks are never re-embedded. Sources refresh automatically: every 7 days by default, configurable per
 project and per source (every 2, 4, 12 or 24 hours, every 2, 3, 7 or 14 days, or **Manual only** — synced only when you click
 Sync). Sources are edited on their own page; the type of a source (website, git, Drive) can't be changed once it's added. Each source keeps a history of its sync runs (files, total size and duration per run,
-for `NUXT_SYNC_HISTORY_DAYS` days), opened from the history button in the source list.
+for `RAG_syncHistoryDays` days), opened from the history button in the source list.
 
 #### Index detail
 
@@ -295,7 +295,7 @@ returning to an ended conversation gets a new chat from scratch, and the team ca
 questions only records the answer (FAQ, email) without posting it to the chat. Ended conversations can still be finished.
 Each answered question has exactly one FAQ entry: learning skips everything up to the conversation's last answered question, and
 answering a question of an already finished conversation reuses the entry learned from it.
-Conversations without activity for 180 days (`NUXT_CHAT_SESSION_RETENTION_DAYS`) are deleted automatically by the scheduler.
+Conversations without activity for 180 days (`RAG_chatSessionRetentionDays`) are deleted automatically by the scheduler.
 
 ### Chat file uploads
 
@@ -311,7 +311,7 @@ transcribes them, and when the model can't see images the transcription is check
 Files are limited to a configurable size each (default 5 MB), and a conversation keeps at most 30 files: further uploads are
 refused. The assistant reads up to a configurable number of files per conversation (default 3); further files are kept for the
 team and the chat is escalated. Files are stored in the Cloudflare R2 bucket when one is configured, otherwise in the temp
-folder of the server that received them (a per-database subfolder of `NUXT_UPLOADS_DIR`, or of the system temp directory).
+folder of the server that received them (a per-database subfolder of `RAG_uploads_dir`, or of the system temp directory).
 The temp folder is local to each instance: in split admin/chat deployments the team can only download files from a bucket, so configure one there.
 Uploaded files are deleted when the conversation ends, after a number of days, or never (**Delete uploaded files**), and always
 when the conversation is deleted. Files a browser can show (images, PDFs, text, audio and video) open in a preview, for visitors in

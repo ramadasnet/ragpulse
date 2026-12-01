@@ -18,9 +18,9 @@ services:
       - mongodb
     env_file: .env
     environment: &urls
-      NUXT_MONGODB_URI: mongodb://mongodb:27017/ragpulse?directConnection=true
-      NUXT_PUBLIC_ADMIN_URL: ${NUXT_PUBLIC_ADMIN_URL:-http://localhost:3000}
-      NUXT_PUBLIC_CHAT_URL: ${NUXT_PUBLIC_CHAT_URL:-http://localhost:3001}
+      RAG_mongodbUri: mongodb://mongodb:27017/ragpulse?directConnection=true
+      RAG_public_adminUrl: ${RAG_public_adminUrl:-http://localhost:3000}
+      RAG_public_chatUrl: ${RAG_public_chatUrl:-http://localhost:3001}
     ports:
       - "3000:3000"
 

@@ -7,7 +7,7 @@ definePageMeta({layout: "blank"})
 
 useMarketingSeo(home, [marketingOrganization, marketingWebsite, marketingApplication])
 
-// Live chat: the floating launcher is served by the chat instance (NUXT_PUBLIC_CHAT_URL / NUXT_PUBLIC_CHAT_PROJECT at build time)
+// Live chat: the floating launcher is served by the chat instance (RAG_public_chatUrl / RAG_public_chatProject at build time)
 const chatProject = String(useRuntimeConfig().public.chatProject || "")
 const chatBase = String(useRuntimeConfig().public.chatUrl || "").replace(/\/+$/, "")
 if (chatBase && chatProject) useHead({script: [{src: `${chatBase}/embed.js`, "data-project": chatProject, async: true, tagPosition: "bodyClose"}]})

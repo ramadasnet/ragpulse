@@ -135,7 +135,7 @@ export async function readLimitedJson(event: H3Event, maxBytes = 16_384): Promis
 
 /** Privacy friendly IP hash: rotates daily. */
 export function hashIp(ip: string): string {
-    const secret = process.env.NUXT_APP_SECRET || process.env.NUXT_SESSION_PASSWORD || "ragpulse"
+    const secret = process.env.NUXT_APP_SECRET || "ragpulse"
     return sha256(`${ip}|${new Date().toISOString().slice(0, 10)}|${secret}`).slice(0, 32)
 }
 

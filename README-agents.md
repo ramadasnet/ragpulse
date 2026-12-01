@@ -28,8 +28,9 @@ Self-hosted, single-tenant AI support chat: indexes docs (FAQ, git repos, web pa
 
 ## Conventions
 
-- App config envs are `NUXT_*` (nuxt-auth-utils style); infra envs are `RAGPULSE_*` (`RAGPULSE_APP`, `RAGPULSE_BUILD_DIR`, `RAGPULSE_INFISICAL_*`)
-- `server/preload.ts` runs via `bun --preload` in every dev/start/Docker command and loads Infisical secrets before Nuxt reads config — always run through the package.json scripts, never bare `nuxt`
+- Settings: SetMeUp loads `settings.json` defaults, then Infisical (`RAG_INFISICAL_*` bootstrap, keys without prefix), then `RAG_` envs (`RAG_smtp_pass` = `smtp.pass`) once at startup, and hands them to Nuxt runtime config as `NUXT_*` envs (`server/utils/startup-settings.ts`); directly set `NUXT_*` envs are replaced. Build envs stay `RAGPULSE_APP` / `RAGPULSE_BUILD_DIR`
+- `CLOUDFLARE_API_TOKEN` is the SMTP password fallback only for the default Cloudflare transport (host, port, TLS, user unchanged)
+- `server/preload.ts` runs via `bun --preload` in every dev/start/Docker command and loads the settings before Nuxt reads config (also for `build:landing`, which needs the `public` settings) — always run through the package.json scripts, never bare `nuxt`
 - `landing/` contains only `public/` assets; the landing pages live in the main `app/` tree
 
 ## Corner cases

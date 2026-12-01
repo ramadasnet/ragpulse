@@ -7,7 +7,7 @@ test("default MongoDB URI matches the local development example and uses a direc
     const cwd = fileURLToPath(new URL("../", import.meta.url))
     const config = await loadNuxtConfig({cwd, dotenv: false})
     const example = await readFile(new URL("../.env.example", import.meta.url), "utf8")
-    const exampleUri = example.match(/^NUXT_MONGODB_URI=(.+)$/m)?.[1]
+    const exampleUri = example.match(/^RAG_mongodbUri=(.+)$/m)?.[1]
 
     expect(exampleUri).toBeDefined()
     expect(config.runtimeConfig.mongodbUri).toBe(exampleUri)

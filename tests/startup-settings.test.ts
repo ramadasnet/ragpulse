@@ -52,6 +52,18 @@ describe("startup settings", () => {
         expect(fetchSpy).not.toHaveBeenCalled()
     })
 
+    test("production uses settings.json only, development adds settings.development.json", async () => {
+        process.env.NODE_ENV = "production"
+        await loadStartupSettings(root)
+        expect(process.env.NUXT_MONGODB_URI).toBe("")
+        expect(process.env.NUXT_LOG_JSON).toBe("true")
+
+        process.env = {}
+        await loadStartupSettings(root)
+        expect(process.env.NUXT_MONGODB_URI).toBe("mongodb://127.0.0.1:27017/ragpulse?directConnection=true")
+        expect(process.env.NUXT_LOG_JSON).toBe("false")
+    })
+
     test("requires the client secret and project ID", async () => {
         process.env.RAG_INFISICAL_CLIENT_ID = "client-id"
         await expect(loadStartupSettings(root)).rejects.toThrow("RAG_INFISICAL_CLIENT_SECRET")

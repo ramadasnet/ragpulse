@@ -1,4 +1,5 @@
-// Default settings, loaded by SetMeUp at startup (server/utils/startup-settings.ts).
+// Production defaults, loaded by SetMeUp at startup (server/utils/startup-settings.ts), followed by settings.<APP_ENV or NODE_ENV>.json
+// (settings.development.json when neither is set) for environment specific values. Credentials are never stored here.
 // Override them with Infisical secrets or RAG_ prefixed environment variables, one underscore per level:
 // mongodbUri = RAG_mongodbUri, smtp.pass = RAG_smtp_pass, public.adminUrl = RAG_public_adminUrl.
 {
@@ -6,7 +7,8 @@
     "appSecret": "",
     // Comma separated list of emails that are auto-provisioned as admins on first login
     "adminEmails": "",
-    "mongodbUri": "mongodb://127.0.0.1:27017/ragpulse?directConnection=true",
+    // MongoDB connection string (required, usually with credentials)
+    "mongodbUri": "",
     // AI provider API keys: a provider with a key is enabled (keys saved on Global Settings → AI Providers override these)
     "anthropicApiKey": "",
     "geminiApiKey": "",
@@ -85,8 +87,8 @@
     "log": {
         // Minimum log level: debug, info, warn or error
         "level": "info",
-        // One JSON line per log entry for log collectors (empty = enabled in production only)
-        "json": ""
+        // One JSON line per log entry for log collectors
+        "json": true
     },
     "public": {
         "appName": "RAGPulse",

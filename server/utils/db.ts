@@ -73,6 +73,7 @@ export function newId(length = 16): string {
 
 async function connect(): Promise<DbState> {
     const config = useRuntimeConfig()
+    if (!config.mongodbUri) throw new Error("RAG_mongodbUri is not set")
     const client = new MongoClient(config.mongodbUri, {maxPoolSize: 20, appName: "ragpulse"})
     // Hostnames only, never credentials: failed connects must show where the client tried to connect
     const hosts = client.options.hosts.join(", ")

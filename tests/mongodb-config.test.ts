@@ -1,15 +1,15 @@
 import {expect, test} from "bun:test"
 import {readFile} from "node:fs/promises"
 import {fileURLToPath} from "node:url"
-import {loadNuxtConfig} from "@nuxt/kit"
+import setmeup from "setmeup"
 
-test("default MongoDB URI matches the local development example and uses a direct connection", async () => {
-    const cwd = fileURLToPath(new URL("../", import.meta.url))
-    const config = await loadNuxtConfig({cwd, dotenv: false})
+test("development MongoDB URI matches the local development example and uses a direct connection", async () => {
+    const settings = setmeup.newInstance()
+    settings.load(fileURLToPath(new URL("../settings.development.json", import.meta.url)))
     const example = await readFile(new URL("../.env.example", import.meta.url), "utf8")
     const exampleUri = example.match(/^RAG_mongodbUri=(.+)$/m)?.[1]
 
     expect(exampleUri).toBeDefined()
-    expect(config.runtimeConfig.mongodbUri).toBe(exampleUri)
-    expect(new URL(config.runtimeConfig.mongodbUri).searchParams.get("directConnection")).toBe("true")
+    expect(settings.settings.mongodbUri).toBe(exampleUri)
+    expect(new URL(settings.settings.mongodbUri).searchParams.get("directConnection")).toBe("true")
 })

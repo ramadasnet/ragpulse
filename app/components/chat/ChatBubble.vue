@@ -32,11 +32,11 @@ const linkSources = computed(() => (props.message.sources || []).filter((s) => s
                 <ChatMarkdown v-else :content="message.content" :streaming="message.streaming" />
                 <span v-if="message.role === 'user' && message.attachments?.length" class="attachments">
                     <component
-                        :is="uploadPreviewType(a.name) ? 'button' : 'span'"
+                        :is="!a.discarded && uploadPreviewType(a.name) ? 'button' : 'span'"
                         v-for="a in message.attachments"
                         :key="a.uploadId"
                         class="attachment"
-                        v-bind="uploadPreviewType(a.name) ? {type: 'button', title: `View ${a.name}`, onClick: () => emit('preview', a)} : {}"
+                        v-bind="!a.discarded && uploadPreviewType(a.name) ? {type: 'button', title: `View ${a.name}`, onClick: () => emit('preview', a)} : {}"
                         ><FileIcon :size="11" aria-hidden="true" /> <span class="attachment-name">{{ a.name }}</span> <span class="attachment-size">{{ formatBytes(a.size) }}</span></component
                     >
                 </span>

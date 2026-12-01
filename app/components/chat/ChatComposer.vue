@@ -16,7 +16,7 @@ const props = withDefaults(
         busy?: boolean
         max?: number
         hint?: string
-        /** Visitors may attach files: paperclip, drag-and-drop and paste */
+        /** Visitors may attach files: paperclip and paste (drag-and-drop is handled on the chat page) */
         canAttach?: boolean
         accept?: string
         chips?: ComposerChip[]
@@ -44,27 +44,12 @@ function onPick(e: Event) {
     if (files.length) emit("attach", files)
 }
 
-// Only file drags are intercepted: dragged text must drop into the textarea as usual
-function onDragover(e: DragEvent) {
-    if (e.dataTransfer?.types.includes("Files")) e.preventDefault()
-}
-
-function onDrop(e: DragEvent) {
-    if (!e.dataTransfer?.types.includes("Files")) return
-    // A file drop must never open the file in the browser
-    e.preventDefault()
-    if (!props.canAttach) return
-    const files = [...(e.dataTransfer?.files ?? [])]
-    if (files.length) emit("attach", files)
-}
-
 function onPaste(e: ClipboardEvent) {
     if (!props.canAttach) return
-    // Cells copied from Excel/Word/Docs carry a file AND text: the text paste must win
-    const types = e.clipboardData?.types ?? []
-    if (types.includes("text/plain") || types.includes("text/html")) return
+    // Cells copied from Excel/Word/Docs carry a file AND plain text: the text paste must win;
+    // copied images often carry text/html (<img>) with no plain text, so the file paste wins.
     const files = [...(e.clipboardData?.files ?? [])]
-    if (!files.length) return
+    if (!files.length || e.clipboardData?.getData("text/plain")) return
     e.preventDefault()
     emit("attach", files)
 }
@@ -102,7 +87,7 @@ defineExpose({focus: () => el.value?.focus()})
             <button type="button" class="chip-remove" :aria-label="`Remove ${chip.name}`" @click="emit('removeChip', chip.id)"><X :size="12" /></button>
         </span>
     </div>
-    <form class="composer" :class="{disabled}" @submit.prevent="submit" @dragover="onDragover" @drop="onDrop">
+    <form class="composer" :class="{disabled}" @submit.prevent="submit">
         <label class="sr-only" for="rp-input">Your message</label>
         <textarea id="rp-input" ref="el" v-model="text" rows="1" :maxlength="max" :placeholder="placeholder" :disabled="disabled" enterkeyhint="send" autocomplete="off" @keydown="onKeydown" @paste="onPaste" />
         <div class="side">

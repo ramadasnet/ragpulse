@@ -171,7 +171,7 @@ export interface ChatUiMessage {
     /** Nobody took over the escalated chat in time: the "answer comes by email" notice */
     emailFallback?: boolean
     /** Files the visitor attached to this message */
-    attachments?: Array<{uploadId: string; name: string; size: number}>
+    attachments?: Array<{uploadId: string; name: string; size: number; discarded?: boolean}>
     createdAt?: string
     /** Assistant reply currently streaming */
     streaming?: boolean

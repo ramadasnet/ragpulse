@@ -42,7 +42,7 @@ onMounted(async () => {
         if (kind === "text") {
             const full = decode(bytes)
             text.value = full.length > MAX_TEXT_CHARS ? `${full.slice(0, MAX_TEXT_CHARS)}…` : full
-        } else if (type === "application/pdf" && !navigator.pdfViewerEnabled) {
+        } else if (type === "application/pdf" && navigator.pdfViewerEnabled === false) {
             error.value = "This browser can't show PDF files, download it instead"
         }
     } catch (err) {

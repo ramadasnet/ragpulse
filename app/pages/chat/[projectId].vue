@@ -143,6 +143,20 @@ function removeChip(id: string) {
     chips.value = chips.value.filter((c) => c.id !== id)
 }
 
+// Only file drags are intercepted across the chat page: dragged text still drops into the textarea as usual
+function onFileDragover(e: DragEvent) {
+    if (e.dataTransfer?.types.includes("Files")) e.preventDefault()
+}
+
+function onFileDrop(e: DragEvent) {
+    if (!e.dataTransfer?.types.includes("Files")) return
+    // A file drop anywhere on the chat must never open the file in the browser
+    e.preventDefault()
+    if (!canAttach.value || phase.value !== "chat" || showLimit.value || ended.value) return
+    const files = [...(e.dataTransfer?.files ?? [])]
+    if (files.length) addFiles(files)
+}
+
 /** Checks files client-side, creates the session when needed and uploads them one after another. */
 async function addFiles(list: File[]) {
     const cfg = config.value?.uploads
@@ -294,7 +308,11 @@ function applyServer(list: ChatUiMessage[], s: PublicSession) {
         stored.value = {...stored.value, name: s.visitorName || stored.value.name, email: s.visitorEmail || stored.value.email}
         writeStored(stored.value)
     }
-    if (!streaming.value && (list.length !== messages.value.length || list.some((m, i) => m._id !== messages.value[i]?._id || m.supportName !== messages.value[i]?.supportName))) {
+    if (
+        !streaming.value &&
+        (list.length !== messages.value.length ||
+            list.some((m, i) => m._id !== messages.value[i]?._id || m.supportName !== messages.value[i]?.supportName || m.attachments?.some((a, j) => a.discarded !== messages.value[i]?.attachments?.[j]?.discarded)))
+    ) {
         messages.value = list
     }
     if (s.limitReached && !limit.value) {
@@ -748,7 +766,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <div class="rp" :class="[`rp-${theme.mode}`, {'rp-embed': embed}]" :style="[vars, viewportStyle]">
+    <div class="rp" :class="[`rp-${theme.mode}`, {'rp-embed': embed}]" :style="[vars, viewportStyle]" @dragover="onFileDragover" @drop="onFileDrop">
         <header class="rp-head">
             <div class="rp-avatar" :class="{'rp-avatar-icon': botIcon}" aria-hidden="true">
                 <img v-if="botIcon" :src="botIcon" alt="" />

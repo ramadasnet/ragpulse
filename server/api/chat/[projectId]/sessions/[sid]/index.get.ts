@@ -13,8 +13,9 @@ export default defineEventHandler(async (event) => {
         // Nobody took over the escalated chat within the configured wait: post the email fallback notice once
         await maybePostEmailFallback(project, session)
     }
-    const {messages} = await useCollections()
+    const {messages, uploads} = await useCollections()
     const list = (await messages.find({sessionId: session._id}).sort({createdAt: -1}).limit(500).toArray()).reverse()
+    const discarded = list.some((m) => m.attachments?.length) ? new Set((await uploads.find({sessionId: session._id, discardedAt: {$exists: true}}, {projection: {_id: 1}}).toArray()).map((u) => u._id)) : undefined
     setResponseHeader(event, "Cache-Control", "no-store")
-    return {session: publicChatSession(session), messages: list.map((m) => publicChatMessage(m, project))}
+    return {session: publicChatSession(session), messages: list.map((m) => publicChatMessage(m, project, discarded))}
 })

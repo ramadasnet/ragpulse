@@ -192,7 +192,7 @@ export function supportReplyName(project: Pick<Project, "supportDisplayName">, a
 }
 
 /** Message as shown to the visitor. Source code references are dropped when the project hides them. */
-export function publicChatMessage(message: ChatMessage, project: Pick<Project, "showCodeSources" | "supportDisplayName">) {
+export function publicChatMessage(message: ChatMessage, project: Pick<Project, "showCodeSources" | "supportDisplayName">, discardedUploads?: Set<string>) {
     // Sources stored before the `kind` field existed count as documents
     const all = message.sources?.map((s) => ({...s, kind: s.kind === "code" ? ("code" as const) : ("docs" as const)}))
     const sources = project.showCodeSources === false ? all?.filter((s) => s.kind !== "code") : all
@@ -202,7 +202,7 @@ export function publicChatMessage(message: ChatMessage, project: Pick<Project, "
         content: message.content,
         supportName: message.role === "agent" ? supportReplyName(project, message.author) : undefined,
         sources: sources?.length ? sources : undefined,
-        attachments: message.attachments?.map((a) => ({uploadId: a.uploadId, name: a.name, size: a.size})),
+        attachments: message.attachments?.map((a) => ({uploadId: a.uploadId, name: a.name, size: a.size, ...(discardedUploads?.has(a.uploadId) ? {discarded: true} : {})})),
         escalated: message.escalated || undefined,
         emailFallback: message.emailFallback || undefined,
         createdAt: message.createdAt

@@ -28,7 +28,7 @@ Self-hosted, single-tenant AI support chat: indexes docs (FAQ, git repos, web pa
 
 ## Conventions
 
-- Settings: SetMeUp loads `settings.json` (production defaults, no credentials), then `settings.<APP_ENV|NODE_ENV>.json` (`settings.development.json` when unset: local MongoDB, console logs), then Infisical (`RAG_INFISICAL_*` bootstrap, keys without prefix), then `RAG_` envs (`RAG_smtp_pass` = `smtp.pass`) once at startup, and hands them to Nuxt runtime config as `NUXT_*` envs (`server/utils/startup-settings.ts`); directly set `NUXT_*` envs are replaced. Build envs stay `RAGPULSE_APP` / `RAGPULSE_BUILD_DIR`
+- Settings: SetMeUp loads `settings.json` (production defaults, no credentials), then `settings.<APP_ENV|NODE_ENV>.json` (`settings.development.json` when unset: local MongoDB, console logs), then Infisical (`RAG_INFISICAL_*` bootstrap; secrets named like the envs, `RAG_*` plus `CLOUDFLARE_API_TOKEN`, as in Strautomator), then `RAG_` envs (`RAG_smtp_pass` = `smtp.pass`) once at startup, and hands them to Nuxt runtime config as `NUXT_*` envs (`server/utils/startup-settings.ts`); directly set `NUXT_*` envs are replaced. Build envs stay `RAGPULSE_APP` / `RAGPULSE_BUILD_DIR`
 - `CLOUDFLARE_API_TOKEN` is the SMTP password fallback only for the default Cloudflare transport (host, port, TLS, user unchanged)
 - `server/preload.ts` runs via `bun --preload` in every dev/start/Docker command and loads the settings before Nuxt reads config (also for `build:landing`, which needs the `public` settings) — always run through the package.json scripts, never bare `nuxt`
 - `landing/` contains only `public/` assets; the landing pages live in the main `app/` tree

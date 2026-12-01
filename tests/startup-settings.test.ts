@@ -74,8 +74,15 @@ describe("startup settings", () => {
         fetchSpy.mockResolvedValueOnce(Response.json({accessToken: "access-token"}))
         fetchSpy.mockResolvedValueOnce(
             Response.json({
-                secrets: [secret("appSecret", "vault-secret"), secret("mongodbUri", "mongodb://infisical"), secret("smtp_pass", "vault-token")],
-                imports: [{secrets: [secret("appSecret", "imported"), secret("openrouterApiKey", "imported")]}]
+                secrets: [
+                    secret("RAG_appSecret", "vault-secret"),
+                    secret("RAG_mongodbUri", "mongodb://infisical"),
+                    secret("RAG_smtp_pass", "vault-token"),
+                    secret("RAG_INFISICAL_CLIENT_SECRET", "ignored"),
+                    secret("CLOUDFLARE_API_TOKEN", "cf-token"),
+                    secret("OTHER_APP_secret", "ignored")
+                ],
+                imports: [{secrets: [secret("RAG_appSecret", "imported"), secret("RAG_openrouterApiKey", "imported")]}]
             })
         )
         Object.assign(process.env, infisical, {RAG_INFISICAL_ENVIRONMENT: "staging", RAG_mongodbUri: "mongodb://local", RAG_smtp_pass: ""})
@@ -86,6 +93,8 @@ describe("startup settings", () => {
         expect(process.env.NUXT_OPENROUTER_API_KEY).toBe("imported")
         expect(process.env.NUXT_MONGODB_URI).toBe("mongodb://local")
         expect(process.env.NUXT_SMTP_PASS).toBe("vault-token")
+        expect(process.env.CLOUDFLARE_API_TOKEN).toBe("cf-token")
+        expect(Object.values(process.env)).not.toContain("ignored")
         expect(Object.keys(process.env).filter((key) => key.startsWith("RAG_INFISICAL_"))).toEqual([])
         expect(fetchSpy).toHaveBeenCalledTimes(2)
         const url = new URL(String(fetchSpy.mock.calls[1]![0]))

@@ -183,7 +183,7 @@ Without a sender, or without a password on Cloudflare, email is disabled and **S
 Instead of putting every secret in `.env`, both apps can load them from Infisical when they start. Create a machine identity
 with Universal Auth and read access to the project environment, then set only `RAG_INFISICAL_CLIENT_ID`,
 `RAG_INFISICAL_CLIENT_SECRET` and `RAG_INFISICAL_PROJECT_ID` (plus `RAG_INFISICAL_ENVIRONMENT` if it is not
-`prod`) in the environment. Store the settings in Infisical with the variable names without the `RAG_` prefix (`appSecret`, `mongodbUri`, `smtp_pass`, ...).
+`prod`) in the environment. Store the settings in Infisical with the same names as the environment variables (`RAG_appSecret`, `RAG_mongodbUri`, `RAG_smtp_pass`, ...), and `CLOUDFLARE_API_TOKEN` if email uses it; other secrets are ignored.
 
 | Variable                      | Description                                                                              | Default when unset                             |
 | ----------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------- |

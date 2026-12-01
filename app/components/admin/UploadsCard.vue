@@ -20,12 +20,16 @@ interface UploadsForm {
     uploadExtensionsText: string
     uploadMaxMb: number | string
     uploadMaxFiles: number | string
+    uploadCheckModel: string
     uploadDiscard: UploadDiscard
     uploadDiscardDays: number | string
     uploadR2Endpoint: string
     uploadR2Bucket: string
     uploadR2AccessKeyId: string
     uploadR2SecretAccessKey: string
+    /** Models that apply while no upload check model is chosen */
+    decisionModel: string
+    defaultModel: string
 }
 
 const props = defineProps<{
@@ -84,6 +88,12 @@ const presetHint = computed(() => {
                     label="Files the assistant reads per conversation"
                     :error="errors.uploadMaxFiles"
                     hint="Further files are passed on to the team, and the chat is escalated."
+                />
+                <AdminModelPicker
+                    v-model="form.uploadCheckModel"
+                    label="Upload check model"
+                    :default-model="form.decisionModel || form.defaultModel"
+                    hint="Checks files for instructions that try to manipulate the assistant. Pick a fast model that can see images: they are then checked while they are transcribed. Pick the default model to use the decision model."
                 />
                 <UiSelect v-model="form.uploadDiscard" label="Delete uploaded files" :options="discardOptions" />
                 <UiInput v-if="form.uploadDiscard === 'days'" v-model.number="form.uploadDiscardDays" type="number" :min="1" :max="UPLOAD_DISCARD_MAX_DAYS" label="Delete after (days)" :error="errors.uploadDiscardDays" />

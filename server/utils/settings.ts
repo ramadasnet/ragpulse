@@ -59,11 +59,11 @@ export function providerVerified(app: AppSettings, id: AiProviderId): boolean {
 }
 
 /**
- * The global models (default, fallback, decision, summary, embedding) must belong to an enabled provider: a model that was changed,
+ * The global models (default, fallback, decision, upload check, summary, embedding) must belong to an enabled provider: a model that was changed,
  * or whose provider is disabled by this change. Throws a 400 otherwise.
  */
 export function assertGlobalModelProviders(current: AppSettings, candidate: AppSettings) {
-    const models = {defaultModel: "default model", fallbackModel: "fallback model", decisionModel: "decision model", codeSummaryModel: "summary model", embeddingModel: "embedding model"} as const
+    const models = {defaultModel: "default model", fallbackModel: "fallback model", decisionModel: "decision model", uploadCheckModel: "upload check model", codeSummaryModel: "summary model", embeddingModel: "embedding model"} as const
     for (const [key, label] of Object.entries(models) as [keyof typeof models, string][]) {
         const id = candidate[key]
         if (!id) continue
@@ -110,6 +110,7 @@ export function defaultAppSettings(): AppSettings {
         uploadExtensions: [],
         uploadMaxMb: DEFAULT_UPLOAD_MAX_MB,
         uploadMaxFiles: DEFAULT_UPLOAD_MAX_FILES,
+        uploadCheckModel: String(config.uploads?.checkModel ?? "").trim(),
         uploadDiscard: "ended",
         uploadDiscardDays: DEFAULT_UPLOAD_DISCARD_DAYS,
         uploadR2Endpoint: r2Endpoint(String(config.uploads?.r2Endpoint || "")) ?? "",
@@ -235,6 +236,7 @@ export const settingsPatchSchema = z
             .max(UPLOAD_MAX_EXTENSIONS),
         uploadMaxMb: z.number().min(0.1).max(UPLOAD_MAX_MB_LIMIT),
         uploadMaxFiles: z.number().int().min(1).max(UPLOAD_MAX_FILES_LIMIT),
+        uploadCheckModel: z.union([z.literal(""), modelId]),
         uploadDiscard: z.enum(UPLOAD_DISCARD_MODES),
         uploadDiscardDays: z.number().int().min(1).max(UPLOAD_DISCARD_MAX_DAYS),
         uploadR2Endpoint: z

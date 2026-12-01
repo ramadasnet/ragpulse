@@ -266,6 +266,12 @@ describe("parseGuardReply", () => {
         expect(parseGuardReply('{"manipulation": "yes"}')).toBeUndefined()
         expect(parseGuardReply('{"other": true}')).toBeUndefined()
     })
+    test("an image verdict only counts when the model saw the image", () => {
+        expect(parseGuardReply('{"imageVisible": true, "manipulation": false}', true)).toBe(false)
+        expect(parseGuardReply('{"imageVisible": true, "manipulation": true}', true)).toBe(true)
+        expect(parseGuardReply('{"imageVisible": false, "manipulation": false}', true)).toBeUndefined()
+        expect(parseGuardReply('{"manipulation": false}', true)).toBeUndefined()
+    })
 })
 
 // ---------- toLlmHistory ----------

@@ -54,6 +54,7 @@ interface Form {
     uploadExtensionsText: string
     uploadMaxMb: number | string
     uploadMaxFiles: number | string
+    uploadCheckModel: string
     uploadDiscard: UploadDiscard
     uploadDiscardDays: number | string
     uploadR2Endpoint: string
@@ -86,6 +87,7 @@ function toForm(s: AppSettingsView): Form {
         uploadExtensionsText: s.uploadExtensions.join(", "),
         uploadMaxMb: s.uploadMaxMb,
         uploadMaxFiles: s.uploadMaxFiles,
+        uploadCheckModel: s.uploadCheckModel,
         uploadDiscard: s.uploadDiscard,
         uploadDiscardDays: s.uploadDiscardDays,
         uploadR2Endpoint: s.uploadR2Endpoint,
@@ -338,6 +340,7 @@ async function save() {
                               ...(f.uploadPreset === "custom" ? {uploadExtensions: parseUploadExtensions(f.uploadExtensionsText)} : {}),
                               uploadMaxMb: Number(f.uploadMaxMb),
                               uploadMaxFiles: Number(f.uploadMaxFiles),
+                              uploadCheckModel: f.uploadCheckModel.trim(),
                               uploadDiscard: f.uploadDiscard,
                               ...(f.uploadDiscard === "days" ? {uploadDiscardDays: Number(f.uploadDiscardDays)} : {}),
                               uploadR2Endpoint: f.uploadR2Endpoint.trim(),

@@ -110,7 +110,7 @@ export default defineNuxtConfig({
         // Chat model tried when the model of a request fails (empty = no fallback; can be changed on the Settings page)
         fallbackModel: "",
         // Small, cheap model for yes / no decisions such as tagging escalated questions as user specific (empty = the project's model; can be changed on the Settings page)
-        decisionModel: "typesafe/jev-router",
+        decisionModel: "openai/gpt-6-luna",
         // Vision model for images and scanned PDFs (empty disables them; PDFs with text are always read locally)
         visionModel: "openrouter/free",
         // Max images / scanned PDFs sent to the vision model per source sync, the rest continues on the next sync
@@ -142,6 +142,8 @@ export default defineNuxtConfig({
         // when it is complete (can be changed on the Settings page)
         uploads: {
             dir: "",
+            // Model that checks uploads for instructions to an AI, ideally one that reads images (empty = the decision model; can be changed on the Settings page)
+            checkModel: "openai/gpt-6-luna",
             r2Endpoint: "",
             r2Bucket: "",
             r2AccessKeyId: "",

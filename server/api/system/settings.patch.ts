@@ -4,7 +4,7 @@ import {uploadBucketConfigured} from "#shared/utils/uploads"
 import logger from "../../utils/logger"
 
 const BUCKET_FIELDS = ["uploadR2Endpoint", "uploadR2Bucket", "uploadR2AccessKeyId", "uploadR2SecretAccessKey"] as const
-const UPLOAD_FIELDS = ["uploadsEnabled", "uploadPreset", "uploadExtensions", "uploadMaxMb", "uploadMaxFiles", "uploadDiscard", "uploadDiscardDays", ...BUCKET_FIELDS] as const
+const UPLOAD_FIELDS = ["uploadsEnabled", "uploadPreset", "uploadExtensions", "uploadMaxMb", "uploadMaxFiles", "uploadCheckModel", "uploadDiscard", "uploadDiscardDays", ...BUCKET_FIELDS] as const
 
 const MAX_INDEX_DIMENSIONS = 8192
 

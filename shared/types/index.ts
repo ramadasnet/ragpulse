@@ -481,6 +481,8 @@ export interface AppSettings {
     uploadMaxMb: number
     /** Uploaded files the AI processes per chat session, further uploads escalate the chat */
     uploadMaxFiles: number
+    /** Model that checks uploads for instructions to an AI (images directly, when it can see them). Empty = the decision model. */
+    uploadCheckModel: string
     uploadDiscard: UploadDiscard
     /** Days after which uploads are deleted with `uploadDiscard: "days"` */
     uploadDiscardDays: number

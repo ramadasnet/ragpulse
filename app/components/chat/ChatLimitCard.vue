@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {Check, Send} from "lucide-vue-next"
+import {Check, Send} from "@lucide/vue"
 
 const props = defineProps<{
     message: string

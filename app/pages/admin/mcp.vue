@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {Bot, KeyRound, Plus, Trash2, TriangleAlert, Wrench} from "lucide-vue-next"
+import {Bot, KeyRound, Plus, Trash2, TriangleAlert, Wrench} from "@lucide/vue"
 import type {ProjectPermission} from "#shared/types"
 import {PERMISSION_INFO, PROJECT_PERMISSIONS} from "#shared/types"
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {AlertTriangle, ArrowLeft, Bot, Check, CircleCheck, FileText, Headset, LogOut, Paperclip, Send, ShieldAlert, UserRound} from "lucide-vue-next"
+import {AlertTriangle, ArrowLeft, Bot, Check, CircleCheck, FileText, Headset, LogOut, Paperclip, Send, ShieldAlert, UserRound} from "@lucide/vue"
 import type {ChatMessage, ChatSession, Question} from "#shared/types"
 import {UPLOAD_THREAT_LABELS} from "#shared/types"
 import {attachmentsText} from "#shared/utils/uploads"

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {CircleAlert, File as FileIcon, Headset} from "lucide-vue-next"
+import {CircleAlert, File as FileIcon, Headset} from "@lucide/vue"
 import {DEFAULT_SUPPORT_DISPLAY_NAME} from "#shared/types"
 import {attachmentsText} from "#shared/utils/uploads"
 

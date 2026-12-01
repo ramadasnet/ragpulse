@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {FlaskConical, Library, Lock, MessageCircleQuestionMark, RefreshCw} from "lucide-vue-next"
+import {FlaskConical, Library, Lock, MessageCircleQuestionMark, RefreshCw} from "@lucide/vue"
 
 definePageMeta({layout: "default"})
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ArrowUp, File as FileIcon, Paperclip, X} from "lucide-vue-next"
+import {ArrowUp, File as FileIcon, Paperclip, X} from "@lucide/vue"
 
 /** A file waiting to be sent with the next message. */
 interface ComposerChip {

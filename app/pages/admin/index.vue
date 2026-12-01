@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {Activity, ArrowUpRight, FolderKanban, Headphones, Inbox, MessagesSquare, RefreshCw} from "lucide-vue-next"
+import {Activity, ArrowUpRight, FolderKanban, Headphones, Inbox, MessagesSquare, RefreshCw} from "@lucide/vue"
 
 useHead({title: "Dashboard · RAGPulse"})
 

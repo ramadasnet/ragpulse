@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {Ban, CheckCircle2, MailPlus, Pencil, Trash2, Users} from "lucide-vue-next"
+import {Ban, CheckCircle2, MailPlus, Pencil, Trash2, Users} from "@lucide/vue"
 import type {ProjectAccess, ProjectPermission, Role} from "#shared/types"
 import {PERMISSION_INFO, PROJECT_PERMISSIONS} from "#shared/types"
 import {signInProviderNames} from "#shared/utils/sign-in"

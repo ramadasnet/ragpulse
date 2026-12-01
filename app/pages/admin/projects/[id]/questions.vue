@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ArrowLeft, BookOpen, Check, CheckCircle2, Inbox, MessageSquareReply, MessagesSquare, RotateCcw, Send, XCircle} from "lucide-vue-next"
+import {ArrowLeft, BookOpen, Check, CheckCircle2, Inbox, MessageSquareReply, MessagesSquare, RotateCcw, Send, XCircle} from "@lucide/vue"
 import type {AnswerEmailStatus, ChatMessage, Faq, Question, QuestionStatus} from "#shared/types"
 
 type Tab = QuestionStatus | "all"

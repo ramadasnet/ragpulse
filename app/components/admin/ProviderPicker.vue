@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {Check, ChevronDown} from "lucide-vue-next"
+import {Check, ChevronDown} from "@lucide/vue"
 import {AI_PROVIDERS, type AiProviderId, type AiProviderInfo} from "#shared/utils/ai-providers"
 
 // Picks the AI provider shown on Global Settings, with the enabled ones marked (same look as the model picker)

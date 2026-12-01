@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {AlertTriangle, Globe, ImageUp, RotateCcw, Send, Trash2} from "lucide-vue-next"
+import {AlertTriangle, Globe, ImageUp, RotateCcw, Send, Trash2} from "@lucide/vue"
 import type {IngestDetail, Project, ProjectPermission} from "#shared/types"
 import {DEFAULT_SUPPORT_DISPLAY_NAME, INGEST_DETAIL_INFO, INGEST_DETAILS, MANUAL_REFRESH, projectIngestDetail, REFRESH_PRESETS} from "#shared/types"
 import {SYSTEM_INSTRUCTION_TEMPLATES, systemInstructionTemplate} from "#shared/utils/instructions"

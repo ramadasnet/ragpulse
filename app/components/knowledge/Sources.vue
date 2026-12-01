@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ChevronDown, FileText, GitBranch, Globe, HardDrive, History, Library, Pencil, Plus, RefreshCw, Trash2} from "lucide-vue-next"
+import {ChevronDown, FileText, GitBranch, Globe, HardDrive, History, Library, Pencil, Plus, RefreshCw, Trash2} from "@lucide/vue"
 import {DEFAULT_REFRESH_HOURS, type SourceView} from "#shared/types"
 
 const props = defineProps<{projectId: string}>()

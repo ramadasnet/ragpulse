@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {BarChart3, Bell, BookOpen, ChevronsUpDown, Code2, Database, FolderKanban, LogOut, Menu, MessagesSquare, Palette, Plus, Settings, SlidersHorizontal, Users, Inbox, Plug, X} from "lucide-vue-next"
+import {BarChart3, Bell, BookOpen, ChevronsUpDown, Code2, Database, FolderKanban, LogOut, Menu, MessagesSquare, Palette, Plus, Settings, SlidersHorizontal, Users, Inbox, Plug, X} from "@lucide/vue"
 import type {ProjectPermission} from "#shared/types"
 
 const {me, isAdmin, can, refresh, signOut} = useMe()

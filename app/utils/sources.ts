@@ -1,4 +1,4 @@
-import {GitBranch, Globe, HardDrive} from "lucide-vue-next"
+import {GitBranch, Globe, HardDrive} from "@lucide/vue"
 import type {SourceType} from "#shared/types"
 
 /** Source types with their label and icon */

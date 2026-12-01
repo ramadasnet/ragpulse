@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ArrowUpRight, CodeXml, FileText} from "lucide-vue-next"
+import {ArrowUpRight, CodeXml, FileText} from "@lucide/vue"
 
 type Kind = "docs" | "code"
 

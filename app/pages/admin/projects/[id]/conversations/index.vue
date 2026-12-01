@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {MessagesSquare, Search} from "lucide-vue-next"
+import {MessagesSquare, Search} from "@lucide/vue"
 import type {ChatSession} from "#shared/types"
 
 type SessionRow = Omit<ChatSession, "tokenHash" | "ipHash">

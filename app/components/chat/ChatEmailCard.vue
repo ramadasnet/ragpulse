@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {Check, Mail} from "lucide-vue-next"
+import {Check, Mail} from "@lucide/vue"
 
 const props = defineProps<{pending?: boolean; error?: string; doneEmail?: string; hasSupport?: boolean; initialName?: string; initialEmail?: string}>()
 const emit = defineEmits<{submit: [payload: {name: string; email: string}]}>()

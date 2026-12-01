@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ArrowUpRight, ExternalLink, Inbox, MessagesSquare} from "lucide-vue-next"
+import {ArrowUpRight, ExternalLink, Inbox, MessagesSquare} from "@lucide/vue"
 import type {Question} from "#shared/types"
 
 interface Analytics {

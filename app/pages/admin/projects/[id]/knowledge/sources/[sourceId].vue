@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ArrowLeft, FileQuestion} from "lucide-vue-next"
+import {ArrowLeft, FileQuestion} from "@lucide/vue"
 import {DEFAULT_REFRESH_HOURS, type SourceView} from "#shared/types"
 
 const route = useRoute()

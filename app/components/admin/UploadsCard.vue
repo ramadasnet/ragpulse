@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {FileUp} from "lucide-vue-next"
+import {FileUp} from "@lucide/vue"
 import {
     parseUploadExtensions,
     UPLOAD_DISCARD_MAX_DAYS,

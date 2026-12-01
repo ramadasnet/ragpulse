@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {BookOpen, Inbox, MessagesSquare, Plus, Settings, Sparkles, FolderKanban} from "lucide-vue-next"
+import {BookOpen, Inbox, MessagesSquare, Plus, Settings, Sparkles, FolderKanban} from "@lucide/vue"
 import type {ProjectPermission} from "#shared/types"
 import {splitModelId} from "#shared/utils/ai-providers"
 

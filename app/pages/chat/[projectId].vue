@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {MessageSquarePlus, RotateCcw, X} from "lucide-vue-next"
+import {MessageSquarePlus, RotateCcw, X} from "@lucide/vue"
 import type {ChatTheme} from "#shared/types"
 import {DEFAULT_THEME} from "#shared/types"
 import {isUploadNameAllowed, UPLOAD_MAX_PER_MESSAGE} from "#shared/utils/uploads"

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ExternalLink, FlaskConical, GitBranch, Globe, HardDrive, MessageCircleQuestionMark, Search} from "lucide-vue-next"
+import {ExternalLink, FlaskConical, GitBranch, Globe, HardDrive, MessageCircleQuestionMark, Search} from "@lucide/vue"
 import type {ChunkSourceType} from "#shared/types"
 
 interface Hit {

@@ -55,6 +55,12 @@ export default defineNuxtConfig({
         "app:resolve"(app) {
             if (target === "chat" || landing) app.mainComponent = fileURLToPath(new URL("./app/app.public.vue", import.meta.url))
         },
+        // Nuxt still sets Vite's deprecated css.devSourcemap: move its value to dev.sourcemap.css (remove once Nuxt does it)
+        "vite:extendConfig"(config) {
+            const {devSourcemap, ...css} = config.css ?? {}
+            if (devSourcemap === undefined) return
+            Object.assign(config, {css, dev: {...config.dev, sourcemap: {js: true, css: devSourcemap}}})
+        },
         // The landing site serves its marketing page on /
         "pages:extend"(pages) {
             const home = pages.find((p) => p.path === "/landing")

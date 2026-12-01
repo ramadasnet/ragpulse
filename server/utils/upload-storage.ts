@@ -46,7 +46,8 @@ export function uploadTarget(s: BucketSettings): Pick<Upload, "storage" | "endpo
 const STORE_TIMEOUT_MS = 120_000
 
 export async function storeUpload(upload: Upload, bytes: Uint8Array): Promise<void> {
-    const store = async () => {
+    let timedOut = false
+    const write = (async () => {
         if (upload.storage === "r2") {
             // Never served with the visitor's content type
             await r2Client(await getAppSettings(), upload).write(r2Key(upload), bytes, {type: "application/octet-stream"})
@@ -55,13 +56,23 @@ export async function storeUpload(upload: Upload, bytes: Uint8Array): Promise<vo
         await mkdir(uploadsDir(), {recursive: true, mode: 0o700})
         // Not readable by other users of the machine, not executable, never overwrites
         await writeFile(tempPath(upload._id), bytes, {mode: 0o600, flag: "wx"})
-    }
+    })()
+    // If a write finishes after the timeout already rejected the caller, remove the late object (and silence late rejections)
+    void write.then(
+        () => {
+            if (timedOut) return deleteStoredUpload(upload).catch(() => {})
+        },
+        () => {}
+    )
     let timeout: ReturnType<typeof setTimeout>
     try {
         await Promise.race([
-            store(),
+            write,
             new Promise<never>((_, reject) => {
-                timeout = setTimeout(() => reject(new Error("Storing the upload timed out")), STORE_TIMEOUT_MS)
+                timeout = setTimeout(() => {
+                    timedOut = true
+                    reject(new Error("Storing the upload timed out"))
+                }, STORE_TIMEOUT_MS)
             })
         ])
     } finally {

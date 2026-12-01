@@ -58,9 +58,9 @@ const BLOCKED_EXTENSIONS = new Set(
     ).split(" ")
 )
 
-/** Lowercase extension of a file name, empty when it has none. */
+/** Lowercase extension of a file name, empty when it has none. Trims trailing dots and spaces as Windows does. */
 export function uploadExtension(name: string): string {
-    return /\.([a-z0-9_-]{1,20})$/i.exec(name.trim())?.[1]?.toLowerCase() ?? ""
+    return /\.([a-z0-9_-]{1,20})$/i.exec(name.replace(/[\s.]+$/, ""))?.[1]?.toLowerCase() ?? ""
 }
 
 /** The type a file is previewed as, undefined when a browser can't show it. */

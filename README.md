@@ -303,7 +303,7 @@ Visitors can attach files to their messages once **Global Settings → Chat file
 preset picks what can be uploaded: images, images and documents, everything, a custom list of extensions, or none. Extensions of
 programs, scripts and other files that can run code are never accepted, not even by "everything" or a custom list. Every file is
 checked before it is stored: its real type is sniffed from its content, executables, active content (macros, PDF JavaScript,
-scripts hidden in images), dangerous archives, malware signatures, deceptive file names and instructions hidden in the text are
+scripts hidden in images), dangerous archives, the EICAR test-file signature, deceptive file names and instructions hidden in the text are
 rejected or block the conversation's uploads entirely, and text read from the file is additionally screened by an AI guard
 before the assistant may see it. The **Upload check model** does that: images are checked directly while the vision model
 transcribes them, and when the model can't see images the transcription is checked afterwards instead. File contents are shown to the assistant as untrusted data, delimited by a random marker.

@@ -59,6 +59,7 @@ describe("allowedUploadExtensions", () => {
 describe("isUploadNameAllowed", () => {
     test("blocked extensions are rejected even with null (any type)", () => {
         expect(isUploadNameAllowed("evil.exe", null)).toBe(false)
+        expect(isUploadNameAllowed("setup.bat.", null)).toBe(false)
         expect(isUploadNameAllowed("page.svg", null)).toBe(false)
         expect(isUploadNameAllowed("photo.png", null)).toBe(true)
     })
@@ -511,7 +512,7 @@ describe("sweepTempUploads", () => {
     test("legacy files stored directly in a custom uploads dir are moved into the per-database subfolder", async () => {
         const {mkdtemp, writeFile, readdir, stat} = await import("node:fs/promises")
         const {tmpdir} = await import("node:os")
-        const {join} = await import("node:path")
+        const {basename, join} = await import("node:path")
         const {createHash} = await import("node:crypto")
         const root = await mkdtemp(join(tmpdir(), "ragpulse-sweep-test-"))
         const mongodbUri = "mongodb://localhost/sweep-test"
@@ -529,7 +530,7 @@ describe("sweepTempUploads", () => {
         })
         expect(await sweepTempUploads()).toBe(0)
         // Migrated into the subfolder and kept (its record is active), files of other programs untouched
-        expect((await readdir(root)).sort()).toEqual(["other-program.txt", sub.split("/").pop()].sort())
+        expect((await readdir(root)).sort()).toEqual(["other-program.txt", basename(sub)].sort())
         expect(await readdir(sub)).toEqual(["abcdefghijklmnop.upload"])
         expect(await stat(join(sub, "abcdefghijklmnop.upload")).then((s) => s.isFile())).toBe(true)
     })

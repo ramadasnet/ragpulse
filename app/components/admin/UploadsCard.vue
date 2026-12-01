@@ -9,6 +9,7 @@ import {
     UPLOAD_MAX_MB_LIMIT,
     UPLOAD_PRESET_LABELS,
     UPLOAD_PRESETS,
+    uploadExtensionIssue,
     type UploadDiscard,
     type UploadPreset
 } from "#shared/utils/uploads"
@@ -54,7 +55,7 @@ const presetHint = computed(() => {
     if (f.uploadPreset === "images_documents") return [...UPLOAD_IMAGE_EXTENSIONS, ...UPLOAD_DOCUMENT_EXTENSIONS].map((e) => `.${e}`).join(", ")
     if (f.uploadPreset === "everything") return "Any file type except programs, scripts and other files that can run code"
     if (f.uploadPreset === "none") return "Visitors can't upload files"
-    const extensions = parseUploadExtensions(f.uploadExtensionsText)
+    const extensions = parseUploadExtensions(f.uploadExtensionsText).filter((e) => !uploadExtensionIssue(e))
     return extensions.length ? extensions.map((e) => `.${e}`).join(", ") : "No extensions yet"
 })
 </script>

@@ -44,8 +44,8 @@ export default defineEventHandler(async (event) => {
     if (input.humanTakeoverWaitMinutes !== undefined) patch.humanTakeoverWaitMinutes = input.humanTakeoverWaitMinutes
     if (input.chatAutoCloseDays !== undefined) patch.chatAutoCloseDays = input.chatAutoCloseDays
     Object.assign(patch, Object.fromEntries(UPLOAD_FIELDS.filter((key) => input[key] !== undefined).map((key) => [key, input[key]])))
-    // Clearing the bucket also forgets its secret
-    if (input.uploadR2Endpoint === "" && input.uploadR2Bucket === "" && input.uploadR2AccessKeyId === "") patch.uploadR2SecretAccessKey = ""
+    // Clearing the bucket also forgets its secret (only when no new secret was submitted)
+    if (input.uploadR2Endpoint === "" && input.uploadR2Bucket === "" && input.uploadR2AccessKeyId === "" && input.uploadR2SecretAccessKey === undefined) patch.uploadR2SecretAccessKey = ""
 
     const candidate: AppSettings = {...current, ...patch}
     if (candidate.uploadsEnabled && candidate.uploadPreset === "custom" && !candidate.uploadExtensions.length) throw createError({statusCode: 400, statusMessage: "Enter at least one allowed extension"})

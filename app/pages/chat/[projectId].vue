@@ -127,6 +127,8 @@ interface PendingUpload {
 }
 const chips = ref<PendingUpload[]>([])
 const uploadError = ref("")
+/** The sent file shown in the preview dialog */
+const previewFile = ref<NonNullable<ChatUiMessage["attachments"]>[number] | null>(null)
 /** Announced to screen readers (uploads have no visible progress beyond the chips) */
 const uploadNote = ref("")
 
@@ -648,8 +650,8 @@ function onEmbedMessage(e: MessageEvent) {
 }
 
 function onKeydown(e: KeyboardEvent) {
-    // Escape closes the confirmation dialog first, not the whole widget
-    if (e.key === "Escape" && embed && !confirmDialog.value?.open) closeEmbed()
+    // Escape closes the confirmation or preview dialog first, not the whole widget
+    if (e.key === "Escape" && embed && !confirmDialog.value?.open && !previewFile.value) closeEmbed()
 }
 
 function onResize() {
@@ -768,7 +770,7 @@ onBeforeUnmount(() => {
             <div class="rp-col">
                 <ChatBubble :message="welcome" :bot-initial="botInitial" :bot-icon="botIcon" />
                 <template v-for="(m, i) in messages" :key="m._id">
-                    <ChatBubble :message="m" :bot-initial="botInitial" :bot-icon="botIcon" :grouped="i > 0 ? messages[i - 1]!.role === m.role && m.role !== 'user' : m.role === 'assistant'">
+                    <ChatBubble :message="m" :bot-initial="botInitial" :bot-icon="botIcon" :grouped="i > 0 ? messages[i - 1]!.role === m.role && m.role !== 'user' : m.role === 'assistant'" @preview="previewFile = $event">
                         <ChatEmailCard
                             v-if="escalation && escalation.messageId === m._id && !preview && !ended && (escalation.doneEmail || !session?.visitorEmail || !session?.visitorName)"
                             :pending="emailPending"
@@ -836,6 +838,16 @@ onBeforeUnmount(() => {
                 </div>
             </div>
         </dialog>
+
+        <FilePreview
+            v-if="previewFile && stored"
+            :key="previewFile.uploadId"
+            :name="previewFile.name"
+            :size="previewFile.size"
+            :url="`${api}/sessions/${stored.sessionId}/uploads/${previewFile.uploadId}`"
+            :headers="{'x-session-token': stored.token}"
+            @close="previewFile = null"
+        />
     </div>
 </template>
 

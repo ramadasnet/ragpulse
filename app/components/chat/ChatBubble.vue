@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import {CircleAlert, File as FileIcon, Headset} from "@lucide/vue"
 import {DEFAULT_SUPPORT_DISPLAY_NAME} from "#shared/types"
-import {attachmentsText} from "#shared/utils/uploads"
+import {attachmentsText, uploadPreviewType} from "#shared/utils/uploads"
 
 const props = defineProps<{message: ChatUiMessage; botInitial: string; botIcon?: string; grouped?: boolean}>()
+const emit = defineEmits<{preview: [file: NonNullable<ChatUiMessage["attachments"]>[number]]}>()
 
 // File-only messages carry the file names as their content: the chips below already show them
 const userText = computed(() => (props.message.attachments?.length && props.message.content === attachmentsText(props.message.attachments) ? "" : props.message.content))
@@ -30,8 +31,13 @@ const linkSources = computed(() => (props.message.sources || []).filter((s) => s
                 <p v-else-if="message.role === 'user'" v-show="userText" class="plain">{{ userText }}</p>
                 <ChatMarkdown v-else :content="message.content" :streaming="message.streaming" />
                 <span v-if="message.role === 'user' && message.attachments?.length" class="attachments">
-                    <span v-for="a in message.attachments" :key="a.uploadId" class="attachment"
-                        ><FileIcon :size="11" aria-hidden="true" /> <span class="attachment-name">{{ a.name }}</span> <span class="attachment-size">{{ formatBytes(a.size) }}</span></span
+                    <component
+                        :is="uploadPreviewType(a.name) ? 'button' : 'span'"
+                        v-for="a in message.attachments"
+                        :key="a.uploadId"
+                        class="attachment"
+                        v-bind="uploadPreviewType(a.name) ? {type: 'button', title: `View ${a.name}`, onClick: () => emit('preview', a)} : {}"
+                        ><FileIcon :size="11" aria-hidden="true" /> <span class="attachment-name">{{ a.name }}</span> <span class="attachment-size">{{ formatBytes(a.size) }}</span></component
                     >
                 </span>
                 <ChatSources v-if="linkSources.length && !message.streaming && !message.error" :sources="linkSources" />
@@ -142,6 +148,10 @@ const linkSources = computed(() => (props.message.sources || []).filter((s) => s
     font-size: 11.5px;
     background: color-mix(in srgb, currentColor 14%, transparent);
     color: inherit;
+    border: 0;
+}
+button.attachment:hover {
+    background: color-mix(in srgb, currentColor 24%, transparent);
 }
 .attachment-name {
     max-width: 150px;

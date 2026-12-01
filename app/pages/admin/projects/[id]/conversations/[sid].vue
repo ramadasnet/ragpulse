@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import {AlertTriangle, ArrowLeft, Bot, Check, CircleCheck, FileText, Headset, LogOut, Paperclip, Send, ShieldAlert, UserRound} from "@lucide/vue"
-import type {ChatMessage, ChatSession, Question} from "#shared/types"
+import type {ChatMessage, ChatSession, MessageAttachment, Question} from "#shared/types"
 import {UPLOAD_THREAT_LABELS} from "#shared/types"
-import {attachmentsText} from "#shared/utils/uploads"
+import {attachmentsText, uploadPreviewType} from "#shared/utils/uploads"
 
 interface Detail {
     session: Omit<ChatSession, "tokenHash" | "ipHash">
@@ -185,7 +185,10 @@ function hostOf(url?: string) {
     }
 }
 
-/** Download URL of a visitor's upload (attachment, never opened inline). */
+/** The file shown in the preview dialog */
+const previewFile = ref<MessageAttachment | null>(null)
+
+/** URL of a visitor's upload (always sent as a download, never opened inline). */
 function uploadUrl(uploadId: string) {
     return `/api/projects/${projectId.value}/sessions/${sid.value}/uploads/${uploadId}`
 }
@@ -267,7 +270,10 @@ function dayLabel(i: number): string | null {
                                 </div>
                                 <div v-if="m.attachments?.length" class="chips">
                                     <template v-for="a in m.attachments" :key="a.uploadId">
-                                        <a v-if="!uploadDiscarded(a.uploadId)" class="chip" :href="uploadUrl(a.uploadId)" download :title="`Download ${a.name}`">
+                                        <button v-if="!uploadDiscarded(a.uploadId) && uploadPreviewType(a.name)" type="button" class="chip" :title="`View ${a.name}`" @click="previewFile = a">
+                                            <Paperclip :size="11" /> <span class="truncate">{{ a.name }}</span> <span class="tiny dim nowrap">{{ formatBytes(a.size) }}</span>
+                                        </button>
+                                        <a v-else-if="!uploadDiscarded(a.uploadId)" class="chip" :href="uploadUrl(a.uploadId)" download :title="`Download ${a.name}`">
                                             <Paperclip :size="11" /> <span class="truncate">{{ a.name }}</span> <span class="tiny dim nowrap">{{ formatBytes(a.size) }}</span>
                                         </a>
                                         <span v-else class="chip discarded" :title="`${a.name} was discarded`"
@@ -419,6 +425,8 @@ function dayLabel(i: number): string | null {
                 </UiButton>
             </template>
         </UiModal>
+
+        <FilePreview v-if="previewFile" :key="previewFile.uploadId" :name="previewFile.name" :size="previewFile.size" :url="uploadUrl(previewFile.uploadId)" @close="previewFile = null" />
     </div>
 </template>
 
@@ -534,7 +542,8 @@ function dayLabel(i: number): string | null {
     border: 1px solid var(--border);
     color: var(--text-muted);
 }
-a.chip:hover {
+a.chip:hover,
+button.chip:hover {
     color: var(--accent);
     border-color: var(--border-strong);
 }

@@ -3,6 +3,7 @@ import {createHash} from "node:crypto"
 import {mkdir, readdir, readFile, rename, rm, stat, writeFile} from "node:fs/promises"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
+import type {H3Event} from "h3"
 import type {AppSettings, Upload} from "#shared/types"
 import {uploadBucketConfigured} from "#shared/utils/uploads"
 
@@ -78,6 +79,24 @@ export async function readUpload(upload: Upload): Promise<Uint8Array | null> {
         if (err?.code === "ENOENT") return null
         throw err
     })
+}
+
+/** Responds with a stored file. Always as an attachment with a neutral type, so it never opens as a page of this site. */
+export async function sendUpload(event: H3Event, filter: {_id?: string; sessionId?: string; projectId: string}): Promise<Buffer> {
+    const {uploads} = await useCollections()
+    const upload = await uploads.findOne(filter)
+    if (!upload || upload.orphanedAt || !upload.ready) throw createError({statusCode: 404, statusMessage: "File not found"})
+    if (upload.discardedAt) throw createError({statusCode: 404, statusMessage: "This file was discarded"})
+    const bytes = await readUpload(upload)
+    if (!bytes) throw createError({statusCode: 404, statusMessage: "This file is not available on this server. Configure a bucket on Global Settings or share the uploads folder."})
+    setResponseHeaders(event, {
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": `attachment; filename="${upload.name.replace(/[^\w .()-]+/g, "_")}"; filename*=UTF-8''${encodeURIComponent(upload.name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`,
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store"
+    })
+    return Buffer.from(bytes)
 }
 
 /** Deletes the stored file. Files in the temp folder of another machine are deleted by its own `sweepTempUploads`. */

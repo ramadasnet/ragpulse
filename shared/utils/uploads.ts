@@ -29,6 +29,23 @@ export const UPLOAD_MAX_PER_MESSAGE = 10
 export const UPLOAD_IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp"]
 export const UPLOAD_DOCUMENT_EXTENSIONS = ["pdf", "docx", "xlsx", "pptx", "csv", "txt", "md"]
 
+/** Files a browser can show, with the type they are shown as. Never HTML, SVG or XML documents: these could run as a page. */
+const PREVIEW_TYPES: Record<string, string> = {
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    gif: "image/gif",
+    webp: "image/webp",
+    pdf: "application/pdf",
+    ...Object.fromEntries(["txt", "md", "csv", "tsv", "log", "json", "xml", "yml", "yaml"].map((ext) => [ext, "text/plain"])),
+    mp4: "video/mp4",
+    webm: "video/webm",
+    mp3: "audio/mpeg",
+    m4a: "audio/mp4",
+    wav: "audio/wav",
+    ogg: "audio/ogg"
+}
+
 /** Programs, scripts, installers, disk images, macro documents and browser-active files: never accepted, not even by "Everything" or "Custom". */
 const BLOCKED_EXTENSIONS = new Set(
     (
@@ -44,6 +61,12 @@ const BLOCKED_EXTENSIONS = new Set(
 /** Lowercase extension of a file name, empty when it has none. */
 export function uploadExtension(name: string): string {
     return /\.([a-z0-9_-]{1,20})$/i.exec(name.trim())?.[1]?.toLowerCase() ?? ""
+}
+
+/** The type a file is previewed as, undefined when a browser can't show it. */
+export function uploadPreviewType(name: string): string | undefined {
+    const ext = uploadExtension(name)
+    return Object.hasOwn(PREVIEW_TYPES, ext) ? PREVIEW_TYPES[ext] : undefined
 }
 
 /** Whether an extension is never accepted. */

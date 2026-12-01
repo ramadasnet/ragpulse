@@ -363,7 +363,7 @@ async function deleteProject() {
 
             <UiCard title="AI" description="Model and behaviour of the assistant.">
                 <div class="stack" style="--gap: 18px">
-                    <AdminModelPicker v-model="form.model" label="Model" :default-model="defaultModel" hint="Pick the default model to follow the Global Settings. Prices are USD per 1M input / output tokens." />
+                    <AdminModelPicker v-model="form.model" label="Model" :default-model="defaultModel" hint="Pick the default model to follow the Global Settings." />
 
                     <UiField label="Temperature" :hint="`${temperatureLabel} — lower is more factual, higher is more varied. 0.2–0.4 works best for support.`">
                         <template #aside

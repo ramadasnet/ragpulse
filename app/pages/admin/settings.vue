@@ -482,7 +482,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                             {{ pendingCredentials(provider) ? "Test and save" : "Test again" }}
                         </UiButton>
                     </div>
-                    <AdminModelPicker v-model="form.defaultModel" label="Default model" hint="Used by every project that doesn't pick a model of its own. Any chat model of the enabled providers. Prices are USD per 1M input / output tokens." />
+                    <AdminModelPicker v-model="form.defaultModel" label="Default model" hint="Used by every project that doesn't pick a model of its own. Any chat model of the enabled providers." />
                     <p v-if="errors.defaultModel" class="field-error">{{ errors.defaultModel }}</p>
                     <UiToggle
                         v-model="form.fallback"
@@ -490,14 +490,14 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                         description="When a request to a model fails (chat answers, FAQ imports, summaries), it is retried once with this model. Pick one of another provider to survive provider outages."
                     />
                     <template v-if="form.fallback">
-                        <AdminModelPicker v-model="form.fallbackModel" label="Fallback model" hint="Any chat model of the enabled providers. Prices are USD per 1M input / output tokens." />
+                        <AdminModelPicker v-model="form.fallbackModel" label="Fallback model" hint="Any chat model of the enabled providers." />
                         <p v-if="errors.fallbackModel" class="field-error">{{ errors.fallbackModel }}</p>
                     </template>
                     <AdminModelPicker
                         v-model="form.decisionModel"
                         label="Decision model"
                         :default-model="form.defaultModel"
-                        hint="A small, cheap model for quick yes / no decisions, like tagging escalated questions as user specific. Pick the default model to use each project's own model. Prices are USD per 1M input / output tokens."
+                        hint="A small, cheap model for quick yes / no decisions, like tagging escalated questions as user specific. Pick the default model to use each project's own model."
                     />
                 </div>
             </UiCard>
@@ -516,7 +516,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                         description="Each code file is summarized with the whole repository as context, and an overview of how the application works is written from all summaries. Helps the assistant answer technical questions. Summaries are cached: unchanged files are never sent twice."
                     />
                     <template v-if="form.summarize">
-                        <AdminModelPicker v-model="form.codeSummaryModel" label="Summary model" hint="A fast model with a large context window works best. Prices are USD per 1M input / output tokens." />
+                        <AdminModelPicker v-model="form.codeSummaryModel" label="Summary model" hint="A fast model with a large context window works best." />
                         <p v-if="errors.codeSummaryModel" class="field-error">{{ errors.codeSummaryModel }}</p>
                     </template>
                     <p v-else class="tiny dim">Code files are still indexed as plain code when a repository source includes them.</p>
@@ -544,7 +544,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                         <p class="tiny dim">{{ formatNumber(embedding?.current ?? 0) }} of {{ formatNumber(embedding?.total ?? 0) }} chunks done. Answers use the re-indexed knowledge only until this finishes.</p>
                     </div>
 
-                    <AdminModelPicker v-model="form.embeddingModel" kind="embedding" label="Embedding model" hint="Any embedding model of the enabled providers. Prices are USD per 1M tokens." />
+                    <AdminModelPicker v-model="form.embeddingModel" kind="embedding" label="Embedding model" hint="Any embedding model of the enabled providers." />
                     <p v-if="errors.embeddingModel" class="field-error">{{ errors.embeddingModel }}</p>
                     <UiInput
                         v-model="form.embeddingDimensions"
@@ -572,6 +572,8 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                     </p>
                 </div>
             </UiCard>
+
+            <AdminUploadsCard v-if="form" :form="form" :errors="errors" :settings="data.settings" @remove-bucket="removeBucket" />
 
             <UiCard>
                 <template #header>
@@ -632,8 +634,6 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                     />
                 </div>
             </UiCard>
-
-            <AdminUploadsCard v-if="form" :form="form" :errors="errors" :settings="data.settings" @remove-bucket="removeBucket" />
 
             <UiCard>
                 <template #header>

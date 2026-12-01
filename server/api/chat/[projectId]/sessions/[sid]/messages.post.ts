@@ -1,9 +1,12 @@
 import {z} from "zod"
-import type {ChatMessage} from "#shared/types"
+import type {ChatMessage, Upload} from "#shared/types"
+import {attachmentsText, UPLOAD_MAX_PER_MESSAGE} from "#shared/utils/uploads"
 import logger from "../../../../../utils/logger"
 
 const schema = z.object({
-    content: z.string().trim().min(1, "Message is empty").max(CHAT_MAX_MESSAGE_CHARS, `Messages are limited to ${CHAT_MAX_MESSAGE_CHARS} characters`)
+    content: z.string().trim().max(CHAT_MAX_MESSAGE_CHARS, `Messages are limited to ${CHAT_MAX_MESSAGE_CHARS} characters`),
+    /** Files uploaded before with `uploads.post.ts` */
+    uploadIds: z.array(z.string().max(64)).max(UPLOAD_MAX_PER_MESSAGE).default([])
 })
 
 /** Sessions with a reply currently being generated (one stream per session at a time). */
@@ -21,11 +24,25 @@ export default defineEventHandler(async (event) => {
 
     const parsed = schema.safeParse(await readLimitedJson(event, 12_288))
     if (!parsed.success) throw createError({statusCode: 400, statusMessage: parsed.error.issues[0]?.message || "Invalid message"})
-    const content = parsed.data.content
+    const uploadIds = [...new Set(parsed.data.uploadIds)]
+    if (!parsed.data.content && !uploadIds.length) throw createError({statusCode: 400, statusMessage: "Message is empty"})
 
     if (activeSessions.has(session._id)) {
         throw createError({statusCode: 409, statusMessage: "Please wait for the current reply to finish"})
     }
+
+    // Only files of this conversation that were not sent yet
+    const pendingUploads = {_id: {$in: uploadIds}, sessionId: session._id, ready: true, messageId: {$exists: false}, discardedAt: {$exists: false}, orphanedAt: {$exists: false}}
+    let files: Upload[] = []
+    if (uploadIds.length) {
+        const {uploads} = await useCollections()
+        files = await uploads.find(pendingUploads).sort({createdAt: 1}).toArray()
+        if (files.length !== uploadIds.length) throw createError({statusCode: 400, statusMessage: "An attached file is no longer available, please upload it again"})
+        // Another message may have started meanwhile
+        if (activeSessions.has(session._id)) throw createError({statusCode: 409, statusMessage: "Please wait for the current reply to finish"})
+    }
+    const attachments = files.map(uploadAttachment)
+    const content = parsed.data.content || attachmentsText(attachments)
 
     const startedAt = Date.now()
     const encoder = new TextEncoder()
@@ -50,7 +67,7 @@ export default defineEventHandler(async (event) => {
     }
 
     async function run() {
-        const {messages, sessions} = await useCollections()
+        const {messages, sessions, uploads} = await useCollections()
         // While a human handles the conversation the message limit (assistant budget) does not apply.
         // Re-read the flag: a team reply may have claimed the session after it was loaded above.
         const current = await sessions.findOne({_id: session._id}, {projection: {humanHandledAt: 1, humanHandledBy: 1}})
@@ -75,7 +92,25 @@ export default defineEventHandler(async (event) => {
 
         const now = new Date()
         const userMessage: ChatMessage = {_id: newId(), projectId: project._id, sessionId: session._id, role: "user", content, createdAt: now}
-        await messages.insertOne(userMessage)
+        if (attachments.length) {
+            userMessage.attachments = attachments
+            // Claims are rolled back whenever the message is not committed: a partial claim, a failed claim update or a failed insert
+            const releaseClaims = () => uploads.updateMany({_id: {$in: uploadIds}, sessionId: session._id, messageId: userMessage._id}, {$unset: {messageId: ""}})
+            let inserted = false
+            try {
+                const claimed = await uploads.updateMany(pendingUploads, {$set: {messageId: userMessage._id}})
+                if (claimed.modifiedCount !== attachments.length) {
+                    send("error", {message: "An attached file is no longer available, please upload it again."})
+                    return
+                }
+                await messages.insertOne(userMessage)
+                inserted = true
+            } finally {
+                if (!inserted) await releaseClaims().catch((err) => logger.warn("Chat.messages", `Attachment claims of message ${userMessage._id} not released`, err))
+            }
+        } else {
+            await messages.insertOne(userMessage)
+        }
         // Visitor messages while a human handles the chat don't consume the assistant budget
         const inc: Record<string, number> = {messageCount: 1}
         if (!human) inc.userMessageCount = 1

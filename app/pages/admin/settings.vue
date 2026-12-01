@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import {AlertTriangle, Bot, Code2, Eraser, KeyRound, Mail, ShieldCheck, Sparkles} from "lucide-vue-next"
+import {AlertTriangle, Bot, Code2, Eraser, KeyRound, Mail, ShieldCheck, Sparkles} from "@lucide/vue"
 import type {AppSettingsView, EmbeddingStatus} from "#shared/types"
 import {ANSWER_EMAIL_MAX_DELAY_MINUTES, CHAT_AUTO_CLOSE_MAX_DAYS, HUMAN_TAKEOVER_MAX_WAIT_MINUTES, QUESTION_RETENTION_MAX_DAYS, SYNC_HISTORY_MAX_DAYS} from "#shared/types"
 import {AI_PROVIDERS, aiProviderInfo, EMBEDDING_PROVIDER_NAMES, type AiProviderId} from "#shared/utils/ai-providers"
 import {DEFAULT_GLOBAL_INSTRUCTIONS} from "#shared/utils/instructions"
+import {parseUploadExtensions, UPLOAD_DISCARD_MAX_DAYS, UPLOAD_MAX_FILES_LIMIT, UPLOAD_MAX_MB_LIMIT, uploadExtensionIssue, type UploadDiscard, type UploadPreset} from "#shared/utils/uploads"
 
 interface SettingsResponse {
     settings: AppSettingsView
@@ -47,6 +48,20 @@ interface Form {
     answerEmailDelayMinutes: number | string
     humanTakeoverWaitMinutes: number | string
     chatAutoCloseDays: number | string
+    uploadsEnabled: boolean
+    uploadPreset: UploadPreset
+    /** Custom preset extensions as typed (comma or space separated) */
+    uploadExtensionsText: string
+    uploadMaxMb: number | string
+    uploadMaxFiles: number | string
+    uploadCheckModel: string
+    uploadDiscard: UploadDiscard
+    uploadDiscardDays: number | string
+    uploadR2Endpoint: string
+    uploadR2Bucket: string
+    uploadR2AccessKeyId: string
+    /** Only sent when typed (the saved secret is never shown) */
+    uploadR2SecretAccessKey: string
 }
 
 function toForm(s: AppSettingsView): Form {
@@ -66,7 +81,19 @@ function toForm(s: AppSettingsView): Form {
         globalInstructions: s.globalInstructions,
         answerEmailDelayMinutes: s.answerEmailDelayMinutes,
         humanTakeoverWaitMinutes: s.humanTakeoverWaitMinutes,
-        chatAutoCloseDays: s.chatAutoCloseDays
+        chatAutoCloseDays: s.chatAutoCloseDays,
+        uploadsEnabled: s.uploadsEnabled,
+        uploadPreset: s.uploadPreset,
+        uploadExtensionsText: s.uploadExtensions.join(", "),
+        uploadMaxMb: s.uploadMaxMb,
+        uploadMaxFiles: s.uploadMaxFiles,
+        uploadCheckModel: s.uploadCheckModel,
+        uploadDiscard: s.uploadDiscard,
+        uploadDiscardDays: s.uploadDiscardDays,
+        uploadR2Endpoint: s.uploadR2Endpoint,
+        uploadR2Bucket: s.uploadR2Bucket,
+        uploadR2AccessKeyId: s.uploadR2AccessKeyId,
+        uploadR2SecretAccessKey: ""
     }
 }
 
@@ -137,8 +164,27 @@ const errors = computed(() => {
     const closeDays = Number(f.chatAutoCloseDays)
     if (!Number.isInteger(closeDays) || closeDays < 0 || closeDays > CHAT_AUTO_CLOSE_MAX_DAYS) e.chatAutoCloseDays = `Between 0 and ${CHAT_AUTO_CLOSE_MAX_DAYS} days`
     if (f.globalInstructions.trim().length > 20_000) e.globalInstructions = "At most 20000 characters"
+    if (f.uploadsEnabled) {
+        if (f.uploadPreset === "custom") {
+            const extensions = parseUploadExtensions(f.uploadExtensionsText)
+            if (!extensions.length) e.uploadExtensionsText = "Enter at least one extension"
+            else {
+                const issue = extensions.map((ext) => uploadExtensionIssue(ext)).find(Boolean)
+                if (issue) e.uploadExtensionsText = issue
+            }
+        }
+        const maxMb = Number(f.uploadMaxMb)
+        if (!Number.isFinite(maxMb) || maxMb < 0.1 || maxMb > UPLOAD_MAX_MB_LIMIT) e.uploadMaxMb = `Between 0.1 and ${UPLOAD_MAX_MB_LIMIT} MB`
+        const maxFiles = Number(f.uploadMaxFiles)
+        if (!Number.isInteger(maxFiles) || maxFiles < 1 || maxFiles > UPLOAD_MAX_FILES_LIMIT) e.uploadMaxFiles = `Between 1 and ${UPLOAD_MAX_FILES_LIMIT}`
+        if (f.uploadDiscard === "days") {
+            const discardDays = Number(f.uploadDiscardDays)
+            if (!Number.isInteger(discardDays) || discardDays < 1 || discardDays > UPLOAD_DISCARD_MAX_DAYS) e.uploadDiscardDays = `Between 1 and ${UPLOAD_DISCARD_MAX_DAYS} days`
+        }
+    }
     return e
 })
+
 const valid = computed(() => Object.keys(errors.value).length === 0)
 
 // --- AI providers: credentials are tested and saved on their own (Test and save), not with the form ---
@@ -286,7 +332,23 @@ async function save() {
                     globalInstructions: f.globalInstructions.trim(),
                     answerEmailDelayMinutes: Number(f.answerEmailDelayMinutes),
                     humanTakeoverWaitMinutes: Number(f.humanTakeoverWaitMinutes),
-                    chatAutoCloseDays: Number(f.chatAutoCloseDays)
+                    chatAutoCloseDays: Number(f.chatAutoCloseDays),
+                    uploadsEnabled: f.uploadsEnabled,
+                    ...(f.uploadsEnabled
+                        ? {
+                              uploadPreset: f.uploadPreset,
+                              ...(f.uploadPreset === "custom" ? {uploadExtensions: parseUploadExtensions(f.uploadExtensionsText)} : {}),
+                              uploadMaxMb: Number(f.uploadMaxMb),
+                              uploadMaxFiles: Number(f.uploadMaxFiles),
+                              uploadCheckModel: f.uploadCheckModel.trim(),
+                              uploadDiscard: f.uploadDiscard,
+                              ...(f.uploadDiscard === "days" ? {uploadDiscardDays: Number(f.uploadDiscardDays)} : {}),
+                              uploadR2Endpoint: f.uploadR2Endpoint.trim(),
+                              uploadR2Bucket: f.uploadR2Bucket.trim(),
+                              uploadR2AccessKeyId: f.uploadR2AccessKeyId.trim(),
+                              ...(f.uploadR2SecretAccessKey.trim() ? {uploadR2SecretAccessKey: f.uploadR2SecretAccessKey.trim()} : {})
+                          }
+                        : {})
                 }
             }),
         embeddingChanged.value ? "Settings saved — re-indexing started" : "Settings saved"
@@ -299,6 +361,21 @@ async function save() {
 
 function discard() {
     if (data.value) form.value = toForm(data.value.settings)
+}
+
+/** Removes the Cloudflare R2 bucket: empty endpoint, bucket and access key ID also forget the saved secret. */
+async function removeBucket() {
+    const saved = await run(() => $fetch<SettingsResponse>("/api/system/settings", {method: "PATCH", body: {uploadR2Endpoint: "", uploadR2Bucket: "", uploadR2AccessKeyId: ""}}), "Bucket removed")
+    if (!saved) return
+    data.value = saved
+    const f = form.value
+    if (f) {
+        f.uploadR2Endpoint = ""
+        f.uploadR2Bucket = ""
+        f.uploadR2AccessKeyId = ""
+        f.uploadR2SecretAccessKey = ""
+    }
+    original.value = JSON.stringify(toForm(saved.settings))
 }
 
 onBeforeRouteLeave(async () => {
@@ -405,7 +482,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                             {{ pendingCredentials(provider) ? "Test and save" : "Test again" }}
                         </UiButton>
                     </div>
-                    <AdminModelPicker v-model="form.defaultModel" label="Default model" hint="Used by every project that doesn't pick a model of its own. Any chat model of the enabled providers. Prices are USD per 1M input / output tokens." />
+                    <AdminModelPicker v-model="form.defaultModel" label="Default model" hint="Used by every project that doesn't pick a model of its own. Any chat model of the enabled providers." />
                     <p v-if="errors.defaultModel" class="field-error">{{ errors.defaultModel }}</p>
                     <UiToggle
                         v-model="form.fallback"
@@ -413,14 +490,14 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                         description="When a request to a model fails (chat answers, FAQ imports, summaries), it is retried once with this model. Pick one of another provider to survive provider outages."
                     />
                     <template v-if="form.fallback">
-                        <AdminModelPicker v-model="form.fallbackModel" label="Fallback model" hint="Any chat model of the enabled providers. Prices are USD per 1M input / output tokens." />
+                        <AdminModelPicker v-model="form.fallbackModel" label="Fallback model" hint="Any chat model of the enabled providers." />
                         <p v-if="errors.fallbackModel" class="field-error">{{ errors.fallbackModel }}</p>
                     </template>
                     <AdminModelPicker
                         v-model="form.decisionModel"
                         label="Decision model"
                         :default-model="form.defaultModel"
-                        hint="A small, cheap model for quick yes / no decisions, like tagging escalated questions as user specific. Pick the default model to use each project's own model. Prices are USD per 1M input / output tokens."
+                        hint="A small, cheap model for quick yes / no decisions, like tagging escalated questions as user specific. Pick the default model to use each project's own model."
                     />
                 </div>
             </UiCard>
@@ -439,7 +516,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                         description="Each code file is summarized with the whole repository as context, and an overview of how the application works is written from all summaries. Helps the assistant answer technical questions. Summaries are cached: unchanged files are never sent twice."
                     />
                     <template v-if="form.summarize">
-                        <AdminModelPicker v-model="form.codeSummaryModel" label="Summary model" hint="A fast model with a large context window works best. Prices are USD per 1M input / output tokens." />
+                        <AdminModelPicker v-model="form.codeSummaryModel" label="Summary model" hint="A fast model with a large context window works best." />
                         <p v-if="errors.codeSummaryModel" class="field-error">{{ errors.codeSummaryModel }}</p>
                     </template>
                     <p v-else class="tiny dim">Code files are still indexed as plain code when a repository source includes them.</p>
@@ -467,7 +544,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                         <p class="tiny dim">{{ formatNumber(embedding?.current ?? 0) }} of {{ formatNumber(embedding?.total ?? 0) }} chunks done. Answers use the re-indexed knowledge only until this finishes.</p>
                     </div>
 
-                    <AdminModelPicker v-model="form.embeddingModel" kind="embedding" label="Embedding model" hint="Any embedding model of the enabled providers. Prices are USD per 1M tokens." />
+                    <AdminModelPicker v-model="form.embeddingModel" kind="embedding" label="Embedding model" hint="Any embedding model of the enabled providers." />
                     <p v-if="errors.embeddingModel" class="field-error">{{ errors.embeddingModel }}</p>
                     <UiInput
                         v-model="form.embeddingDimensions"
@@ -495,6 +572,8 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                     </p>
                 </div>
             </UiCard>
+
+            <AdminUploadsCard v-if="form" :form="form" :errors="errors" :settings="data.settings" @remove-bucket="removeBucket" />
 
             <UiCard>
                 <template #header>

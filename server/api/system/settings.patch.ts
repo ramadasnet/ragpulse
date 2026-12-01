@@ -1,8 +1,27 @@
 import type {AppSettings} from "#shared/types"
 import {AI_PROVIDERS} from "#shared/utils/ai-providers"
+import {uploadBucketConfigured} from "#shared/utils/uploads"
 import logger from "../../utils/logger"
 
+const BUCKET_FIELDS = ["uploadR2Endpoint", "uploadR2Bucket", "uploadR2AccessKeyId", "uploadR2SecretAccessKey"] as const
+const UPLOAD_FIELDS = ["uploadsEnabled", "uploadPreset", "uploadExtensions", "uploadMaxMb", "uploadMaxFiles", "uploadCheckModel", "uploadDiscard", "uploadDiscardDays", ...BUCKET_FIELDS] as const
+
 const MAX_INDEX_DIMENSIONS = 8192
+
+/** Retained files keep their original endpoint and bucket: new credentials must still be able to read and delete them there. */
+async function assertRetainedUploadsAccessible(candidate: AppSettings) {
+    const {uploads} = await useCollections()
+    const rows = await uploads.aggregate<{_id: {endpoint?: string; bucket?: string}}>([{$match: {storage: "r2", discardedAt: {$exists: false}}}, {$group: {_id: {endpoint: "$endpoint", bucket: "$bucket"}}}]).toArray()
+    for (const target of rows.map((r) => r._id)) {
+        if (!target.endpoint || !target.bucket) continue
+        if (uploadBucketConfigured(candidate) && target.endpoint === candidate.uploadR2Endpoint && target.bucket === candidate.uploadR2Bucket) continue
+        try {
+            await testUploadBucket(candidate, target)
+        } catch {
+            throw createError({statusCode: 400, statusMessage: `Files already uploaded are still stored in the bucket "${target.bucket}". Use credentials with access to that bucket, or wait until those files are deleted.`})
+        }
+    }
+}
 
 export default defineEventHandler(async (event) => {
     const admin = await requireAdmin(event)
@@ -24,8 +43,18 @@ export default defineEventHandler(async (event) => {
     if (input.answerEmailDelayMinutes !== undefined) patch.answerEmailDelayMinutes = input.answerEmailDelayMinutes
     if (input.humanTakeoverWaitMinutes !== undefined) patch.humanTakeoverWaitMinutes = input.humanTakeoverWaitMinutes
     if (input.chatAutoCloseDays !== undefined) patch.chatAutoCloseDays = input.chatAutoCloseDays
+    Object.assign(patch, Object.fromEntries(UPLOAD_FIELDS.filter((key) => input[key] !== undefined).map((key) => [key, input[key]])))
+    // Clearing the bucket also forgets its secret (only when no new secret was submitted)
+    if (input.uploadR2Endpoint === "" && input.uploadR2Bucket === "" && input.uploadR2AccessKeyId === "" && input.uploadR2SecretAccessKey === undefined) patch.uploadR2SecretAccessKey = ""
 
     const candidate: AppSettings = {...current, ...patch}
+    if (candidate.uploadsEnabled && candidate.uploadPreset === "custom" && !candidate.uploadExtensions.length) throw createError({statusCode: 400, statusMessage: "Enter at least one allowed extension"})
+    const bucketChanged = BUCKET_FIELDS.some((key) => candidate[key] !== current[key])
+    if (bucketChanged && BUCKET_FIELDS.some((key) => candidate[key])) {
+        if (!uploadBucketConfigured(candidate)) throw createError({statusCode: 400, statusMessage: "The bucket needs an endpoint, a bucket name, an access key ID and a secret access key"})
+        await testUploadBucket(candidate)
+    }
+    if (bucketChanged) await assertRetainedUploadsAccessible(candidate)
     // A picked model must belong to an enabled provider
     assertGlobalModelProviders(current, {...candidate, embeddingModel: input.embeddingModel ?? candidate.embeddingModel})
 

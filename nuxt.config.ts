@@ -55,6 +55,12 @@ export default defineNuxtConfig({
         "app:resolve"(app) {
             if (target === "chat" || landing) app.mainComponent = fileURLToPath(new URL("./app/app.public.vue", import.meta.url))
         },
+        // Nuxt still sets Vite's deprecated css.devSourcemap: move its value to dev.sourcemap.css (remove once Nuxt does it)
+        "vite:extendConfig"(config) {
+            const {devSourcemap, ...css} = config.css ?? {}
+            if (devSourcemap === undefined) return
+            Object.assign(config, {css, dev: {...config.dev, sourcemap: {js: true, css: devSourcemap}}})
+        },
         // The landing site serves its marketing page on /
         "pages:extend"(pages) {
             const home = pages.find((p) => p.path === "/landing")
@@ -104,7 +110,7 @@ export default defineNuxtConfig({
         // Chat model tried when the model of a request fails (empty = no fallback; can be changed on the Settings page)
         fallbackModel: "",
         // Small, cheap model for yes / no decisions such as tagging escalated questions as user specific (empty = the project's model; can be changed on the Settings page)
-        decisionModel: "typesafe/jev-router",
+        decisionModel: "openai/gpt-6-luna",
         // Vision model for images and scanned PDFs (empty disables them; PDFs with text are always read locally)
         visionModel: "openrouter/free",
         // Max images / scanned PDFs sent to the vision model per source sync, the rest continues on the next sync
@@ -132,6 +138,17 @@ export default defineNuxtConfig({
         answerEmailDelayMinutes: 10,
         // Minutes an escalated chat waits for a human to take over before telling the visitor the answer comes by email, can be changed on the Settings page
         humanTakeoverWaitMinutes: 5,
+        // Visitor uploads: temp folder (empty = a folder in the system's temp directory) and the Cloudflare R2 bucket used instead
+        // when it is complete (can be changed on the Settings page)
+        uploads: {
+            dir: "",
+            // Model that checks uploads for instructions to an AI, ideally one that reads images (empty = the decision model; can be changed on the Settings page)
+            checkModel: "openai/gpt-6-luna",
+            r2Endpoint: "",
+            r2Bucket: "",
+            r2AccessKeyId: "",
+            r2SecretAccessKey: ""
+        },
         // Cloudflare Email Service by default: set NUXT_SMTP_PASS (API token) and NUXT_SMTP_FROM to send email
         smtp: {
             host: "smtp.mx.cloudflare.net",

@@ -27,7 +27,7 @@ export function formatContext(tokens: number): string {
 </script>
 
 <script setup lang="ts">
-import {Check, ChevronDown, Search} from "lucide-vue-next"
+import {Check, ChevronDown, Search} from "@lucide/vue"
 
 const model = defineModel<string>({default: ""})
 // `defaultModel` adds a "Use the default model" option that sets the value to "" (the Global Settings default applies)

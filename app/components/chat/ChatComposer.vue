@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import {ArrowUp} from "lucide-vue-next"
+import {ArrowUp, File as FileIcon, Paperclip, X} from "@lucide/vue"
+
+/** A file waiting to be sent with the next message. */
+interface ComposerChip {
+    id: string
+    name: string
+    size: number
+    status: "uploading" | "ready"
+}
 
 const props = withDefaults(
     defineProps<{
@@ -8,15 +16,43 @@ const props = withDefaults(
         busy?: boolean
         max?: number
         hint?: string
+        /** Visitors may attach files: paperclip and paste (drag-and-drop is handled on the chat page) */
+        canAttach?: boolean
+        accept?: string
+        chips?: ComposerChip[]
     }>(),
-    {max: 2000}
+    {max: 2000, chips: () => []}
 )
-const emit = defineEmits<{send: [content: string]}>()
+const emit = defineEmits<{send: [content: string]; attach: [files: File[]]; removeChip: [id: string]}>()
 const text = defineModel<string>({default: ""})
 
 const el = ref<HTMLTextAreaElement | null>(null)
-const canSend = computed(() => !props.disabled && !props.busy && !!text.value.trim())
+const fileInput = ref<HTMLInputElement | null>(null)
+const uploading = computed(() => props.chips.some((c) => c.status === "uploading"))
+const hasReady = computed(() => props.chips.some((c) => c.status === "ready"))
+const canSend = computed(() => !props.disabled && !props.busy && !uploading.value && (!!text.value.trim() || hasReady.value))
 const showCounter = computed(() => text.value.length > props.max * 0.85)
+
+function pickFiles() {
+    fileInput.value?.click()
+}
+
+function onPick(e: Event) {
+    const input = e.target as HTMLInputElement
+    const files = [...(input.files ?? [])]
+    input.value = ""
+    if (files.length) emit("attach", files)
+}
+
+function onPaste(e: ClipboardEvent) {
+    if (!props.canAttach) return
+    // Cells copied from Excel/Word/Docs carry a file AND plain text: the text paste must win;
+    // copied images often carry text/html (<img>) with no plain text, so the file paste wins.
+    const files = [...(e.clipboardData?.files ?? [])]
+    if (!files.length || e.clipboardData?.getData("text/plain")) return
+    e.preventDefault()
+    emit("attach", files)
+}
 
 function resize() {
     const t = el.value
@@ -42,11 +78,24 @@ defineExpose({focus: () => el.value?.focus()})
 </script>
 
 <template>
+    <div v-if="chips.length" class="chips">
+        <span v-for="chip in chips" :key="chip.id" class="chip" :class="{uploading: chip.status === 'uploading'}">
+            <span v-if="chip.status === 'uploading'" class="spin" aria-hidden="true" />
+            <FileIcon v-else :size="12" aria-hidden="true" />
+            <span class="chip-name">{{ chip.name }}</span>
+            <span class="chip-size">{{ formatBytes(chip.size) }}</span>
+            <button type="button" class="chip-remove" :aria-label="`Remove ${chip.name}`" @click="emit('removeChip', chip.id)"><X :size="12" /></button>
+        </span>
+    </div>
     <form class="composer" :class="{disabled}" @submit.prevent="submit">
         <label class="sr-only" for="rp-input">Your message</label>
-        <textarea id="rp-input" ref="el" v-model="text" rows="1" :maxlength="max" :placeholder="placeholder" :disabled="disabled" enterkeyhint="send" autocomplete="off" @keydown="onKeydown" />
+        <textarea id="rp-input" ref="el" v-model="text" rows="1" :maxlength="max" :placeholder="placeholder" :disabled="disabled" enterkeyhint="send" autocomplete="off" @keydown="onKeydown" @paste="onPaste" />
         <div class="side">
             <span v-if="showCounter" class="counter" :class="{full: text.length >= max}">{{ text.length }}/{{ max }}</span>
+            <template v-if="canAttach">
+                <input ref="fileInput" type="file" multiple class="sr-only" tabindex="-1" aria-hidden="true" :accept="accept" @change="onPick" />
+                <button type="button" class="attach" aria-label="Attach files" :disabled="disabled" @click="pickFiles"><Paperclip :size="17" /></button>
+            </template>
             <button type="submit" class="send" :disabled="!canSend" :aria-label="busy ? 'Waiting for reply' : 'Send message'">
                 <span v-if="busy" class="spin" aria-hidden="true" />
                 <ArrowUp v-else :size="18" :stroke-width="2.4" />
@@ -157,6 +206,79 @@ textarea:focus-visible {
     to {
         transform: rotate(360deg);
     }
+}
+.attach {
+    width: 34px;
+    height: 34px;
+    border-radius: var(--c-r-icon, 10px);
+    border: 0;
+    display: grid;
+    place-items: center;
+    background: transparent;
+    color: var(--c-dim);
+    transition:
+        color 0.15s,
+        background 0.15s;
+}
+.attach:hover:not(:disabled) {
+    color: var(--c-text);
+    background: var(--c-highlight-soft);
+}
+.attach:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+.chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 2px 6px;
+}
+.chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 4px 6px 4px 8px;
+    border-radius: 99px;
+    font-size: 12px;
+    background: var(--c-surface);
+    border: 1px solid var(--c-border);
+    color: var(--c-text);
+}
+.chip.uploading {
+    color: var(--c-dim);
+}
+.chip .spin {
+    width: 11px;
+    height: 11px;
+    border-width: 1.5px;
+}
+.chip-name {
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.chip-size {
+    color: var(--c-dim);
+    font-size: 11px;
+    flex-shrink: 0;
+}
+.chip-remove {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--c-dim);
+    flex-shrink: 0;
+}
+.chip-remove:hover {
+    color: var(--c-text);
+    background: var(--c-highlight-soft);
 }
 .hint {
     margin: 6px 4px 0;

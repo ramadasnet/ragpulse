@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ExternalLink, Globe, Lock, Plus, X} from "lucide-vue-next"
+import {ExternalLink, Globe, Lock, Plus, X} from "@lucide/vue"
 import type {Project, ProjectPermission} from "#shared/types"
 
 type ProjectWithPerms = Project & {permissions: ProjectPermission[]}

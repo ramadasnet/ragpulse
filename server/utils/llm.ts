@@ -25,6 +25,8 @@ export interface ChatCompletionOptions {
     messages: LlmMessage[]
     temperature?: number
     maxTokens?: number
+    /** Asks OpenRouter to skip the hidden reasoning of the model, for quick answers (ignored by models that can't) */
+    noReasoning?: boolean
     signal?: AbortSignal
     /** Conversation id, sent to OpenCode for routing and prompt caching */
     session?: string
@@ -131,14 +133,16 @@ function headers(p: AiProvider, session?: string) {
 
 /** Request body of a chat completion, with the parameters the provider accepts. */
 function chatBody(p: AiProvider, model: string, opts: ChatCompletionOptions, stream: boolean) {
-    // OpenAI takes max_completion_tokens, and its reasoning models (o-series, GPT-5) only their default temperature
+    // OpenAI takes max_completion_tokens, and its reasoning models (o-series, GPT-5+) reject temperature unless reasoning is disabled
     const openai = p.id === "openai"
-    const fixedTemperature = openai && /^(o\d|gpt-5)/.test(model)
+    const openaiModel = openai ? model : p.id === "openrouter" && model.startsWith("openai/") ? model.slice(7) : ""
+    const fixedTemperature = !!openaiModel && /^(o\d|gpt-[5-9])/.test(openaiModel) && !(opts.noReasoning && p.id === "openrouter")
     return {
         model,
         messages: opts.messages,
         ...(fixedTemperature ? {} : {temperature: opts.temperature}),
         ...(openai ? {max_completion_tokens: opts.maxTokens} : {max_tokens: opts.maxTokens}),
+        ...(opts.noReasoning && p.id === "openrouter" ? {reasoning: {enabled: false}} : {}),
         ...(stream ? {stream: true} : {}),
         // OpenRouter's usage accounting; the others report usage in the last chunk when asked with stream_options
         ...(p.id === "openrouter" ? {usage: {include: true}} : stream && aiProviderInfo(p.id).streamUsage ? {stream_options: {include_usage: true}} : {})
@@ -223,6 +227,11 @@ async function requestChatCompletion(opts: ChatCompletionOptions): Promise<{cont
         signal: opts.signal ?? AbortSignal.timeout(CHAT_TIMEOUT_MS),
         body: JSON.stringify(chatBody(s, model, opts, false))
     })
+    // Some OpenRouter models refuse to skip their reasoning (only OpenRouter gets noReasoning)
+    if (res.status === 400 && opts.noReasoning && s.id === "openrouter") {
+        await res.body?.cancel().catch(() => {})
+        return requestChatCompletion({...opts, noReasoning: false})
+    }
     if (!res.ok) await failFromResponse(res, "chat completion", s.name)
     const data: any = await res.json()
     if (data?.error) throw createError({statusCode: 502, statusMessage: `${s.name}: ${data.error.message || "unknown error"}`})

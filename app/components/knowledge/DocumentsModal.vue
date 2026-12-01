@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ArrowLeft, ExternalLink, FileText, Search} from "lucide-vue-next"
+import {ArrowLeft, ExternalLink, FileText, Search} from "@lucide/vue"
 import type {DocumentRecord} from "#shared/types"
 
 interface DocSummary {

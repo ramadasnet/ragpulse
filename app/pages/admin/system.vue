@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {Activity, Cpu, Database, RefreshCw, Settings2, Sparkles} from "lucide-vue-next"
+import {Activity, Cpu, Database, RefreshCw, Settings2, Sparkles} from "@lucide/vue"
 import {aiProviderInfo, EMBEDDING_PROVIDER_NAMES, splitModelId, type AiProviderId} from "#shared/utils/ai-providers"
 
 interface EnabledProvider {

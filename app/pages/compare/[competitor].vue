@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ArrowUpRight, Check} from "lucide-vue-next"
+import {ArrowUpRight, Check} from "@lucide/vue"
 import {comparisonHub, comparisonPath, comparisonRows, comparisons, documentationUrl, mcpSupport} from "#shared/marketing"
 import {marketingBreadcrumbs, useMarketingSeo} from "../../composables/useMarketingSeo"
 

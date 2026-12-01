@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import {CircleAlert, Headset} from "lucide-vue-next"
+import {CircleAlert, File as FileIcon, Headset} from "@lucide/vue"
 import {DEFAULT_SUPPORT_DISPLAY_NAME} from "#shared/types"
+import {attachmentsText, uploadPreviewType} from "#shared/utils/uploads"
 
 const props = defineProps<{message: ChatUiMessage; botInitial: string; botIcon?: string; grouped?: boolean}>()
+const emit = defineEmits<{preview: [file: NonNullable<ChatUiMessage["attachments"]>[number]]}>()
 
+// File-only messages carry the file names as their content: the chips below already show them
+const userText = computed(() => (props.message.attachments?.length && props.message.content === attachmentsText(props.message.attachments) ? "" : props.message.content))
 const typing = computed(() => props.message.streaming && !props.message.content)
 const linkSources = computed(() => (props.message.sources || []).filter((s) => s.url && /^https?:\/\//i.test(s.url)))
 </script>
@@ -24,8 +28,18 @@ const linkSources = computed(() => (props.message.sources || []).filter((s) => s
             <div class="bubble" :class="{error: !!message.error}">
                 <span v-if="typing" class="typing" role="status" aria-label="Assistant is typing"><i /><i /><i /></span>
                 <p v-else-if="message.error" class="err"><CircleAlert :size="15" /> {{ message.error }}</p>
-                <p v-else-if="message.role === 'user'" class="plain">{{ message.content }}</p>
+                <p v-else-if="message.role === 'user'" v-show="userText" class="plain">{{ userText }}</p>
                 <ChatMarkdown v-else :content="message.content" :streaming="message.streaming" />
+                <span v-if="message.role === 'user' && message.attachments?.length" class="attachments">
+                    <component
+                        :is="!a.discarded && uploadPreviewType(a.name) ? 'button' : 'span'"
+                        v-for="a in message.attachments"
+                        :key="a.uploadId"
+                        class="attachment"
+                        v-bind="!a.discarded && uploadPreviewType(a.name) ? {type: 'button', title: `View ${a.name}`, onClick: () => emit('preview', a)} : {}"
+                        ><FileIcon :size="11" aria-hidden="true" /> <span class="attachment-name">{{ a.name }}</span> <span class="attachment-size">{{ formatBytes(a.size) }}</span></component
+                    >
+                </span>
                 <ChatSources v-if="linkSources.length && !message.streaming && !message.error" :sources="linkSources" />
             </div>
             <slot />
@@ -117,6 +131,38 @@ const linkSources = computed(() => (props.message.sources || []).filter((s) => s
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     margin: 0;
+}
+.attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 8px;
+}
+.attachment {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    padding: 3px 8px;
+    border-radius: 99px;
+    font-size: 11.5px;
+    background: color-mix(in srgb, currentColor 14%, transparent);
+    color: inherit;
+    border: 0;
+}
+button.attachment:hover {
+    background: color-mix(in srgb, currentColor 24%, transparent);
+}
+.attachment-name {
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.attachment-size {
+    opacity: 0.75;
+    font-size: 10.5px;
+    flex-shrink: 0;
 }
 .bubble.error {
     background: var(--c-error-soft);

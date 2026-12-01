@@ -16,6 +16,19 @@ import {
     SYNC_HISTORY_MAX_DAYS
 } from "#shared/types"
 import {DEFAULT_GLOBAL_INSTRUCTIONS} from "#shared/utils/instructions"
+import {
+    DEFAULT_UPLOAD_DISCARD_DAYS,
+    DEFAULT_UPLOAD_MAX_FILES,
+    DEFAULT_UPLOAD_MAX_MB,
+    r2Endpoint,
+    UPLOAD_DISCARD_MAX_DAYS,
+    UPLOAD_DISCARD_MODES,
+    UPLOAD_MAX_EXTENSIONS,
+    UPLOAD_MAX_FILES_LIMIT,
+    UPLOAD_MAX_MB_LIMIT,
+    UPLOAD_PRESETS,
+    uploadExtensionIssue
+} from "#shared/utils/uploads"
 
 export const SETTINGS_ID = "app"
 const CACHE_TTL_MS = 30_000
@@ -46,11 +59,11 @@ export function providerVerified(app: AppSettings, id: AiProviderId): boolean {
 }
 
 /**
- * The global models (default, fallback, decision, summary, embedding) must belong to an enabled provider: a model that was changed,
+ * The global models (default, fallback, decision, upload check, summary, embedding) must belong to an enabled provider: a model that was changed,
  * or whose provider is disabled by this change. Throws a 400 otherwise.
  */
 export function assertGlobalModelProviders(current: AppSettings, candidate: AppSettings) {
-    const models = {defaultModel: "default model", fallbackModel: "fallback model", decisionModel: "decision model", codeSummaryModel: "summary model", embeddingModel: "embedding model"} as const
+    const models = {defaultModel: "default model", fallbackModel: "fallback model", decisionModel: "decision model", uploadCheckModel: "upload check model", codeSummaryModel: "summary model", embeddingModel: "embedding model"} as const
     for (const [key, label] of Object.entries(models) as [keyof typeof models, string][]) {
         const id = candidate[key]
         if (!id) continue
@@ -91,7 +104,19 @@ export function defaultAppSettings(): AppSettings {
         globalInstructions: DEFAULT_GLOBAL_INSTRUCTIONS,
         answerEmailDelayMinutes: answerEmailDelayMinutes(config.answerEmailDelayMinutes),
         humanTakeoverWaitMinutes: humanTakeoverWaitMinutes(config.humanTakeoverWaitMinutes),
-        chatAutoCloseDays: DEFAULT_CHAT_AUTO_CLOSE_DAYS
+        chatAutoCloseDays: DEFAULT_CHAT_AUTO_CLOSE_DAYS,
+        uploadsEnabled: false,
+        uploadPreset: "images",
+        uploadExtensions: [],
+        uploadMaxMb: DEFAULT_UPLOAD_MAX_MB,
+        uploadMaxFiles: DEFAULT_UPLOAD_MAX_FILES,
+        uploadCheckModel: String(config.uploads?.checkModel ?? "").trim(),
+        uploadDiscard: "ended",
+        uploadDiscardDays: DEFAULT_UPLOAD_DISCARD_DAYS,
+        uploadR2Endpoint: r2Endpoint(String(config.uploads?.r2Endpoint || "")) ?? "",
+        uploadR2Bucket: String(config.uploads?.r2Bucket || "").trim(),
+        uploadR2AccessKeyId: String(config.uploads?.r2AccessKeyId || "").trim(),
+        uploadR2SecretAccessKey: String(config.uploads?.r2SecretAccessKey || "").trim()
     }
 }
 
@@ -194,7 +219,39 @@ export const settingsPatchSchema = z
         answerEmailDelayMinutes: z.number().int().min(0).max(ANSWER_EMAIL_MAX_DELAY_MINUTES),
         humanTakeoverWaitMinutes: z.number().int().min(0).max(HUMAN_TAKEOVER_MAX_WAIT_MINUTES),
         /** 0 = never */
-        chatAutoCloseDays: z.number().int().min(0).max(CHAT_AUTO_CLOSE_MAX_DAYS)
+        chatAutoCloseDays: z.number().int().min(0).max(CHAT_AUTO_CLOSE_MAX_DAYS),
+        uploadsEnabled: z.boolean(),
+        uploadPreset: z.enum(UPLOAD_PRESETS),
+        uploadExtensions: z
+            .array(
+                z
+                    .string()
+                    .trim()
+                    .toLowerCase()
+                    .superRefine((ext, ctx) => {
+                        const issue = uploadExtensionIssue(ext)
+                        if (issue) ctx.addIssue({code: "custom", message: issue})
+                    })
+            )
+            .max(UPLOAD_MAX_EXTENSIONS),
+        uploadMaxMb: z.number().min(0.1).max(UPLOAD_MAX_MB_LIMIT),
+        uploadMaxFiles: z.number().int().min(1).max(UPLOAD_MAX_FILES_LIMIT),
+        uploadCheckModel: z.union([z.literal(""), modelId]),
+        uploadDiscard: z.enum(UPLOAD_DISCARD_MODES),
+        uploadDiscardDays: z.number().int().min(1).max(UPLOAD_DISCARD_MAX_DAYS),
+        uploadR2Endpoint: z
+            .string()
+            .trim()
+            .max(300)
+            .refine((v) => !v || !!r2Endpoint(v), "Enter the S3 API endpoint of your Cloudflare account, e.g. https://<account id>.r2.cloudflarestorage.com")
+            .transform((v) => r2Endpoint(v) ?? ""),
+        uploadR2Bucket: z
+            .string()
+            .trim()
+            .regex(/^([a-z0-9][a-z0-9-]{1,61}[a-z0-9])?$/, "Invalid bucket name"),
+        uploadR2AccessKeyId: z.string().trim().max(200),
+        /** Unset keeps the saved secret */
+        uploadR2SecretAccessKey: z.string().trim().max(200)
     })
     .partial()
 

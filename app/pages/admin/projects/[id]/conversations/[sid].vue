@@ -1,12 +1,16 @@
 <script setup lang="ts">
-import {AlertTriangle, ArrowLeft, Bot, Check, CircleCheck, FileText, Headset, LogOut, Send, UserRound} from "lucide-vue-next"
-import type {ChatMessage, ChatSession, Question} from "#shared/types"
+import {AlertTriangle, ArrowLeft, Bot, Check, CircleCheck, FileText, Headset, LogOut, Paperclip, Send, ShieldAlert, UserRound} from "@lucide/vue"
+import type {ChatMessage, ChatSession, MessageAttachment, Question} from "#shared/types"
+import {UPLOAD_THREAT_LABELS} from "#shared/types"
+import {attachmentsText, uploadPreviewType} from "#shared/utils/uploads"
 
 interface Detail {
     session: Omit<ChatSession, "tokenHash" | "ipHash">
     messages: ChatMessage[]
     questions: Question[]
     canGiveBack: boolean
+    /** Ids of uploads whose files were discarded: they can no longer be downloaded */
+    discardedUploads: string[]
 }
 
 const route = useRoute()
@@ -166,7 +170,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} as const
-const reasonLabel: Record<string, string> = {low_confidence: "Low confidence", rate_limit: "Limit reached", user_request: "Asked for human"}
+const reasonLabel: Record<string, string> = {low_confidence: "Low confidence", rate_limit: "Limit reached", user_request: "Asked for human", upload_limit: "Upload limit reached"}
 
 function time(value: string | Date) {
     return new Date(value).toLocaleString("en", {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"})
@@ -179,6 +183,23 @@ function hostOf(url?: string) {
     } catch {
         return url
     }
+}
+
+/** The file shown in the preview dialog */
+const previewFile = ref<MessageAttachment | null>(null)
+
+/** URL of a visitor's upload (always sent as a download, never opened inline). */
+function uploadUrl(uploadId: string) {
+    return `/api/projects/${projectId.value}/sessions/${sid.value}/uploads/${uploadId}`
+}
+
+function uploadDiscarded(uploadId: string) {
+    return !!data.value?.discardedUploads?.includes(uploadId)
+}
+
+/** File-only messages carry the file names as their content: the chips already show them. */
+function visibleText(m: ChatMessage): string {
+    return m.attachments?.length && m.content === attachmentsText(m.attachments) ? "" : m.content
 }
 
 /** Shows a day separator when the date changes between messages. */
@@ -202,153 +223,175 @@ function dayLabel(i: number): string | null {
             <div class="panel panel-pad stack"><div v-for="i in 6" :key="i" class="skeleton" style="height: 14px" /></div>
         </div>
 
-        <div v-else class="layout" :class="{busy: status === 'pending'}">
-            <section class="panel convo">
-                <header class="convo-head">
-                    <span class="avatar lg">{{ initials(data.session.visitorName) }}</span>
-                    <div class="grow">
-                        <h1 class="truncate">{{ data.session.visitorName || "Visitor" }}</h1>
-                        <p class="dim small">{{ data.session.messageCount }} messages · started {{ timeAgo(data.session.createdAt) }}</p>
-                    </div>
-                    <UiBadge v-if="data.session.unansweredCount" tone="warning">{{ data.session.unansweredCount }} unanswered</UiBadge>
-                    <UiBadge v-if="data.session.humanHandledAt" tone="info"><UserRound :size="12" /> Human handling</UiBadge>
-                    <UiBadge v-if="data.session.endedAt" tone="neutral" :title="endedText"><LogOut :size="12" /> Ended</UiBadge>
-                    <UiBadge v-if="data.session.finishedAt && data.session.endedAt" tone="success"><CircleCheck :size="12" /> Finished</UiBadge>
-                    <UiBadge v-else-if="data.session.finishedAt" tone="success" :title="`Given back to the agent ${timeAgo(data.session.finishedAt)}`"><CircleCheck :size="12" /> With agent</UiBadge>
-                    <UiButton v-else-if="canReply && data.session.endedAt" size="sm" :loading="giveBackPending" title="Flag as finished and learn a FAQ from your replies" @click="giveBack()"><CircleCheck :size="14" /> Mark finished</UiButton>
-                </header>
-
-                <div ref="thread" class="thread">
-                    <p v-if="!data.messages.length" class="muted small empty-thread">No messages in this conversation.</p>
-                    <template v-for="(m, i) in data.messages" :key="m._id">
-                        <p v-if="dayLabel(i)" class="day tiny dim">{{ dayLabel(i) }}</p>
-                        <div class="msg" :class="m.role">
-                            <div class="meta tiny dim">
-                                <template v-if="m.role === 'user'">{{ data.session.visitorName || "Visitor" }}</template>
-                                <template v-else-if="m.role === 'assistant'"><Bot :size="12" /> Assistant</template>
-                                <template v-else><Headset :size="12" /> {{ m.author?.via === "mcp" ? "Bot" : "Support" }} · {{ m.author?.name || "Team" }}</template>
-                                <span>· {{ time(m.createdAt) }}</span>
-                                <span v-if="m.latencyMs" :title="m.model">· {{ (m.latencyMs / 1000).toFixed(1) }}s</span>
-                            </div>
-                            <div class="bubble">
-                                <p v-if="m.role === 'user'" class="pre-wrap">{{ m.content }}</p>
-                                <AdminMarkdownContent v-else :content="m.content" />
-                            </div>
-                            <div v-if="m.sources?.length" class="chips">
-                                <component :is="s.url ? 'a' : 'span'" v-for="(s, si) in m.sources" :key="si" class="chip" :href="s.url" target="_blank" rel="noopener" :title="s.url || s.title">
-                                    <FileText :size="11" /> <span class="truncate">{{ s.title || hostOf(s.url) }}</span>
-                                </component>
-                            </div>
-                            <p v-if="m.escalated" class="escalated tiny"><AlertTriangle :size="12" /> Escalated to support</p>
-                        </div>
-                    </template>
+        <template v-else>
+            <div v-if="data.session.flagged" class="flagged" role="alert">
+                <ShieldAlert :size="16" class="flagged-icon" />
+                <div class="stack" style="--gap: 4px">
+                    <p class="small strong">Malicious upload blocked</p>
+                    <p class="tiny muted">{{ UPLOAD_THREAT_LABELS[data.session.flagged.threat] }} · {{ data.session.flagged.fileName }} · {{ time(data.session.flagged.at) }}. Uploads are disabled in this conversation.</p>
                 </div>
-
-                <p v-if="data.session.humanHandledAt && !data.session.endedAt" class="handoff small">
-                    <UserRound :size="14" />
-                    <span
-                        >Handled by {{ data.session.humanHandledBy?.name || "a human" }}: the assistant won't reply until the question is answered or you give the chat back to the agent.
-                        <NuxtLink v-if="openQuestion && canReply" :to="`/admin/projects/${projectId}/questions?q=${openQuestion._id}`" class="link">Set the answer</NuxtLink></span
-                    >
-                </p>
-                <p v-if="data.session.endedAt" class="ended small muted">
-                    <LogOut :size="14" />
-                    <span>
-                        {{ endedText }} {{ timeAgo(data.session.endedAt) }}: it can't receive new messages.
-                        <template v-if="openQuestion">
-                            An escalated question still has no answer.
-                            <NuxtLink v-if="canReply" :to="`/admin/projects/${projectId}/questions?q=${openQuestion._id}`" class="link">Set the answer</NuxtLink>
-                        </template>
-                    </span>
-                </p>
-                <form v-else-if="canReply" class="composer" @submit.prevent="send">
-                    <label class="sr-only" for="reply">Reply as support</label>
-                    <textarea id="reply" v-model="reply" class="control" rows="3" maxlength="8000" placeholder="Reply to the visitor as a human agent… (Markdown supported)" @keydown="onKeydown" />
-                    <div class="composer-foot">
-                        <span class="tiny dim">
-                            Shown in the visitor's chat. <span class="kbd">{{ modifierKey }}</span> + <span class="kbd">Enter</span> to send
-                        </span>
-                        <div class="composer-actions">
-                            <UiButton
-                                v-if="!data.session.finishedAt"
-                                size="sm"
-                                :loading="giveBackPending"
-                                :disabled="!data.canGiveBack"
-                                :title="data.canGiveBack ? 'End the human takeover: the assistant answers the visitor again, and a FAQ is learned from your replies' : 'Available after a human replies and takes over'"
-                                @click="startGiveBack"
-                            >
-                                <Bot :size="14" /> Give back to agent
-                            </UiButton>
-                            <UiButton type="submit" variant="primary" size="sm" :loading="pending" :disabled="!reply.trim()"><Send :size="14" /> Send reply</UiButton>
+            </div>
+            <div class="layout" :class="{busy: status === 'pending'}">
+                <section class="panel convo">
+                    <header class="convo-head">
+                        <span class="avatar lg">{{ initials(data.session.visitorName) }}</span>
+                        <div class="grow">
+                            <h1 class="truncate">{{ data.session.visitorName || "Visitor" }}</h1>
+                            <p class="dim small">{{ data.session.messageCount }} messages · started {{ timeAgo(data.session.createdAt) }}</p>
                         </div>
-                    </div>
-                </form>
-            </section>
+                        <UiBadge v-if="data.session.unansweredCount" tone="warning">{{ data.session.unansweredCount }} unanswered</UiBadge>
+                        <UiBadge v-if="data.session.humanHandledAt" tone="info"><UserRound :size="12" /> Human handling</UiBadge>
+                        <UiBadge v-if="data.session.endedAt" tone="neutral" :title="endedText"><LogOut :size="12" /> Ended</UiBadge>
+                        <UiBadge v-if="data.session.finishedAt && data.session.endedAt" tone="success"><CircleCheck :size="12" /> Finished</UiBadge>
+                        <UiBadge v-else-if="data.session.finishedAt" tone="success" :title="`Given back to the agent ${timeAgo(data.session.finishedAt)}`"><CircleCheck :size="12" /> With agent</UiBadge>
+                        <UiButton v-else-if="canReply && data.session.endedAt" size="sm" :loading="giveBackPending" title="Flag as finished and learn a FAQ from your replies" @click="giveBack()"><CircleCheck :size="14" /> Mark finished</UiButton>
+                    </header>
 
-            <aside class="side stack" style="--gap: 16px">
-                <UiCard title="Visitor">
-                    <dl class="facts">
-                        <dt>Name</dt>
-                        <dd>{{ data.session.visitorName || "—" }}</dd>
-                        <dt>Email</dt>
-                        <dd>
-                            <a v-if="data.session.visitorEmail" :href="`mailto:${data.session.visitorEmail}`" class="link">{{ data.session.visitorEmail }}</a>
-                            <span v-else class="dim">Not provided</span>
-                        </dd>
-                        <dt>Origin</dt>
-                        <dd class="break">{{ data.session.origin || "—" }}</dd>
-                        <dt>Started</dt>
-                        <dd>{{ formatDate(data.session.createdAt, true) }}</dd>
-                        <dt>Last activity</dt>
-                        <dd>{{ formatDate(data.session.lastMessageAt, true) }}</dd>
-                        <dt>Messages</dt>
-                        <dd>
-                            {{ data.session.messageCount }} <span class="dim">({{ data.session.userMessageCount }} from visitor)</span>
-                        </dd>
-                        <template v-if="data.session.limitReached"
-                            ><dt>Limit</dt>
-                            <dd><UiBadge tone="danger">Message limit reached</UiBadge></dd></template
-                        >
-                        <template v-if="data.session.endedAt"
-                            ><dt>Ended</dt>
-                            <dd>{{ formatDate(data.session.endedAt, true) }} {{ data.session.endReason === "inactive" ? "(inactive)" : "by the visitor" }}</dd></template
-                        >
-                        <template v-if="data.session.finishedAt"
-                            ><dt>{{ data.session.endedAt ? "Finished" : "Given back" }}</dt>
-                            <dd>
-                                {{ formatDate(data.session.finishedAt, true) }}<template v-if="data.session.finishedBy"> by {{ data.session.finishedBy.name }}</template>
-                            </dd></template
-                        >
-                        <template v-if="data.session.learnedFaqId"
-                            ><dt>Learned</dt>
-                            <dd><NuxtLink :to="`/admin/projects/${projectId}/knowledge?tab=faq`" class="link">FAQ entry</NuxtLink></dd></template
-                        >
-                        <dt>User agent</dt>
-                        <dd class="tiny muted break">{{ data.session.userAgent || "—" }}</dd>
-                    </dl>
-                </UiCard>
-
-                <UiCard title="Questions" :description="data.questions.length ? 'Escalated from this conversation' : undefined">
-                    <p v-if="!data.questions.length" class="muted small">No questions were escalated.</p>
-                    <ul v-else class="qlist">
-                        <li v-for="q in data.questions" :key="q._id">
-                            <NuxtLink v-if="canReply" :to="`/admin/projects/${projectId}/questions?q=${q._id}`" class="q">
-                                <p class="small clamp">{{ q.question }}</p>
-                                <p class="row" style="--gap: 6px">
-                                    <UiBadge :tone="statusTone[q.status]">{{ q.status }}</UiBadge><span class="tiny dim">{{ reasonLabel[q.reason] }}</span>
-                                </p>
-                            </NuxtLink>
-                            <div v-else class="q">
-                                <p class="small clamp">{{ q.question }}</p>
-                                <p class="row" style="--gap: 6px">
-                                    <UiBadge :tone="statusTone[q.status]">{{ q.status }}</UiBadge><span class="tiny dim">{{ reasonLabel[q.reason] }}</span>
-                                </p>
+                    <div ref="thread" class="thread">
+                        <p v-if="!data.messages.length" class="muted small empty-thread">No messages in this conversation.</p>
+                        <template v-for="(m, i) in data.messages" :key="m._id">
+                            <p v-if="dayLabel(i)" class="day tiny dim">{{ dayLabel(i) }}</p>
+                            <div class="msg" :class="m.role">
+                                <div class="meta tiny dim">
+                                    <template v-if="m.role === 'user'">{{ data.session.visitorName || "Visitor" }}</template>
+                                    <template v-else-if="m.role === 'assistant'"><Bot :size="12" /> Assistant</template>
+                                    <template v-else><Headset :size="12" /> {{ m.author?.via === "mcp" ? "Bot" : "Support" }} · {{ m.author?.name || "Team" }}</template>
+                                    <span>· {{ time(m.createdAt) }}</span>
+                                    <span v-if="m.latencyMs" :title="m.model">· {{ (m.latencyMs / 1000).toFixed(1) }}s</span>
+                                </div>
+                                <div v-if="m.role !== 'user' || visibleText(m)" class="bubble">
+                                    <p v-if="m.role === 'user'" class="pre-wrap">{{ visibleText(m) }}</p>
+                                    <AdminMarkdownContent v-else :content="m.content" />
+                                </div>
+                                <div v-if="m.sources?.length" class="chips">
+                                    <component :is="s.url ? 'a' : 'span'" v-for="(s, si) in m.sources" :key="si" class="chip" :href="s.url" target="_blank" rel="noopener" :title="s.url || s.title">
+                                        <FileText :size="11" /> <span class="truncate">{{ s.title || hostOf(s.url) }}</span>
+                                    </component>
+                                </div>
+                                <div v-if="m.attachments?.length" class="chips">
+                                    <template v-for="a in m.attachments" :key="a.uploadId">
+                                        <button v-if="!uploadDiscarded(a.uploadId) && uploadPreviewType(a.name)" type="button" class="chip" :title="`View ${a.name}`" @click="previewFile = a">
+                                            <Paperclip :size="11" /> <span class="truncate">{{ a.name }}</span> <span class="tiny dim nowrap">{{ formatBytes(a.size) }}</span>
+                                        </button>
+                                        <a v-else-if="!uploadDiscarded(a.uploadId)" class="chip" :href="uploadUrl(a.uploadId)" download :title="`Download ${a.name}`">
+                                            <Paperclip :size="11" /> <span class="truncate">{{ a.name }}</span> <span class="tiny dim nowrap">{{ formatBytes(a.size) }}</span>
+                                        </a>
+                                        <span v-else class="chip discarded" :title="`${a.name} was discarded`"
+                                            ><Paperclip :size="11" /> <span class="truncate">{{ a.name }}</span> <span class="tiny dim nowrap">Discarded</span></span
+                                        >
+                                    </template>
+                                </div>
+                                <p v-if="m.escalated" class="escalated tiny"><AlertTriangle :size="12" /> Escalated to support</p>
                             </div>
-                        </li>
-                    </ul>
-                </UiCard>
-            </aside>
-        </div>
+                        </template>
+                    </div>
+
+                    <p v-if="data.session.humanHandledAt && !data.session.endedAt" class="handoff small">
+                        <UserRound :size="14" />
+                        <span
+                            >Handled by {{ data.session.humanHandledBy?.name || "a human" }}: the assistant won't reply until the question is answered or you give the chat back to the agent.
+                            <NuxtLink v-if="openQuestion && canReply" :to="`/admin/projects/${projectId}/questions?q=${openQuestion._id}`" class="link">Set the answer</NuxtLink></span
+                        >
+                    </p>
+                    <p v-if="data.session.endedAt" class="ended small muted">
+                        <LogOut :size="14" />
+                        <span>
+                            {{ endedText }} {{ timeAgo(data.session.endedAt) }}: it can't receive new messages.
+                            <template v-if="openQuestion">
+                                An escalated question still has no answer.
+                                <NuxtLink v-if="canReply" :to="`/admin/projects/${projectId}/questions?q=${openQuestion._id}`" class="link">Set the answer</NuxtLink>
+                            </template>
+                        </span>
+                    </p>
+                    <form v-else-if="canReply" class="composer" @submit.prevent="send">
+                        <label class="sr-only" for="reply">Reply as support</label>
+                        <textarea id="reply" v-model="reply" class="control" rows="3" maxlength="8000" placeholder="Reply to the visitor as a human agent… (Markdown supported)" @keydown="onKeydown" />
+                        <div class="composer-foot">
+                            <span class="tiny dim">
+                                Shown in the visitor's chat. <span class="kbd">{{ modifierKey }}</span> + <span class="kbd">Enter</span> to send
+                            </span>
+                            <div class="composer-actions">
+                                <UiButton
+                                    v-if="!data.session.finishedAt"
+                                    size="sm"
+                                    :loading="giveBackPending"
+                                    :disabled="!data.canGiveBack"
+                                    :title="data.canGiveBack ? 'End the human takeover: the assistant answers the visitor again, and a FAQ is learned from your replies' : 'Available after a human replies and takes over'"
+                                    @click="startGiveBack"
+                                >
+                                    <Bot :size="14" /> Give back to agent
+                                </UiButton>
+                                <UiButton type="submit" variant="primary" size="sm" :loading="pending" :disabled="!reply.trim()"><Send :size="14" /> Send reply</UiButton>
+                            </div>
+                        </div>
+                    </form>
+                </section>
+
+                <aside class="side stack" style="--gap: 16px">
+                    <UiCard title="Visitor">
+                        <dl class="facts">
+                            <dt>Name</dt>
+                            <dd>{{ data.session.visitorName || "—" }}</dd>
+                            <dt>Email</dt>
+                            <dd>
+                                <a v-if="data.session.visitorEmail" :href="`mailto:${data.session.visitorEmail}`" class="link">{{ data.session.visitorEmail }}</a>
+                                <span v-else class="dim">Not provided</span>
+                            </dd>
+                            <dt>Origin</dt>
+                            <dd class="break">{{ data.session.origin || "—" }}</dd>
+                            <dt>Started</dt>
+                            <dd>{{ formatDate(data.session.createdAt, true) }}</dd>
+                            <dt>Last activity</dt>
+                            <dd>{{ formatDate(data.session.lastMessageAt, true) }}</dd>
+                            <dt>Messages</dt>
+                            <dd>
+                                {{ data.session.messageCount }} <span class="dim">({{ data.session.userMessageCount }} from visitor)</span>
+                            </dd>
+                            <template v-if="data.session.limitReached"
+                                ><dt>Limit</dt>
+                                <dd><UiBadge tone="danger">Message limit reached</UiBadge></dd></template
+                            >
+                            <template v-if="data.session.endedAt"
+                                ><dt>Ended</dt>
+                                <dd>{{ formatDate(data.session.endedAt, true) }} {{ data.session.endReason === "inactive" ? "(inactive)" : "by the visitor" }}</dd></template
+                            >
+                            <template v-if="data.session.finishedAt"
+                                ><dt>{{ data.session.endedAt ? "Finished" : "Given back" }}</dt>
+                                <dd>
+                                    {{ formatDate(data.session.finishedAt, true) }}<template v-if="data.session.finishedBy"> by {{ data.session.finishedBy.name }}</template>
+                                </dd></template
+                            >
+                            <template v-if="data.session.learnedFaqId"
+                                ><dt>Learned</dt>
+                                <dd><NuxtLink :to="`/admin/projects/${projectId}/knowledge?tab=faq`" class="link">FAQ entry</NuxtLink></dd></template
+                            >
+                            <dt>User agent</dt>
+                            <dd class="tiny muted break">{{ data.session.userAgent || "—" }}</dd>
+                        </dl>
+                    </UiCard>
+
+                    <UiCard title="Questions" :description="data.questions.length ? 'Escalated from this conversation' : undefined">
+                        <p v-if="!data.questions.length" class="muted small">No questions were escalated.</p>
+                        <ul v-else class="qlist">
+                            <li v-for="q in data.questions" :key="q._id">
+                                <NuxtLink v-if="canReply" :to="`/admin/projects/${projectId}/questions?q=${q._id}`" class="q">
+                                    <p class="small clamp">{{ q.question }}</p>
+                                    <p class="row" style="--gap: 6px">
+                                        <UiBadge :tone="statusTone[q.status]">{{ q.status }}</UiBadge><span class="tiny dim">{{ reasonLabel[q.reason] }}</span>
+                                    </p>
+                                </NuxtLink>
+                                <div v-else class="q">
+                                    <p class="small clamp">{{ q.question }}</p>
+                                    <p class="row" style="--gap: 6px">
+                                        <UiBadge :tone="statusTone[q.status]">{{ q.status }}</UiBadge><span class="tiny dim">{{ reasonLabel[q.reason] }}</span>
+                                    </p>
+                                </div>
+                            </li>
+                        </ul>
+                    </UiCard>
+                </aside>
+            </div>
+        </template>
 
         <UiModal
             v-model:open="answerDialog"
@@ -382,6 +425,8 @@ function dayLabel(i: number): string | null {
                 </UiButton>
             </template>
         </UiModal>
+
+        <FilePreview v-if="previewFile" :key="previewFile.uploadId" :name="previewFile.name" :size="previewFile.size" :url="uploadUrl(previewFile.uploadId)" @close="previewFile = null" />
     </div>
 </template>
 
@@ -497,9 +542,27 @@ function dayLabel(i: number): string | null {
     border: 1px solid var(--border);
     color: var(--text-muted);
 }
-a.chip:hover {
+a.chip:hover,
+button.chip:hover {
     color: var(--accent);
     border-color: var(--border-strong);
+}
+.chip.discarded {
+    opacity: 0.65;
+}
+.flagged {
+    display: flex;
+    gap: 10px;
+    padding: 12px 14px;
+    margin-bottom: 16px;
+    border-radius: var(--radius);
+    border: 1px solid var(--danger);
+    background: var(--danger-soft);
+}
+.flagged-icon {
+    color: var(--danger);
+    flex-shrink: 0;
+    margin-top: 1px;
 }
 .escalated {
     display: inline-flex;

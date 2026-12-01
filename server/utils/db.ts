@@ -1,6 +1,6 @@
 import {MongoClient, type Db, type Collection} from "mongodb"
 import {randomBytes} from "node:crypto"
-import type {ApiToken, ChatMessage, ChatSession, Chunk, DocumentRecord, Faq, Project, PushDevice, Question, Source, SyncRun, User} from "#shared/types"
+import type {ApiToken, ChatMessage, ChatSession, Chunk, DocumentRecord, Faq, Project, PushDevice, Question, Source, SyncRun, Upload, User} from "#shared/types"
 import type {SettingsDoc} from "./settings"
 import logger from "./logger"
 
@@ -43,6 +43,7 @@ export interface Collections {
     settings: Collection<SettingsDoc>
     pushDevices: Collection<PushDevice>
     revokedSessions: Collection<RevokedSessionDoc>
+    uploads: Collection<Upload>
 }
 
 export const VECTOR_INDEX_NAME = "chunk_embeddings"
@@ -101,7 +102,8 @@ async function connect(): Promise<DbState> {
         extractions: db.collection<ExtractionDoc>("extractions"),
         settings: db.collection<SettingsDoc>("settings"),
         pushDevices: db.collection<PushDevice>("pushDevices"),
-        revokedSessions: db.collection<RevokedSessionDoc>("revokedSessions")
+        revokedSessions: db.collection<RevokedSessionDoc>("revokedSessions"),
+        uploads: db.collection<Upload>("uploads")
     }
     await ensureIndexes(collections)
     await migrateEmbeddingKeys(collections)
@@ -150,6 +152,14 @@ async function ensureIndexes(c: Collections) {
         c.revokedSessions.createIndex({expiresAt: 1}, {expireAfterSeconds: 0}),
         c.pushDevices.createIndex({events: 1}),
         c.pushDevices.createIndex({userId: 1}),
+        c.uploads.createIndex({sessionId: 1}),
+        c.uploads.createIndex({projectId: 1}),
+        // Discarding uploads: discarded ones only keep their metadata
+        c.uploads.createIndex({discardedAt: 1, createdAt: 1}),
+        // Failed deletions are retried after uploads that never failed
+        c.uploads.createIndex({discardFailedAt: 1, createdAt: 1}),
+        // Uploads of deleted conversations, cleaned up every minute
+        c.uploads.createIndex({orphanedAt: 1}, {partialFilterExpression: {orphanedAt: {$exists: true}}}),
         // Refreshed on every sync that still uses the entry
         c.extractions.createIndex({usedAt: 1}, {expireAfterSeconds: 90 * 24 * 3600})
     ])

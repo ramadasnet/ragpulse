@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {MessageCircleQuestionMark, Pencil, Plus, Search, Trash2, Upload} from "lucide-vue-next"
+import {MessageCircleQuestionMark, Pencil, Plus, Search, Trash2, Upload} from "@lucide/vue"
 import type {Faq} from "#shared/types"
 
 const props = defineProps<{projectId: string}>()

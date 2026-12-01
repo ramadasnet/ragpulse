@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {MessagesSquare, Search} from "lucide-vue-next"
+import {MessagesSquare, Search} from "@lucide/vue"
 import type {ChatSession} from "#shared/types"
 
 type SessionRow = Omit<ChatSession, "tokenHash" | "ipHash">
@@ -119,6 +119,7 @@ function open(row: SessionRow) {
                             <td>
                                 <div class="row" style="--gap: 4px; flex-wrap: wrap">
                                     <UiBadge v-if="s.unansweredCount" tone="warning">{{ s.unansweredCount }} unanswered</UiBadge>
+                                    <UiBadge v-if="s.flagged" tone="danger" title="A malicious upload was blocked in this conversation">Flagged</UiBadge>
                                     <UiBadge v-if="s.humanHandledAt" tone="info">Human</UiBadge>
                                     <UiBadge v-if="s.finishedAt" tone="success">Finished</UiBadge>
                                     <UiBadge v-if="s.endedAt" tone="neutral" :title="s.endReason === 'inactive' ? 'Closed after a period without messages' : 'The visitor started a new conversation'">Ended</UiBadge>

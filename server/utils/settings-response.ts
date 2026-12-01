@@ -14,9 +14,10 @@ export async function settingsResponse(): Promise<SettingsResponse> {
     const config = useRuntimeConfig()
     const {settings: settingsCol, projects} = await useCollections()
     const [s, embedding, projectCount, doc] = await Promise.all([getAppSettings({fresh: true}), embeddingStatus(), projects.estimatedDocumentCount(), settingsCol.findOne({_id: SETTINGS_ID})])
-    const {aiProviders, ...rest} = s
+    const {aiProviders, uploadR2SecretAccessKey, ...rest} = s
     const view: AppSettingsView = {
         ...rest,
+        hasUploadR2SecretAccessKey: !!uploadR2SecretAccessKey,
         aiProviders: Object.fromEntries(
             AI_PROVIDERS.map((p) => [
                 p.id,

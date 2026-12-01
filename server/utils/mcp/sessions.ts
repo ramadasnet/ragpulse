@@ -25,6 +25,7 @@ export function mcpSessionView(s: ChatSession, autoCloseDays?: number) {
         userMessageCount: s.userMessageCount,
         unansweredCount: s.unansweredCount,
         limitReached: s.limitReached,
+        flagged: s.flagged,
         finishedAt: s.finishedAt,
         finishedBy: s.finishedBy ? {name: s.finishedBy.name, via: s.finishedBy.via} : undefined,
         endedAt: end.endedAt,
@@ -46,7 +47,8 @@ export function mcpMessageView(m: ChatMessage, maxLength?: number) {
         author: m.author ? {name: m.author.name, via: m.author.via} : undefined,
         escalated: m.escalated || undefined,
         questionId: m.questionId,
-        sources: m.sources?.length ? m.sources : undefined
+        sources: m.sources?.length ? m.sources : undefined,
+        attachments: m.attachments?.length ? m.attachments.map((a) => ({name: a.name, mime: a.mime, size: a.size})) : undefined
     }
 }
 

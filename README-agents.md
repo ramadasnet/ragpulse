@@ -36,9 +36,11 @@ Self-hosted, single-tenant AI support chat: indexes docs (FAQ, git repos, web pa
 
 - The compose `mongodb` uses `mongodb/mongodb-atlas-local:8` (replica set + vector search). After the container is recreated, "not primary"/"not a member" errors mean the replica set lost itself — remove the `mongo-data` and `mongo-config` volumes and restart
 - `NUXT_DEV_LOGIN` enables a passwordless dev sign-in
+- Visitor uploads without a Cloudflare R2 bucket are stored in the temp folder of the instance that received them — in split admin/chat deployments the team can only download files from a bucket
 - Compose requires `NUXT_MONGODB_URI=…?directConnection=true` against the atlas-local container
 - Two GH workflows: `docker.yml` (check + build/push admin+chat images to ghcr, Dokploy hook) and `landing.yml` (check + build + `wrangler deploy`)
 - The Dokploy redeploy step in `docker.yml` runs only when the `DOKPLOY_URL` and `DOKPLOY_API_KEY` Actions secrets are set, and then also needs the `DOKPLOY_ADMIN_APP_ID` and `DOKPLOY_CHAT_APP_ID` Actions secrets (all four are secrets, not variables)
+- `typescript` is an alias of `typescript-native-bridge` (TypeScript 7 checker behind the TypeScript 6 API, which `vue-tsc` needs), so it reports version 6.0.3. The exact pin is not moved by `make update`; replace it with `typescript` 7.1+ and `@vue/content-mapper` (instead of `vue-tsc`) once both are stable
 
 ## Pointers
 

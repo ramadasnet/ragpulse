@@ -314,7 +314,9 @@ export async function deleteProjectCascade(projectId: string): Promise<void> {
         c.messages.deleteMany(filter),
         c.sessions.deleteMany(filter),
         c.questions.deleteMany(filter),
-        c.syncRuns.deleteMany(filter)
+        c.syncRuns.deleteMany(filter),
+        // The files are deleted by the instances that stored them
+        c.uploads.updateMany(filter, {$set: {orphanedAt: new Date()}})
     ])
     await c.users.updateMany({"projects.projectId": projectId}, {$pull: {projects: {projectId}}})
     await c.projects.deleteOne({_id: projectId})

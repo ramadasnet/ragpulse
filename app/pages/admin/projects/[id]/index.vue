@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ArrowUpRight, ExternalLink, Inbox, MessagesSquare} from "lucide-vue-next"
+import {ArrowUpRight, ExternalLink, Inbox, MessagesSquare} from "@lucide/vue"
 import type {Question} from "#shared/types"
 
 interface Analytics {
@@ -58,7 +58,7 @@ const topMax = computed(() => Math.max(1, ...(data.value?.topSources.map((s) => 
 const NuxtLink = resolveComponent("NuxtLink")
 const canReply = computed(() => can(projectId.value, "questions:reply"))
 
-const reasonLabel: Record<string, string> = {low_confidence: "Low confidence", rate_limit: "Limit reached", user_request: "Asked for human"}
+const reasonLabel: Record<string, string> = {low_confidence: "Low confidence", rate_limit: "Limit reached", user_request: "Asked for human", upload_limit: "Upload limit reached"}
 </script>
 
 <template>

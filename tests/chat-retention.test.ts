@@ -55,7 +55,7 @@ function setup() {
         {_id: "q1", sessionId: "old"},
         {_id: "q2", sessionId: "recent"}
     ])
-    return {sessions, messages, questions, c: {sessions, messages, questions} as any}
+    return {sessions, messages, questions, c: {sessions, messages, questions, uploads: fakeCollection([])} as any}
 }
 
 describe("chat session retention", () => {
@@ -84,9 +84,16 @@ describe("chat session retention", () => {
 
     test("deletes in batches", async () => {
         const sessions = fakeCollection(Array.from({length: 1201}, (_, i) => ({_id: `s${i}`, lastMessageAt: daysAgo(365)})))
-        const c = {sessions, messages: fakeCollection([]), questions: fakeCollection([])} as any
+        sessions.docs.push({_id: "kept", lastMessageAt: daysAgo(10)})
+        const uploads = fakeCollection([
+            {_id: "u1", sessionId: "s0"},
+            {_id: "u2", sessionId: "kept"}
+        ])
+        const c = {sessions, messages: fakeCollection([]), questions: fakeCollection([]), uploads} as any
         expect(await purgeOldChatSessions(c, 180, now)).toBe(1201)
-        expect(sessions.docs).toHaveLength(0)
+        expect(sessions.docs).toHaveLength(1)
+        expect((uploads.docs.find((d) => d._id === "u1") as any).orphanedAt).toEqual(now)
+        expect((uploads.docs.find((d) => d._id === "u2") as any).orphanedAt).toBeUndefined()
     })
 })
 

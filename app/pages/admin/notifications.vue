@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {AlertTriangle, Send} from "lucide-vue-next"
+import {AlertTriangle, Send} from "@lucide/vue"
 import type {PushEvent} from "#shared/types"
 import {PUSH_EVENT_INFO, PUSH_EVENTS} from "#shared/types"
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {AlertTriangle, Globe, ImageUp, RotateCcw, Send, Trash2} from "lucide-vue-next"
+import {AlertTriangle, Globe, ImageUp, RotateCcw, Send, Trash2} from "@lucide/vue"
 import type {IngestDetail, Project, ProjectPermission} from "#shared/types"
 import {DEFAULT_SUPPORT_DISPLAY_NAME, INGEST_DETAIL_INFO, INGEST_DETAILS, MANUAL_REFRESH, projectIngestDetail, REFRESH_PRESETS} from "#shared/types"
 import {SYSTEM_INSTRUCTION_TEMPLATES, systemInstructionTemplate} from "#shared/utils/instructions"
@@ -363,7 +363,7 @@ async function deleteProject() {
 
             <UiCard title="AI" description="Model and behaviour of the assistant.">
                 <div class="stack" style="--gap: 18px">
-                    <AdminModelPicker v-model="form.model" label="Model" :default-model="defaultModel" hint="Pick the default model to follow the Global Settings. Prices are USD per 1M input / output tokens." />
+                    <AdminModelPicker v-model="form.model" label="Model" :default-model="defaultModel" hint="Pick the default model to follow the Global Settings." />
 
                     <UiField label="Temperature" :hint="`${temperatureLabel} — lower is more factual, higher is more varied. 0.2–0.4 works best for support.`">
                         <template #aside

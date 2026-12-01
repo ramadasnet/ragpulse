@@ -3,6 +3,7 @@
 // so they serialize to JSON as-is. Dates become ISO strings over the wire.
 
 import type {AiProviderId} from "../utils/ai-providers"
+import type {UploadDiscard, UploadPreset} from "../utils/uploads"
 
 export type Role = "admin" | "assistant"
 
@@ -231,8 +232,59 @@ export interface ChatSession {
     emailFallbackAt?: Date
     /** Last time the visitor had the chat open and visible */
     visitorSeenAt?: Date
+    /** Uploaded files processed by the AI (see `AppSettings.uploadMaxFiles`) */
+    uploadCount?: number
+    /** Set when the visitor uploaded a malicious file: the file was rejected and the session can't upload anymore */
+    flagged?: {at: Date; threat: UploadThreat; fileName: string}
     createdAt: Date
     lastMessageAt: Date
+}
+
+/** Why an upload was rejected as malicious */
+export const UPLOAD_THREAT_LABELS = {
+    executable: "Executable or script disguised as another file type",
+    active_content: "Macros, scripts or other active content",
+    archive: "Dangerous archive",
+    malware: "Known malware signature",
+    disguised_name: "Deceptive file name",
+    hidden_instructions: "Hidden instructions for the AI"
+} as const
+
+export type UploadThreat = keyof typeof UPLOAD_THREAT_LABELS
+
+/** A file uploaded by a visitor that passed all security checks. */
+export interface Upload {
+    _id: string
+    projectId: string
+    sessionId: string
+    /** Message the file was sent with */
+    messageId?: string
+    name: string
+    mime: string
+    size: number
+    /** Temp folder of the machine that received it, or the Cloudflare R2 bucket */
+    storage: "temp" | "r2"
+    /** r2: where the file was stored, as the configured bucket can change */
+    endpoint?: string
+    bucket?: string
+    /** Text read from the file, shown to the AI as untrusted data. Removed when the file is discarded. NEVER returned to clients. */
+    text?: string
+    /** The file was stored completely */
+    ready?: boolean
+    /** The conversation or project was deleted: the file is deleted regardless of the discard setting */
+    orphanedAt?: Date
+    discardedAt?: Date
+    /** Last failed attempt to delete the stored file: retried after uploads that never failed */
+    discardFailedAt?: Date
+    createdAt: Date
+}
+
+/** Uploaded file of a chat message */
+export interface MessageAttachment {
+    uploadId: string
+    name: string
+    mime: string
+    size: number
 }
 
 export type MessageRole = "user" | "assistant" | "agent"
@@ -252,6 +304,8 @@ export interface ChatMessage {
     role: MessageRole
     content: string
     sources?: MessageSourceRef[]
+    /** Files the visitor uploaded with this message */
+    attachments?: MessageAttachment[]
     /** True when the assistant could not answer confidently and the question was escalated */
     escalated?: boolean
     /** Automated notice: nobody took over the escalated chat in time, the answer will come by email */
@@ -266,7 +320,7 @@ export interface ChatMessage {
 }
 
 export type QuestionStatus = "open" | "answered" | "dismissed"
-export type QuestionReason = "low_confidence" | "rate_limit" | "user_request"
+export type QuestionReason = "low_confidence" | "rate_limit" | "user_request" | "upload_limit"
 
 export interface Question {
     _id: string
@@ -418,6 +472,26 @@ export interface AppSettings {
     answerEmailDelayMinutes: number
     /** Days without messages after which a chat session is closed (the visitor gets a new chat). 0 = never. */
     chatAutoCloseDays: number
+    /** Visitors can upload files to the chat */
+    uploadsEnabled: boolean
+    uploadPreset: UploadPreset
+    /** Extensions of the custom preset, lowercase without dot */
+    uploadExtensions: string[]
+    /** Max size of an uploaded file, in megabytes */
+    uploadMaxMb: number
+    /** Uploaded files the AI processes per chat session, further uploads escalate the chat */
+    uploadMaxFiles: number
+    /** Model that checks uploads for instructions to an AI (images directly, when it can see them). Empty = the decision model. */
+    uploadCheckModel: string
+    uploadDiscard: UploadDiscard
+    /** Days after which uploads are deleted with `uploadDiscard: "days"` */
+    uploadDiscardDays: number
+    /** Cloudflare R2 bucket for uploads (S3 API endpoint, bucket and token). Incomplete = the temp folder. */
+    uploadR2Endpoint: string
+    uploadR2Bucket: string
+    uploadR2AccessKeyId: string
+    /** NEVER sent to clients */
+    uploadR2SecretAccessKey: string
 }
 
 /** Settings of one AI provider */
@@ -441,7 +515,7 @@ export interface AiProviderView {
 }
 
 /** AppSettings as sent to clients, without API keys. */
-export type AppSettingsView = Omit<AppSettings, "aiProviders"> & {aiProviders: Record<AiProviderId, AiProviderView>}
+export type AppSettingsView = Omit<AppSettings, "aiProviders" | "uploadR2SecretAccessKey"> & {aiProviders: Record<AiProviderId, AiProviderView>; hasUploadR2SecretAccessKey: boolean}
 
 /** Progress of re-embedding after an embedding model change */
 export interface EmbeddingStatus {

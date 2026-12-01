@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ArrowLeft, BookOpen, Check, CheckCircle2, Inbox, MessageSquareReply, MessagesSquare, RotateCcw, Send, XCircle} from "lucide-vue-next"
+import {ArrowLeft, BookOpen, Check, CheckCircle2, Inbox, MessageSquareReply, MessagesSquare, RotateCcw, Send, XCircle} from "@lucide/vue"
 import type {AnswerEmailStatus, ChatMessage, Faq, Question, QuestionStatus} from "#shared/types"
 
 type Tab = QuestionStatus | "all"
@@ -204,7 +204,8 @@ function onKeydown(e: KeyboardEvent) {
 const reasonInfo: Record<string, {label: string; tone: "warning" | "danger" | "info"}> = {
     low_confidence: {label: "Low confidence", tone: "warning"},
     rate_limit: {label: "Limit reached", tone: "danger"},
-    user_request: {label: "Asked for human", tone: "info"}
+    user_request: {label: "Asked for human", tone: "info"},
+    upload_limit: {label: "Upload limit reached", tone: "danger"}
 }
 const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} as const
 </script>

@@ -11,6 +11,12 @@ export interface ReplyAuthor {
 /** Support emails still being sent in the background, so shutdown can wait for them. */
 const pendingSupportEmails = new Set<Promise<unknown>>()
 
+/** Lets shutdown wait for a notification sent in the background. The task must not reject. */
+export function trackSupportEmail(task: Promise<unknown>): void {
+    pendingSupportEmails.add(task)
+    void task.finally(() => pendingSupportEmails.delete(task))
+}
+
 /** Waits (up to `timeoutMs`) for the support emails that are still being sent, so a graceful restart does not drop them. */
 export async function waitForPendingSupportEmails(timeoutMs = 10_000): Promise<void> {
     if (!pendingSupportEmails.size) return
@@ -27,9 +33,9 @@ export async function waitForPendingSupportEmails(timeoutMs = 10_000): Promise<v
 
 /**
  * Records a question the assistant could not answer and notifies the project's support email.
- * Re-uses an existing open question for the same message.
+ * Re-uses an existing open question for the same message. With `userSpecific` the question is not classified by the AI.
  */
-export async function createQuestion(params: {project: Project; session: ChatSession; question: string; reason: QuestionReason; messageId?: string; visitorEmail?: string}): Promise<Question> {
+export async function createQuestion(params: {project: Project; session: ChatSession; question: string; reason: QuestionReason; messageId?: string; visitorEmail?: string; userSpecific?: boolean}): Promise<Question> {
     const {questions, sessions} = await useCollections()
     const {project, session} = params
 
@@ -42,7 +48,7 @@ export async function createQuestion(params: {project: Project; session: ChatSes
     const visitorEmail = params.visitorEmail || session.visitorEmail
     const text = params.question.trim().slice(0, 4000)
     // Classified as user specific in the background: only when an AI provider can decide
-    const classify = !!text && (await hasAiProvider())
+    const classify = params.userSpecific === undefined && !!text && (await hasAiProvider())
     const question: Question = {
         _id: newId(),
         projectId: project._id,
@@ -55,6 +61,7 @@ export async function createQuestion(params: {project: Project; session: ChatSes
         status: "open",
         // Stored with the question so a reply on any server (chat or admin) sees the classification is still running
         ...(classify ? {classifyingAt: now} : {}),
+        ...(params.userSpecific === undefined ? {} : {userSpecific: params.userSpecific}),
         createdAt: now,
         updatedAt: now
     }
@@ -64,7 +71,12 @@ export async function createQuestion(params: {project: Project; session: ChatSes
 
     if (project.supportEmail) {
         const link = publicUrl("admin", `/admin/projects/${project._id}/questions?q=${question._id}`)
-        const reasonLabel = {low_confidence: "The assistant could not answer confidently", rate_limit: "The visitor reached the message limit", user_request: "The visitor asked to contact support"}[params.reason]
+        const reasonLabel = {
+            low_confidence: "The assistant could not answer confidently",
+            rate_limit: "The visitor reached the message limit",
+            user_request: "The visitor asked to contact support",
+            upload_limit: "The visitor uploaded more files than the assistant reads"
+        }[params.reason]
         const task: Promise<unknown> = sendMail({
             to: project.supportEmail,
             replyTo: visitorEmail,
@@ -82,8 +94,7 @@ export async function createQuestion(params: {project: Project; session: ChatSes
                 }
             })
             .catch((err) => logger.error("Questions.create", `Support notification failed for ${question._id}`, err))
-            .finally(() => pendingSupportEmails.delete(task))
-        pendingSupportEmails.add(task)
+        trackSupportEmail(task)
     }
 
     // Fire and forget: an optional third-party POST must not delay the escalation response (it never throws)
@@ -145,7 +156,9 @@ export async function classifyUserSpecific(project: Project, question: string, q
         chatCompletion({
             model: id,
             temperature: 0,
-            maxTokens: 20,
+            // The answer is tiny, but reasoning models spend their hidden thinking from the same budget
+            maxTokens: 2000,
+            noReasoning: id !== chatModel,
             signal: AbortSignal.timeout(30_000),
             log: {action: "Questions.classify", context: [`Question ${questionId ?? "new"}`, `Project ${project._id}`]},
             messages: [

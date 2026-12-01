@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {BookOpenText, Bot, ChevronLeft, ChevronRight, CircleQuestionMark, FileCode, FileText, FolderOpen, GitBranch, Globe, MailQuestionMark, MessagesSquare, SendHorizontal, Server, Users, X} from "lucide-vue-next"
+import {BookOpenText, Bot, ChevronLeft, ChevronRight, CircleQuestionMark, FileCode, FileText, FolderOpen, GitBranch, Globe, MailQuestionMark, MessagesSquare, SendHorizontal, Server, Users, X} from "@lucide/vue"
 import {comparisonHub, home} from "#shared/marketing"
 import {marketingApplication, marketingOrganization, marketingWebsite, useMarketingSeo} from "../composables/useMarketingSeo"
 

@@ -1,7 +1,8 @@
 import type {H3Event} from "h3"
 import {timingSafeEqual} from "node:crypto"
-import type {ChatMessage, ChatSession, Project} from "#shared/types"
+import type {AppSettings, ChatMessage, ChatSession, Project} from "#shared/types"
 import {DEFAULT_SUPPORT_DISPLAY_NAME, DEFAULT_THEME} from "../../shared/types"
+import {allowedUploadExtensions} from "../../shared/utils/uploads"
 
 // Helpers shared by the public chat API (/api/chat/**), the chat page middleware and embed.js.
 
@@ -152,6 +153,17 @@ export function publicChatConfig(project: Project) {
     }
 }
 
+/** What the chat needs to offer uploads, undefined when visitors can't upload. */
+export function publicUploadConfig(s: AppSettings) {
+    const extensions = allowedUploadExtensions(s)
+    if (extensions && !extensions.length) return undefined
+    return {
+        /** Unset = any type that isn't blocked */
+        extensions: extensions ?? undefined,
+        maxBytes: Math.floor(s.uploadMaxMb * 1024 * 1024)
+    }
+}
+
 export type PublicChatConfig = ReturnType<typeof publicChatConfig>
 
 export function publicChatSession(session: ChatSession) {
@@ -163,6 +175,8 @@ export function publicChatSession(session: ChatSession) {
         limitReached: session.limitReached,
         /** A human from the team is replying: the assistant does not answer (header shows "human" instead of "agent") */
         humanHandling: !!session.humanHandledAt,
+        /** A malicious file was uploaded: no more uploads */
+        uploadsBlocked: !!session.flagged || undefined,
         /** The conversation ended (by the visitor, or `inactive` after a period without messages): it is read-only */
         endedAt: session.endedAt,
         endReason: session.endReason,
@@ -178,7 +192,7 @@ export function supportReplyName(project: Pick<Project, "supportDisplayName">, a
 }
 
 /** Message as shown to the visitor. Source code references are dropped when the project hides them. */
-export function publicChatMessage(message: ChatMessage, project: Pick<Project, "showCodeSources" | "supportDisplayName">) {
+export function publicChatMessage(message: ChatMessage, project: Pick<Project, "showCodeSources" | "supportDisplayName">, discardedUploads?: Set<string>) {
     // Sources stored before the `kind` field existed count as documents
     const all = message.sources?.map((s) => ({...s, kind: s.kind === "code" ? ("code" as const) : ("docs" as const)}))
     const sources = project.showCodeSources === false ? all?.filter((s) => s.kind !== "code") : all
@@ -188,6 +202,7 @@ export function publicChatMessage(message: ChatMessage, project: Pick<Project, "
         content: message.content,
         supportName: message.role === "agent" ? supportReplyName(project, message.author) : undefined,
         sources: sources?.length ? sources : undefined,
+        attachments: message.attachments?.map((a) => ({uploadId: a.uploadId, name: a.name, size: a.size, ...(discardedUploads?.has(a.uploadId) ? {discarded: true} : {})})),
         escalated: message.escalated || undefined,
         emailFallback: message.emailFallback || undefined,
         createdAt: message.createdAt

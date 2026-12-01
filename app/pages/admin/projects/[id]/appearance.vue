@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {Moon, PanelLeft, PanelRight, RotateCcw, Sun} from "lucide-vue-next"
+import {Moon, PanelLeft, PanelRight, RotateCcw, Sun} from "@lucide/vue"
 import type {ChatTheme, Project, ProjectPermission} from "#shared/types"
 
 type ProjectWithPerms = Project & {permissions: ProjectPermission[]}

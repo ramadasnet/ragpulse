@@ -158,6 +158,7 @@ export async function classifyUserSpecific(project: Project, question: string, q
             temperature: 0,
             // The answer is tiny, but reasoning models spend their hidden thinking from the same budget
             maxTokens: 2000,
+            noReasoning: id !== chatModel,
             signal: AbortSignal.timeout(30_000),
             log: {action: "Questions.classify", context: [`Question ${questionId ?? "new"}`, `Project ${project._id}`]},
             messages: [

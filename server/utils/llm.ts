@@ -133,9 +133,10 @@ function headers(p: AiProvider, session?: string) {
 
 /** Request body of a chat completion, with the parameters the provider accepts. */
 function chatBody(p: AiProvider, model: string, opts: ChatCompletionOptions, stream: boolean) {
-    // OpenAI takes max_completion_tokens, and its reasoning models (o-series, GPT-5) only their default temperature
+    // OpenAI takes max_completion_tokens, and its reasoning models (o-series, GPT-5+) reject temperature unless reasoning is disabled
     const openai = p.id === "openai"
-    const fixedTemperature = openai && /^(o\d|gpt-5)/.test(model)
+    const openaiModel = openai ? model : p.id === "openrouter" && model.startsWith("openai/") ? model.slice(7) : ""
+    const fixedTemperature = !!openaiModel && /^(o\d|gpt-[5-9])/.test(openaiModel) && !(opts.noReasoning && p.id === "openrouter")
     return {
         model,
         messages: opts.messages,
@@ -226,8 +227,8 @@ async function requestChatCompletion(opts: ChatCompletionOptions): Promise<{cont
         signal: opts.signal ?? AbortSignal.timeout(CHAT_TIMEOUT_MS),
         body: JSON.stringify(chatBody(s, model, opts, false))
     })
-    // Some models refuse to skip their reasoning
-    if (res.status === 400 && opts.noReasoning) {
+    // Some OpenRouter models refuse to skip their reasoning (only OpenRouter gets noReasoning)
+    if (res.status === 400 && opts.noReasoning && s.id === "openrouter") {
         await res.body?.cancel().catch(() => {})
         return requestChatCompletion({...opts, noReasoning: false})
     }

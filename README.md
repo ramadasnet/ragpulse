@@ -105,7 +105,7 @@ The redeploy step is skipped unless both `DOKPLOY_URL` and `DOKPLOY_API_KEY` are
 
 ## Configuration
 
-Settings are loaded with [SetMeUp](https://github.com/igoramadas/setmeup) once at startup: the defaults in [`settings.json`](settings.json), then [Infisical](#secrets-from-infisical), then `RAG_` environment variables, with one underscore per level of `settings.json` (`smtp.pass` = `RAG_smtp_pass`), see [`.env.example`](.env.example). Both apps take the same configuration. The important ones:
+Settings are loaded with [SetMeUp](https://github.com/igoramadas/setmeup) once at startup: the defaults in [`settings.json`](settings.json), then [Infisical](#secrets-from-infisical), then `RAG_` environment variables, with one underscore per level of `settings.json` (`smtp.pass` = `RAG_smtp_pass`), see [`.env.example`](.env.example). Empty `RAG_` variables are ignored, so a setting described below as "empty" (e.g. to disable a model) is cleared with an empty value in Infisical or `settings.json`. Both apps take the same configuration. The important ones:
 
 | Variable                                                                  | Description                                                                                                                                                                                        |
 | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -194,8 +194,9 @@ with Universal Auth and read access to the project environment, then set only `R
 | `RAG_INFISICAL_SECRET_PATH`   | Infisical folder path that holds the secrets.                                            | `/`                                            |
 | `RAG_INFISICAL_SITE_URL`      | Infisical instance URL, for the EU cloud or a self-hosted instance.                      | `https://app.infisical.com`                    |
 
-`bun run dev`, `bun run start` and the Docker images preload `server/preload.ts` before the runtime
-config is read. Builds, typechecks and tests do not contact Infisical. `RAG_` variables with a non-empty value in the
+`bun run dev`, `bun run start`, `bun run build:landing` and the Docker images preload `server/preload.ts` before the runtime
+config is read, so the landing build also loads Infisical when `RAG_INFISICAL_CLIENT_ID` is set (for its `public` settings). The admin
+and chat builds, typechecks and tests do not contact Infisical. `RAG_` variables with a non-empty value in the
 environment (`.env`, `docker-compose.yml`) win over Infisical; remove placeholders such as the example
 `RAG_appSecret` from `.env`. If Infisical cannot be reached, the process exits on startup (and the container restart policy
 tries again). Secrets are never written to disk or baked into the images; rotate a secret in Infisical and restart to apply it.

@@ -360,7 +360,7 @@ async function loadSession(silent = false) {
             query: chatVisible() ? {visible: 1} : undefined
         })
         // Ignore a response for a conversation that was reset, or read around a language change, while the request was pending
-        if (stored.value?.token !== st.token || version !== languageVersion) return
+        if (stored.value?.token !== st.token || version !== languageVersion || languageSaving.value) return
         applyServer(res.messages, res.session)
         phase.value = "chat"
     } catch (err: any) {
@@ -482,6 +482,8 @@ async function onLanguageChange(e: Event) {
         if (version === conversationVersion) {
             languageVersion++
             languageSaving.value = false
+            // Shows the existing messages in the new language right away
+            loadSession(true)
         }
     }
 }
@@ -836,7 +838,7 @@ onBeforeUnmount(() => {
                 :title="visitorLanguage ? `Auto-translating incoming messages to ${languageLabel(visitorLanguage)}` : 'Auto-translate incoming messages'"
             >
                 <Languages :size="15" aria-hidden="true" />
-                <select :value="visitorLanguage" aria-label="Auto-translate incoming messages" :disabled="languageSaving || creatingSession" @change="onLanguageChange">
+                <select :value="visitorLanguage" aria-label="Auto-translate incoming messages" :disabled="languageSaving || creatingSession || streaming" @change="onLanguageChange">
                     <option value="">Off</option>
                     <option v-for="l in CHAT_LANGUAGES" :key="l.code" :value="l.code">{{ languageLabel(l.code) }}</option>
                 </select>

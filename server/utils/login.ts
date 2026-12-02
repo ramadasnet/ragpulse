@@ -18,7 +18,7 @@ interface ProviderProfile {
 }
 
 function adminEmails(): string[] {
-    return String(useRuntimeConfig().adminEmails || "")
+    return String(useRuntimeConfig().admin.emails || "")
         .split(",")
         .map((e) => e.trim().toLowerCase())
         .filter(Boolean)
@@ -26,7 +26,7 @@ function adminEmails(): string[] {
 
 /**
  * Signs in a user coming from a social provider.
- * Only pre-registered users (invited by an admin) or emails listed in NUXT_ADMIN_EMAILS can sign in.
+ * Only pre-registered users (invited by an admin) or emails listed in RAG_admin_emails can sign in.
  */
 export async function loginWithProvider(requestEvent: H3Event | RequestEvent, profile: ProviderProfile) {
     const event = asH3Event(requestEvent)

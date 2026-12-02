@@ -2,7 +2,7 @@
 // provider): rejects loopback, private, link-local and reserved targets so indexing can't reach the
 // internal network. Pure module (no Nuxt auto-imports).
 //
-// `RAGPULSE_ALLOW_PRIVATE_URLS=true` disables all checks (intranet installs, local inference).
+// `RAG_allowPrivateUrls=true` disables all checks (intranet installs, local inference).
 
 const LOCAL_HOSTNAMES = new Set(["localhost", "ip6-localhost", "ip6-loopback", "broadcasthost"])
 /** Hostname suffixes that only ever name internal machines */
@@ -10,9 +10,9 @@ const LOCAL_SUFFIXES = [".localhost", ".local", ".internal", ".lan", ".home.arpa
 const IPV4_RE = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/
 const DNS_CACHE_TTL_MS = 5 * 60_000
 
-/** Intranet indexing / local inference opt-out: skip every private-address check. */
+/** Intranet indexing / local inference opt-out (network.allowPrivateUrls setting): skip every private-address check. */
 export function allowPrivateUrls(): boolean {
-    const value = process.env.RAGPULSE_ALLOW_PRIVATE_URLS
+    const value = process.env.NUXT_NETWORK_ALLOW_PRIVATE_URLS
     return !!value && value !== "0" && value.toLowerCase() !== "false"
 }
 

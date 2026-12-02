@@ -20,9 +20,9 @@ jobs:
             - name: Build landing
               run: bun run build:landing
               env:
-                  NUXT_PUBLIC_ADMIN_URL: ${{ secrets.NUXT_PUBLIC_ADMIN_URL }}
-                  NUXT_PUBLIC_CHAT_URL: ${{ secrets.NUXT_PUBLIC_CHAT_URL }}
-                  NUXT_PUBLIC_CHAT_PROJECT: ${{ secrets.NUXT_PUBLIC_CHAT_PROJECT || 'hjYGYN6O8roWyns9' }}
+                  RAG_public_adminUrl: ${{ secrets.NUXT_PUBLIC_ADMIN_URL }}
+                  RAG_public_chatUrl: ${{ secrets.NUXT_PUBLIC_CHAT_URL }}
+                  RAG_public_chatProject: ${{ secrets.NUXT_PUBLIC_CHAT_PROJECT || 'hjYGYN6O8roWyns9' }}
             - uses: cloudflare/wrangler-action@v4
               with:
                   apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

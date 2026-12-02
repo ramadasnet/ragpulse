@@ -73,7 +73,8 @@ export function newId(length = 16): string {
 
 async function connect(): Promise<DbState> {
     const config = useRuntimeConfig()
-    const client = new MongoClient(config.mongodbUri, {maxPoolSize: 20, appName: "ragpulse"})
+    if (!config.mongodb.uri) throw new Error("RAG_mongodb_uri is not set")
+    const client = new MongoClient(config.mongodb.uri, {maxPoolSize: 20, appName: "ragpulse"})
     // Hostnames only, never credentials: failed connects must show where the client tried to connect
     const hosts = client.options.hosts.join(", ")
     try {
@@ -110,7 +111,7 @@ async function connect(): Promise<DbState> {
     const state: DbState = {client, db, collections, vectorMode: "unknown"}
     // Settings are read directly: getAppSettings() needs the connection that is being set up here
     const stored = await collections.settings.findOne({_id: "app"}, {projection: {embeddingDimensions: 1}})
-    vectorMode = await ensureVectorIndex(db, collections, Number(stored?.embeddingDimensions || config.embeddingDimensions))
+    vectorMode = await ensureVectorIndex(db, collections, Number(stored?.embeddingDimensions || config.embedding.dimensions))
     state.vectorMode = vectorMode
     logger.info("Database.connect", `Connected to ${db.databaseName} at ${hosts}, vector search: ${vectorMode}`)
     return state

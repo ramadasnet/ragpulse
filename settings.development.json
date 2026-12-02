@@ -1,0 +1,9 @@
+// Development values over settings.json, loaded when APP_ENV / NODE_ENV is development or unset.
+{
+    // Local MongoDB of docker-compose (mongodb-atlas-local needs a direct connection)
+    "mongodb": {"uri": "mongodb://127.0.0.1:27017/ragpulse?directConnection=true"},
+    "log": {
+        // Readable console output instead of JSON lines
+        "json": false
+    }
+}

@@ -71,7 +71,7 @@ export function resolveAiProvider(app: AppSettings, id: AiProviderId): AiProvide
         const missing = id === "custom" ? "has no base URL" : `has no API key (Global Settings → AI Providers or ${info.env})`
         throw createError({statusCode: 503, statusMessage: `${info.name} ${missing}`})
     }
-    const baseUrl = id === "custom" ? app.aiProviderBaseUrl : id === "openrouter" ? String(config.openrouterBaseUrl || info.baseUrl) : info.baseUrl
+    const baseUrl = id === "custom" ? app.aiProviderBaseUrl : id === "openrouter" ? String(config.openrouter.baseUrl || info.baseUrl) : info.baseUrl
     return {
         id,
         name: info.name,

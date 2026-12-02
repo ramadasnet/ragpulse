@@ -103,7 +103,7 @@ function vapidSubject(): string {
     const config = useRuntimeConfig()
     const adminUrl = String(config.public.adminUrl || "")
     if (adminUrl.startsWith("https://")) return new URL(adminUrl).origin
-    const email = String(config.adminEmails || "")
+    const email = String(config.admin.emails || "")
         .split(",")
         .map((e) => e.trim())
         .find(Boolean)

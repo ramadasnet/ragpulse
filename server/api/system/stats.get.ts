@@ -118,7 +118,7 @@ export default defineEventHandler(async (event) => {
     const status = new Map(schedulerRows.map((r) => [r._id, r.n]))
     let googleDrive: string | null = null
     try {
-        googleDrive = config.googleServiceAccountKey ? parseServiceAccountKey(config.googleServiceAccountKey).client_email : null
+        googleDrive = config.googleDrive.serviceAccountKey ? parseServiceAccountKey(config.googleDrive.serviceAccountKey).client_email : null
     } catch {}
 
     const enabledProviders = AI_PROVIDERS.filter((p) => providerEnabled(settings, p.id))

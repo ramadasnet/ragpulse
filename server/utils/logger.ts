@@ -1,16 +1,17 @@
 // Application logging via anyhow: console output in development, one JSON line per entry when
-// RAGPULSE_LOG_JSON is set (default in production, for log collectors). RAGPULSE_LOG_LEVEL sets the
-// minimum level (debug, info, warn, error — default info). Kept free of Nitro imports so it can run anywhere.
+// the log.json setting is true (default in production, for log collectors). The log.level setting sets the
+// minimum level (debug, info, warn, error — default info). Kept free of Nitro imports so it can run anywhere,
+// so both are read from the NUXT_LOG_ variables that server/preload.ts sets.
 import logger from "anyhow"
 
-const jsonLogs = process.env.RAGPULSE_LOG_JSON ? process.env.RAGPULSE_LOG_JSON === "true" : process.env.NODE_ENV === "production"
+const jsonLogs = process.env.NUXT_LOG_JSON ? process.env.NUXT_LOG_JSON === "true" : process.env.NODE_ENV === "production"
 
 logger.setup("console")
 logger.setOptions({
     appName: "RAGPulse",
     timestamp: !jsonLogs,
     levelOnConsole: true,
-    levels: levelsFrom(process.env.RAGPULSE_LOG_LEVEL || "info"),
+    levels: levelsFrom(process.env.NUXT_LOG_LEVEL || "info"),
     preprocessors: ["friendlyErrors", "maskSecrets"],
     preprocessorOptions: {
         errorStack: true,

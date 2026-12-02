@@ -7,8 +7,8 @@ export default defineEventHandler(async (event) => {
     const url = validateSourceUrl(body.type, body.url)
     let title = body.title
     if (body.type === "drive") {
-        const raw = body.options?.serviceAccountKey || useRuntimeConfig().googleServiceAccountKey
-        if (!raw) throw createError({statusCode: 400, statusMessage: "No Google service account key configured (NUXT_GOOGLE_SERVICE_ACCOUNT_KEY)"})
+        const raw = body.options?.serviceAccountKey || useRuntimeConfig().googleDrive.serviceAccountKey
+        if (!raw) throw createError({statusCode: 400, statusMessage: "No Google service account key configured (RAG_googleDrive_serviceAccountKey)"})
         try {
             const folder = await getDriveFolder(parseDriveFolderId(url)!, parseServiceAccountKey(raw))
             if (!title) title = folder.name

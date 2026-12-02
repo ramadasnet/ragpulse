@@ -83,27 +83,35 @@ export function savedApiKey(doc: SettingsDoc | null | undefined, id: AiProviderI
 
 let cache: {at: number; value: AppSettings} | null = null
 
+/** The API key of a provider in the runtime config (environment): `anthropic.apiKey`, `ai.provider.apiKey` for the custom provider. */
+export function configApiKey(config: object, id: AiProviderId): string {
+    const node = aiProviderInfo(id)
+        .configKey.split(".")
+        .reduce<unknown>((value, key) => (value as Record<string, unknown> | undefined)?.[key], config)
+    return String((node as {apiKey?: unknown} | undefined)?.apiKey || "")
+}
+
 /** Defaults from the runtime config (environment variables). */
 export function defaultAppSettings(): AppSettings {
     const config = useRuntimeConfig()
     return {
-        aiProviders: Object.fromEntries(AI_PROVIDERS.map((p) => [p.id, {apiKey: String((config as Record<string, unknown>)[p.configKey] || ""), verified: ""}])) as AppSettings["aiProviders"],
-        aiProviderBaseUrl: String(config.aiProviderBaseUrl || "").trim(),
-        customAiProvider: config.customAiProvider === true || String(config.customAiProvider).toLowerCase() === "true",
-        embeddingModel: String(config.embeddingModel || "openai/text-embedding-3-small"),
-        embeddingDimensions: Number(config.embeddingDimensions) || 1536,
+        aiProviders: Object.fromEntries(AI_PROVIDERS.map((p) => [p.id, {apiKey: configApiKey(config, p.id), verified: ""}])) as AppSettings["aiProviders"],
+        aiProviderBaseUrl: String(config.ai.provider.baseUrl || "").trim(),
+        customAiProvider: config.ai.provider.default === true || String(config.ai.provider.default).toLowerCase() === "true",
+        embeddingModel: String(config.embedding.model || "openai/text-embedding-3-small"),
+        embeddingDimensions: Number(config.embedding.dimensions) || 1536,
         embeddingDimensionsParam: true,
-        defaultModel: String(config.defaultChatModel || "openrouter/free").trim(),
-        fallbackModel: String(config.fallbackModel ?? "").trim(),
-        decisionModel: String(config.decisionModel ?? "").trim(),
-        codeSummaryModel: String(config.codeSummaryModel ?? "").trim(),
-        userAgent: String(config.crawlerUserAgent || "").trim(),
-        requestIntervalMs: Math.max(0, Number(config.crawlerRequestIntervalMs ?? 500) || 0),
-        syncHistoryDays: syncHistoryDays(config.syncHistoryDays),
+        defaultModel: String(config.chat.defaultModel || "openrouter/free").trim(),
+        fallbackModel: String(config.chat.fallbackModel ?? "").trim(),
+        decisionModel: String(config.ai.decisionModel ?? "").trim(),
+        codeSummaryModel: String(config.codeSummary.model ?? "").trim(),
+        userAgent: String(config.crawler.userAgent || "").trim(),
+        requestIntervalMs: Math.max(0, Number(config.crawler.requestIntervalMs ?? 500) || 0),
+        syncHistoryDays: syncHistoryDays(config.sync.historyDays),
         questionRetentionDays: DEFAULT_QUESTION_RETENTION_DAYS,
         globalInstructions: DEFAULT_GLOBAL_INSTRUCTIONS,
-        answerEmailDelayMinutes: answerEmailDelayMinutes(config.answerEmailDelayMinutes),
-        humanTakeoverWaitMinutes: humanTakeoverWaitMinutes(config.humanTakeoverWaitMinutes),
+        answerEmailDelayMinutes: answerEmailDelayMinutes(config.chat.answerEmailDelayMinutes),
+        humanTakeoverWaitMinutes: humanTakeoverWaitMinutes(config.chat.humanTakeoverWaitMinutes),
         chatAutoCloseDays: DEFAULT_CHAT_AUTO_CLOSE_DAYS,
         uploadsEnabled: false,
         uploadPreset: "images",
@@ -113,10 +121,10 @@ export function defaultAppSettings(): AppSettings {
         uploadCheckModel: String(config.uploads?.checkModel ?? "").trim(),
         uploadDiscard: "ended",
         uploadDiscardDays: DEFAULT_UPLOAD_DISCARD_DAYS,
-        uploadR2Endpoint: r2Endpoint(String(config.uploads?.r2Endpoint || "")) ?? "",
-        uploadR2Bucket: String(config.uploads?.r2Bucket || "").trim(),
-        uploadR2AccessKeyId: String(config.uploads?.r2AccessKeyId || "").trim(),
-        uploadR2SecretAccessKey: String(config.uploads?.r2SecretAccessKey || "").trim()
+        uploadR2Endpoint: r2Endpoint(String(config.uploads?.r2?.endpoint || "")) ?? "",
+        uploadR2Bucket: String(config.uploads?.r2?.bucket || "").trim(),
+        uploadR2AccessKeyId: String(config.uploads?.r2?.accessKeyId || "").trim(),
+        uploadR2SecretAccessKey: String(config.uploads?.r2?.secretAccessKey || "").trim()
     }
 }
 

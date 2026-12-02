@@ -439,7 +439,7 @@ export interface AppSettings {
     aiProviderBaseUrl: string
     /**
      * Before multiple providers were supported, the custom provider replaced OpenRouter. When set, model ids without a
-     * provider prefix belong to the custom provider instead of OpenRouter. Read only (NUXT_CUSTOM_AI_PROVIDER or saved back then).
+     * provider prefix belong to the custom provider instead of OpenRouter. Read only (RAG_ai_provider_default or saved back then).
      */
     customAiProvider: boolean
     /** Embedding model id */

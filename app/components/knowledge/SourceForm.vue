@@ -151,7 +151,7 @@ defineExpose({pending})
                 </p>
                 <UiCopy v-if="serviceAccountEmail" :value="serviceAccountEmail" label="Copy email" />
                 <p v-else class="small warn-text">
-                    No service account key is configured yet — set <code class="mono">NUXT_GOOGLE_SERVICE_ACCOUNT_KEY</code> on the server or paste a key below. Share the folder with the key's client_email (Viewer) so it can be read.
+                    No service account key is configured yet — set <code class="mono">RAG_googleDrive_serviceAccountKey</code> on the server or paste a key below. Share the folder with the key's client_email (Viewer) so it can be read.
                 </p>
                 <UiTextarea
                     v-model="draft.serviceAccountKey"

@@ -58,7 +58,8 @@ async function onAdminLanguageChange(value: string | number | null | undefined) 
         () => $fetch<{session: Detail["session"]}>(`/api/projects/${projectId.value}/sessions/${sid.value}`, {method: "PATCH", body: {adminLanguage}}),
         adminLanguage ? `Auto-translating incoming messages to ${languageName(adminLanguage)}` : "Auto-translation turned off for this conversation"
     )
-    if (res && data.value) data.value.session = res.session
+    // A new object, so a poll started before the save is recognised as stale and discarded
+    if (res && data.value) data.value = {...data.value, session: res.session}
 }
 
 /**
@@ -404,7 +405,13 @@ function dayLabel(i: number): string | null {
                     </UiCard>
 
                     <UiCard v-if="data.autoTranslate" title="Auto-translation" description="Translates new incoming visitor messages into your chosen language.">
-                        <UiSelect :model-value="data.session.adminLanguage || ''" label="Translate incoming to" :options="adminLanguageOptions" :disabled="langPending || !!data.session.endedAt" @update:model-value="onAdminLanguageChange" />
+                        <UiSelect
+                            :model-value="data.session.adminLanguage || ''"
+                            label="Translate incoming to"
+                            :options="adminLanguageOptions"
+                            :disabled="!canReply || langPending || !!data.session.endedAt"
+                            @update:model-value="onAdminLanguageChange"
+                        />
                     </UiCard>
 
                     <UiCard title="Questions" :description="data.questions.length ? 'Escalated from this conversation' : undefined">

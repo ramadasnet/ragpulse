@@ -60,7 +60,7 @@ export default defineEventHandler(async (event) => {
     return {
         ok: true,
         questionId,
-        message: message ? publicChatMessage(message, project) : undefined,
+        message: message ? publicChatMessage(message, project, undefined, session.visitorLanguage) : undefined,
         session: publicChatSession(session)
     }
 })

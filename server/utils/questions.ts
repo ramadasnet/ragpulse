@@ -1,5 +1,5 @@
 import type {AnswerEmailStatus, ChatMessage, ChatSession, Faq, Project, Question, QuestionReason} from "#shared/types"
-import {supportReplyName} from "./chat-public"
+import {commitSessionMessage, supportReplyName} from "./chat-public"
 import logger from "./logger"
 import {translateMessageForTarget} from "./translation"
 
@@ -306,7 +306,7 @@ export async function replyToQuestion(params: {
     if (params.onlyOpen && !claimed) throw createError({statusCode: 409, statusMessage: "Question was already answered or dismissed"})
 
     const session = await sessions.findOne({_id: question.sessionId}, {projection: {visitorSeenAt: 1, learnedFaqId: 1, endedAt: 1, endReason: 1, lastMessageAt: 1, finishedAt: 1, visitorLanguage: 1}})
-    const ended = !!session && (await sessionEnded(session))
+    let ended = !!session && (await sessionEnded(session))
     let message: ChatMessage | undefined
     let counted = false
     // Puts a claimed question back in the open queue (and undoes the chat message) when a required write fails, so the reply can be retried
@@ -334,8 +334,14 @@ export async function replyToQuestion(params: {
                 questionId: question._id,
                 createdAt: now
             }
-            await messages.insertOne(message)
-            await sessions.updateOne({_id: question.sessionId}, {$inc: {messageCount: 1}, $set: {lastMessageAt: now}, $unset: {finishedAt: "", finishedBy: ""}})
+            try {
+                await commitSessionMessage(message)
+            } catch (err: any) {
+                if (err?.statusCode !== 409) throw err
+                // The visitor ended the conversation during the translation: the answer is only recorded (and emailed)
+                message = undefined
+                ended = true
+            }
         }
         if (claimed) {
             // No `> 0` guard: the counter can be briefly 0 while a concurrent createQuestion has inserted the question but not incremented yet
@@ -351,7 +357,9 @@ export async function replyToQuestion(params: {
     let email: AnswerEmailStatus = "none"
     if (params.notifyVisitor !== false && question.visitorEmail) {
         const delayMinutes = ended ? 0 : (await getAppSettings()).answerEmailDelayMinutes
-        if (!ended && session && visitorInChat(session, now.getTime())) {
+        // Read again: the visitor can leave while the reply is translated
+        const presence = ended ? null : await sessions.findOne({_id: question.sessionId}, {projection: {visitorSeenAt: 1, endedAt: 1}}).catch(() => null)
+        if (presence && visitorInChat(presence)) {
             email = "seen"
         } else if (delayMinutes > 0) {
             update.visitorEmailDueAt = new Date(now.getTime() + delayMinutes * 60_000)

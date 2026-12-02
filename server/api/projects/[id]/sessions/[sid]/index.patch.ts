@@ -12,7 +12,7 @@ const schema = z
 /** Updates a conversation: sets admin auto-translation language and/or marks it finished (learning a FAQ in the background). */
 export default defineEventHandler(async (event) => {
     const body = await readZodBody(event, schema)
-    const {user, project} = await requireProjectAccess(event, body.finished !== undefined ? "questions:reply" : "sessions:read")
+    const {user, project} = await requireProjectAccess(event, "questions:reply")
     const sid = getRouterParam(event, "sid")
     const {sessions} = await useCollections()
     const session = await sessions.findOne({_id: sid, projectId: project._id}, {projection: SESSION_SAFE_PROJECTION})

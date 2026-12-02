@@ -13,12 +13,13 @@ const TRANSLATE_MAX_TOKENS = 2000
 export async function translateText(params: {text: string; targetLanguage: string; project: Pick<Project, "_id" | "model">; sessionId?: string}): Promise<string | null> {
     const trimmed = params.text.trim()
     if (!trimmed || !isValidLanguageCode(params.targetLanguage)) return null
-    if (!(await hasAiProvider())) return null
-    const app = await getAppSettings()
-    const model = app.translationModel || params.project.model || app.defaultModel
-    if (!model) return null
     const targetName = languageName(params.targetLanguage)
+    // The provider and settings lookups read the database: their failures fall back to the original text too
     try {
+        if (!(await hasAiProvider())) return null
+        const app = await getAppSettings()
+        const model = app.translationModel || params.project.model || app.defaultModel
+        if (!model) return null
         const res = await chatCompletion({
             model,
             temperature: 0.1,

@@ -95,6 +95,8 @@ export interface Project {
     escalationWebhook?: EscalationWebhook
     /** Show source code references under chat answers */
     showCodeSources: boolean
+    /** Allow visitors and admins to enable AI auto-translation per conversation */
+    autoTranslate?: boolean
     theme: ChatTheme
     enabled: boolean
     createdAt: Date
@@ -236,6 +238,10 @@ export interface ChatSession {
     uploadCount?: number
     /** Set when the visitor uploaded a malicious file: the file was rejected and the session can't upload anymore */
     flagged?: {at: Date; threat: UploadThreat; fileName: string}
+    /** Target language code for auto-translating incoming messages for the visitor. Unset = off. */
+    visitorLanguage?: string
+    /** Target language code for auto-translating incoming visitor messages for admins. Unset = off. */
+    adminLanguage?: string
     createdAt: Date
     lastMessageAt: Date
 }
@@ -303,6 +309,8 @@ export interface ChatMessage {
     sessionId: string
     role: MessageRole
     content: string
+    /** AI translations of `content`, keyed by language code (e.g. `en`, `es`, `pt`) */
+    translations?: Record<string, string>
     sources?: MessageSourceRef[]
     /** Files the visitor uploaded with this message */
     attachments?: MessageAttachment[]
@@ -454,6 +462,8 @@ export interface AppSettings {
     fallbackModel: string
     /** Small, cheap model for yes / no decisions, e.g. whether an escalated question is user specific. Empty = the project's chat model. */
     decisionModel: string
+    /** Model for auto-translating chat messages. Empty = the project's chat model. */
+    translationModel: string
     /** Model that summarizes source code of git repositories. Empty disables summaries. */
     codeSummaryModel: string
     /** User-Agent of the website crawler. Empty = default `RAGPulseBot/1.0 (+url)`. */

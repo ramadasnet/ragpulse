@@ -176,6 +176,7 @@ export const projectUpdateSchema = z
         ingestDetail: z.enum(INGEST_DETAILS),
         escalationWebhook: escalationWebhookSchema,
         showCodeSources: z.boolean(),
+        autoTranslate: z.boolean(),
         theme: themePatchSchema,
         enabled: z.boolean()
     })
@@ -200,6 +201,7 @@ export function buildProject(input: ProjectCreateInput): Project {
         allowedDomains: [],
         refreshIntervalHours: DEFAULT_REFRESH_HOURS,
         showCodeSources: true,
+        autoTranslate: false,
         theme: {...DEFAULT_THEME, botName: input.title.slice(0, 60)},
         enabled: true,
         createdAt: now,
@@ -213,7 +215,7 @@ export function buildProject(input: ProjectCreateInput): Project {
 export function buildProjectUpdate(project: Project, patch: ProjectUpdateInput): {$set: Partial<Project>; $unset: Record<string, "">} {
     const $set: Partial<Project> = {updatedAt: new Date()}
     const $unset: Record<string, ""> = {}
-    const simple = ["title", "website", "systemInstructions", "model", "temperature", "rateLimit", "refreshIntervalHours", "ingestDetail", "showCodeSources", "supportDisplayName", "enabled"] as const
+    const simple = ["title", "website", "systemInstructions", "model", "temperature", "rateLimit", "refreshIntervalHours", "ingestDetail", "showCodeSources", "autoTranslate", "supportDisplayName", "enabled"] as const
     for (const key of simple) {
         if (patch[key] !== undefined) ($set as any)[key] = patch[key]
     }

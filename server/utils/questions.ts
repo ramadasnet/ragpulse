@@ -1,6 +1,7 @@
 import type {AnswerEmailStatus, ChatMessage, ChatSession, Faq, Project, Question, QuestionReason} from "#shared/types"
 import {supportReplyName} from "./chat-public"
 import logger from "./logger"
+import {translateMessageForTarget} from "./translation"
 
 export interface ReplyAuthor {
     userId?: string
@@ -304,7 +305,7 @@ export async function replyToQuestion(params: {
     const claimed = question.status === "open" ? (await questions.updateOne({_id: question._id, status: "open"}, {$set: update})).modifiedCount > 0 : false
     if (params.onlyOpen && !claimed) throw createError({statusCode: 409, statusMessage: "Question was already answered or dismissed"})
 
-    const session = await sessions.findOne({_id: question.sessionId}, {projection: {visitorSeenAt: 1, learnedFaqId: 1, endedAt: 1, endReason: 1, lastMessageAt: 1, finishedAt: 1}})
+    const session = await sessions.findOne({_id: question.sessionId}, {projection: {visitorSeenAt: 1, learnedFaqId: 1, endedAt: 1, endReason: 1, lastMessageAt: 1, finishedAt: 1, visitorLanguage: 1}})
     const ended = !!session && (await sessionEnded(session))
     let message: ChatMessage | undefined
     let counted = false
@@ -321,12 +322,14 @@ export async function replyToQuestion(params: {
     try {
         // An ended conversation gets no new messages: the answer is only recorded (and emailed)
         if (params.postToChat !== false && !ended) {
+            const translations = await translateMessageForTarget({project, sessionId: question.sessionId, targetLanguage: session?.visitorLanguage, content: answer})
             message = {
                 _id: newId(),
                 projectId: question.projectId,
                 sessionId: question.sessionId,
                 role: "agent",
                 content: answer,
+                ...(translations ? {translations} : {}),
                 author: params.author,
                 questionId: question._id,
                 createdAt: now
@@ -535,7 +538,18 @@ export async function maybePostEmailFallback(project: Project, session: ChatSess
     // A human taking over or the visitor ending the chat since the session was loaded also cancels the notice
     const claimed = await sessions.updateOne({_id: session._id, humanHandledAt: {$exists: false}, endedAt: {$exists: false}, $or: [{emailFallbackAt: {$exists: false}}, {emailFallbackAt: {$lt: oldest.createdAt}}]}, {$set: {emailFallbackAt: now}})
     if (!claimed.modifiedCount) return false
-    const message: ChatMessage = {_id: newId(), projectId: project._id, sessionId: session._id, role: "assistant", content: emailFallbackText(project, !!session.visitorEmail), emailFallback: true, createdAt: now}
+    const fallbackContent = emailFallbackText(project, !!session.visitorEmail)
+    const translations = await translateMessageForTarget({project, sessionId: session._id, targetLanguage: session.visitorLanguage, content: fallbackContent})
+    const message: ChatMessage = {
+        _id: newId(),
+        projectId: project._id,
+        sessionId: session._id,
+        role: "assistant",
+        content: fallbackContent,
+        ...(translations ? {translations} : {}),
+        emailFallback: true,
+        createdAt: now
+    }
     try {
         await messages.insertOne(message)
     } catch (err) {

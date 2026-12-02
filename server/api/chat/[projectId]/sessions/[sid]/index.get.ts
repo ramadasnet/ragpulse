@@ -17,5 +17,5 @@ export default defineEventHandler(async (event) => {
     const list = (await messages.find({sessionId: session._id}).sort({createdAt: -1}).limit(500).toArray()).reverse()
     const discarded = list.some((m) => m.attachments?.length) ? new Set((await uploads.find({sessionId: session._id, discardedAt: {$exists: true}}, {projection: {_id: 1}}).toArray()).map((u) => u._id)) : undefined
     setResponseHeader(event, "Cache-Control", "no-store")
-    return {session: publicChatSession(session), messages: list.map((m) => publicChatMessage(m, project, discarded))}
+    return {session: publicChatSession(session), messages: list.map((m) => publicChatMessage(m, project, discarded, session.visitorLanguage))}
 })

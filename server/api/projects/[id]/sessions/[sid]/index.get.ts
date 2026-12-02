@@ -21,5 +21,5 @@ export default defineEventHandler(async (event) => {
             : null,
         uploads.find({sessionId: session._id, discardedAt: {$exists: true}}, {projection: {_id: 1}}).toArray()
     ])
-    return {session, messages: list, questions: qs, canGiveBack: !!humanReply, discardedUploads: discarded.map((u) => u._id)}
+    return {session, messages: list, questions: qs, canGiveBack: !!humanReply, discardedUploads: discarded.map((u) => u._id), autoTranslate: !!project.autoTranslate}
 })

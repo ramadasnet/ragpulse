@@ -1,11 +1,13 @@
 import {z} from "zod"
 import type {ChatSession} from "#shared/types"
+import {CHAT_LANGUAGE_CODES} from "#shared/utils/languages"
 import logger from "../../../../utils/logger"
 
 const schema = z.object({
     name: z.string().trim().max(80).optional(),
     email: z.union([z.literal(""), z.email().max(200)]).optional(),
-    parentOrigin: z.string().max(300).optional()
+    parentOrigin: z.string().max(300).optional(),
+    visitorLanguage: z.union([z.literal(""), z.enum(CHAT_LANGUAGE_CODES)]).optional()
 })
 
 // Starts a chat session for a visitor (anonymous until they share their details on escalation).
@@ -16,7 +18,7 @@ export default defineEventHandler(async (event) => {
 
     const parsed = schema.safeParse(await readLimitedJson(event, 4096))
     if (!parsed.success) throw createError({statusCode: 400, statusMessage: parsed.error.issues[0]?.message || "Invalid request"})
-    const {name, email} = parsed.data
+    const {name, email, visitorLanguage} = parsed.data
 
     let origin: string | undefined
     if (parsed.data.parentOrigin) {
@@ -45,11 +47,13 @@ export default defineEventHandler(async (event) => {
         messageCount: 0,
         unansweredCount: 0,
         limitReached: false,
+        visitorLanguage: project.autoTranslate && visitorLanguage ? visitorLanguage : undefined,
         createdAt: now,
         lastMessageAt: now
     }
     if (!session.visitorEmail) delete session.visitorEmail
     if (!session.origin) delete session.origin
+    if (!session.visitorLanguage) delete session.visitorLanguage
     const {sessions} = await useCollections()
     await sessions.insertOne(session)
     logger.info("Chat.session", `Session ${session._id}`, `Project ${project._id}`, `Started${origin ? ` from ${origin}` : ""}`)

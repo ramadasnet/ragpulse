@@ -155,6 +155,7 @@ export function publicChatConfig(project: Project) {
         icon: project.icon ? `/api/chat/${project._id}/icon?v=${new Date(project.updatedAt).getTime()}` : undefined,
         rateLimit: project.rateLimit,
         hasSupport: !!project.supportEmail,
+        autoTranslate: !!project.autoTranslate,
         allowedHosts: allowedHostPatterns(project)
     }
 }
@@ -186,6 +187,7 @@ export function publicChatSession(session: ChatSession) {
         /** The conversation ended (by the visitor, or `inactive` after a period without messages): it is read-only */
         endedAt: session.endedAt,
         endReason: session.endReason,
+        visitorLanguage: session.visitorLanguage,
         createdAt: session.createdAt
     }
 }
@@ -198,14 +200,16 @@ export function supportReplyName(project: Pick<Project, "supportDisplayName">, a
 }
 
 /** Message as shown to the visitor. Source code references are dropped when the project hides them. */
-export function publicChatMessage(message: ChatMessage, project: Pick<Project, "showCodeSources" | "supportDisplayName">, discardedUploads?: Set<string>) {
+export function publicChatMessage(message: ChatMessage, project: Pick<Project, "showCodeSources" | "supportDisplayName" | "autoTranslate">, discardedUploads?: Set<string>, visitorLanguage?: string) {
     // Sources stored before the `kind` field existed count as documents
     const all = message.sources?.map((s) => ({...s, kind: s.kind === "code" ? ("code" as const) : ("docs" as const)}))
     const sources = project.showCodeSources === false ? all?.filter((s) => s.kind !== "code") : all
+    const translation = project.autoTranslate && visitorLanguage && message.role !== "user" ? message.translations?.[visitorLanguage] : undefined
     return {
         _id: message._id,
         role: message.role,
         content: message.content,
+        ...(translation ? {translation} : {}),
         supportName: message.role === "agent" ? supportReplyName(project, message.author) : undefined,
         sources: sources?.length ? sources : undefined,
         attachments: message.attachments?.map((a) => ({uploadId: a.uploadId, name: a.name, size: a.size, ...(discardedUploads?.has(a.uploadId) ? {discarded: true} : {})})),

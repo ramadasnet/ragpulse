@@ -194,7 +194,7 @@ async function fallbackOptions(opts: ChatCompletionOptions): Promise<ChatComplet
 }
 
 /** Non streaming chat completion, logged when `opts.log` is set. Retried once with the fallback model when it fails. */
-export async function chatCompletion(opts: ChatCompletionOptions): Promise<{content: string; usage?: LlmUsage}> {
+export async function chatCompletion(opts: ChatCompletionOptions): Promise<{content: string; usage?: LlmUsage; truncated?: boolean}> {
     const startedAt = Date.now()
     try {
         const res = await requestChatCompletion(opts)
@@ -217,7 +217,7 @@ export async function chatCompletion(opts: ChatCompletionOptions): Promise<{cont
     }
 }
 
-async function requestChatCompletion(opts: ChatCompletionOptions): Promise<{content: string; usage?: LlmUsage}> {
+async function requestChatCompletion(opts: ChatCompletionOptions): Promise<{content: string; usage?: LlmUsage; truncated?: boolean}> {
     const {provider: s, model} = resolveModel(await getAppSettings(), opts.model)
     await guardProvider(s)
     const res = await fetch(`${s.baseUrl}/chat/completions`, {
@@ -235,7 +235,9 @@ async function requestChatCompletion(opts: ChatCompletionOptions): Promise<{cont
     if (!res.ok) await failFromResponse(res, "chat completion", s.name)
     const data: any = await res.json()
     if (data?.error) throw createError({statusCode: 502, statusMessage: `${s.name}: ${data.error.message || "unknown error"}`})
-    return {content: data?.choices?.[0]?.message?.content ?? "", usage: mapUsage(data?.usage)}
+    // `length`: the output hit `maxTokens`, so the content is cut off
+    const truncated = data?.choices?.[0]?.finish_reason === "length"
+    return {content: data?.choices?.[0]?.message?.content ?? "", usage: mapUsage(data?.usage), ...(truncated ? {truncated} : {})}
 }
 
 /**

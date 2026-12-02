@@ -7,6 +7,7 @@ import {extractPdfText, pdfToMarkdown, visibleLength} from "./ingest/binary"
 import {officeToMarkdown} from "./ingest/office"
 import type {LlmMessage} from "./llm"
 import logger from "./logger"
+import {translateMessageForTarget} from "./translation"
 import {hasHiddenInstructions, scanUpload, stripInvisible, type UploadKind} from "./upload-scan"
 
 /** Text of a file shown to the AI. The security check reads exactly the same text. */
@@ -233,17 +234,16 @@ export async function escalateUploadLimit(project: Project, session: ChatSession
         return full
     }
     const last = await messages.findOne({sessionId: session._id, role: "user"}, {sort: {createdAt: -1}, projection: {content: 1}})
+    const existing = await questions.findOne({sessionId: session._id, reason: "upload_limit", status: "open"})
+    const notice = project.supportEmail
+        ? `I can read up to ${limit} file${limit === 1 ? "" : "s"} per conversation, so I've passed this one on to our team. A person will take over the chat shortly.`
+        : `I can read up to ${limit} file${limit === 1 ? "" : "s"} per conversation. I've noted this one for our team.`
+    // Translated before anything is posted, so a conversation ended meanwhile gets neither message
+    const translations = existing ? undefined : await translateMessageForTarget({project, sessionId: session._id, targetLanguage: session.visitorLanguage, content: notice})
     const userMessage = await post({role: "user", content: attachmentsText([attachment]), attachments: [attachment]})
     await uploads.updateOne({_id: upload._id}, {$set: {messageId: userMessage._id}})
-    const existing = await questions.findOne({sessionId: session._id, reason: "upload_limit", status: "open"})
     if (existing) return {messages: [userMessage], question: existing}
-    const reply = await post({
-        role: "assistant",
-        content: project.supportEmail
-            ? `I can read up to ${limit} file${limit === 1 ? "" : "s"} per conversation, so I've passed this one on to our team. A person will take over the chat shortly.`
-            : `I can read up to ${limit} file${limit === 1 ? "" : "s"} per conversation. I've noted this one for our team.`,
-        escalated: true
-    })
+    const reply = await post({role: "assistant", content: notice, ...(translations ? {translations} : {}), escalated: true})
     const question = await createQuestion({
         project,
         session,

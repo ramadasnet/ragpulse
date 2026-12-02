@@ -3,7 +3,8 @@ import {isValidLanguageCode, languageName} from "../../shared/utils/languages"
 import logger from "./logger"
 
 const TRANSLATE_TIMEOUT_MS = 30_000
-const TRANSLATE_MAX_TOKENS = 2000
+/** Smallest output budget; longer texts get one token per character */
+const TRANSLATE_MIN_TOKENS = 2000
 
 /**
  * Translates `text` into `targetLanguage` using the configured translation model (falling back to the project's
@@ -23,7 +24,7 @@ export async function translateText(params: {text: string; targetLanguage: strin
         const res = await chatCompletion({
             model,
             temperature: 0.1,
-            maxTokens: TRANSLATE_MAX_TOKENS,
+            maxTokens: Math.max(TRANSLATE_MIN_TOKENS, trimmed.length),
             noReasoning: true,
             signal: AbortSignal.timeout(TRANSLATE_TIMEOUT_MS),
             session: params.sessionId,
@@ -40,6 +41,11 @@ Rules:
                 {role: "user", content: trimmed}
             ]
         })
+        // A cut-off translation would hide the end of the message: show the original instead
+        if (res.truncated) {
+            logger.warn("Chat.translate", `Translation to ${params.targetLanguage} was cut off for ${params.sessionId || params.project._id}`)
+            return null
+        }
         const translated = res.content.trim()
         if (!translated || translated === trimmed) return null
         return translated

@@ -107,7 +107,7 @@
             "secretAccessKey": ""
         }
     },
-    // Cloudflare Email Service by default: set the pass (or the CLOUDFLARE_API_TOKEN environment variable) and the sender to send email
+    // Cloudflare Email Service by default: set the pass (or the CLOUDFLARE_API_TOKEN environment variable) to send email
     "smtp": {
         "host": "smtp.mx.cloudflare.net",
         "port": 465,
@@ -115,7 +115,7 @@
         "secure": "",
         "user": "api_token",
         "pass": "",
-        "from": ""
+        "from": "info@ragpulse.dev"
     },
     "oauth": {
         "google": {"clientId": "", "clientSecret": "", "redirectURL": ""},

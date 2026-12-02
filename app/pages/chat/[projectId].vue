@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import {MessageSquarePlus, RotateCcw, X} from "@lucide/vue"
+import {Languages, MessageSquarePlus, RotateCcw, X} from "@lucide/vue"
 import type {ChatTheme} from "#shared/types"
 import {DEFAULT_THEME} from "#shared/types"
+import {CHAT_LANGUAGES, languageLabel} from "#shared/utils/languages"
 import {isUploadNameAllowed, UPLOAD_MAX_PER_MESSAGE} from "#shared/utils/uploads"
 
 definePageMeta({layout: "blank"})
@@ -14,6 +15,7 @@ interface ChatConfig {
     icon?: string
     rateLimit: number
     hasSupport: boolean
+    autoTranslate?: boolean
     /** Present when visitors may upload files (unset extensions = any type that isn't blocked) */
     uploads?: {extensions?: string[]; maxBytes: number}
 }
@@ -29,6 +31,7 @@ interface PublicSession {
     /** The conversation ended: by the visitor, or `inactive` after a period without messages */
     endedAt?: string
     endReason?: "visitor" | "inactive"
+    visitorLanguage?: string
 }
 interface Stored {
     sessionId: string
@@ -84,6 +87,8 @@ const stored = ref<Stored | null>(null)
 const messages = ref<ChatUiMessage[]>([])
 const draft = ref("")
 const streaming = ref(false)
+const visitorLanguage = ref("")
+const languageSaving = ref(false)
 const banner = ref("")
 const limit = ref<{message: string; hasSupport: boolean; question?: string; sent?: boolean} | null>(null)
 const limitPending = ref(false)
@@ -304,6 +309,7 @@ watch(
 // ---------- Session ----------
 function applyServer(list: ChatUiMessage[], s: PublicSession) {
     session.value = s
+    visitorLanguage.value = s.visitorLanguage || ""
     if (stored.value && (s.visitorEmail || s.visitorName) && (stored.value.email !== s.visitorEmail || stored.value.name !== s.visitorName)) {
         stored.value = {...stored.value, name: s.visitorName || stored.value.name, email: s.visitorEmail || stored.value.email}
         writeStored(stored.value)
@@ -311,7 +317,13 @@ function applyServer(list: ChatUiMessage[], s: PublicSession) {
     if (
         !streaming.value &&
         (list.length !== messages.value.length ||
-            list.some((m, i) => m._id !== messages.value[i]?._id || m.supportName !== messages.value[i]?.supportName || m.attachments?.some((a, j) => a.discarded !== messages.value[i]?.attachments?.[j]?.discarded)))
+            list.some(
+                (m, i) =>
+                    m._id !== messages.value[i]?._id ||
+                    m.supportName !== messages.value[i]?.supportName ||
+                    m.translation !== messages.value[i]?.translation ||
+                    m.attachments?.some((a, j) => a.discarded !== messages.value[i]?.attachments?.[j]?.discarded)
+            ))
     ) {
         messages.value = list
     }
@@ -383,7 +395,7 @@ async function ensureSession(): Promise<Stored | null> {
         try {
             const res = await $fetch<{sessionId: string; token: string; session: PublicSession}>(`${api}/sessions`, {
                 method: "POST",
-                body: {name: stored.value?.name || "", email: stored.value?.email || "", parentOrigin: parentOrigin() || undefined}
+                body: {name: stored.value?.name || "", email: stored.value?.email || "", parentOrigin: parentOrigin() || undefined, visitorLanguage: visitorLanguage.value || undefined}
             })
             // A reset while this request was pending invalidates it: it must not write credentials of the old conversation
             if (version !== conversationVersion) return null
@@ -430,7 +442,31 @@ function resetConversation() {
     chips.value = []
     uploadError.value = ""
     draft.value = ""
+    visitorLanguage.value = ""
     phase.value = "chat"
+}
+
+async function onLanguageChange(e: Event) {
+    const next = (e.target as HTMLSelectElement).value
+    const prev = visitorLanguage.value
+    visitorLanguage.value = next
+    const st = stored.value
+    if (!st?.token || preview) return
+    languageSaving.value = true
+    try {
+        const res = await $fetch<{session: PublicSession}>(`${api}/sessions/${st.sessionId}`, {
+            method: "PATCH",
+            headers: {"x-session-token": st.token},
+            body: {visitorLanguage: next}
+        })
+        session.value = res.session
+        visitorLanguage.value = res.session.visitorLanguage || ""
+    } catch (err) {
+        visitorLanguage.value = prev
+        showBanner(errorText(err))
+    } finally {
+        languageSaving.value = false
+    }
 }
 
 function newConversation() {
@@ -776,6 +812,18 @@ onBeforeUnmount(() => {
                 <p class="rp-name">{{ botName }}</p>
                 <p class="rp-sub"><span class="rp-pulse" aria-hidden="true" />{{ humanHandling ? "human" : "agent" }}</p>
             </div>
+            <label
+                v-if="config?.autoTranslate && phase === 'chat' && !ended"
+                class="rp-lang"
+                :class="{'rp-lang-on': !!visitorLanguage}"
+                :title="visitorLanguage ? `Auto-translating incoming messages to ${languageLabel(visitorLanguage)}` : 'Auto-translate incoming messages'"
+            >
+                <Languages :size="15" aria-hidden="true" />
+                <select :value="visitorLanguage" aria-label="Auto-translate incoming messages" :disabled="languageSaving" @change="onLanguageChange">
+                    <option value="">Off</option>
+                    <option v-for="l in CHAT_LANGUAGES" :key="l.code" :value="l.code">{{ languageLabel(l.code) }}</option>
+                </select>
+            </label>
             <button v-if="phase === 'chat' && !preview" class="rp-icon" type="button" title="New conversation" aria-label="New conversation" :disabled="streaming" @click="askNewConversation">
                 <RotateCcw :size="17" />
             </button>
@@ -1080,6 +1128,39 @@ onBeforeUnmount(() => {
     background: linear-gradient(135deg, var(--c-accent), var(--c-accent2));
     color: var(--c-accent-ink);
     box-shadow: 0 6px 18px -6px var(--c-accent);
+}
+.rp-lang {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 8px;
+    height: 32px;
+    border-radius: var(--c-r-icon);
+    border: 1px solid var(--c-border);
+    background: var(--c-bg);
+    color: var(--c-muted);
+    font-size: 12px;
+    flex-shrink: 0;
+}
+.rp-lang-on {
+    border-color: var(--c-accent);
+    color: var(--c-text);
+}
+.rp-lang select {
+    max-width: 112px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    outline: none;
+}
+.rp-lang select option {
+    background: var(--c-surface);
+    color: var(--c-text);
+}
+.rp-lang:focus-within {
+    box-shadow: var(--c-ring);
 }
 .rp-avatar-icon {
     background: #fff;

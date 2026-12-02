@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import {AlertTriangle, ArrowLeft, Bot, Check, CircleCheck, FileText, Headset, LogOut, Paperclip, Send, ShieldAlert, UserRound} from "@lucide/vue"
+import {AlertTriangle, ArrowLeft, Bot, Check, CircleCheck, FileText, Headset, Languages, LogOut, Paperclip, Send, ShieldAlert, UserRound} from "@lucide/vue"
 import type {ChatMessage, ChatSession, MessageAttachment, Question} from "#shared/types"
 import {UPLOAD_THREAT_LABELS} from "#shared/types"
+import {CHAT_LANGUAGES, languageLabel, languageName} from "#shared/utils/languages"
 import {attachmentsText, uploadPreviewType} from "#shared/utils/uploads"
 
 interface Detail {
@@ -11,6 +12,7 @@ interface Detail {
     canGiveBack: boolean
     /** Ids of uploads whose files were discarded: they can no longer be downloaded */
     discardedUploads: string[]
+    autoTranslate: boolean
 }
 
 const route = useRoute()
@@ -33,7 +35,31 @@ useHead({title: () => `${data.value?.session.visitorName || "Conversation"} · R
 const reply = ref("")
 const {run, pending} = useAction()
 const {run: runGiveBack, pending: giveBackPending} = useAction()
+const {run: runLang, pending: langPending} = useAction()
 const thread = ref<HTMLElement>()
+/** Message ids whose original text is shown instead of the active admin translation */
+const originalShown = ref<Record<string, boolean>>({})
+
+const adminLanguageOptions = [{value: "", label: "Off"}, ...CHAT_LANGUAGES.map((l) => ({value: l.code, label: languageLabel(l.code)}))]
+
+function messageTranslation(m: ChatMessage): string | undefined {
+    const lang = data.value?.session.adminLanguage
+    if (!data.value?.autoTranslate || !lang || m.role !== "user") return undefined
+    return m.translations?.[lang]
+}
+
+function toggleOriginal(id: string) {
+    originalShown.value = {...originalShown.value, [id]: !originalShown.value[id]}
+}
+
+async function onAdminLanguageChange(value: string | number | null | undefined) {
+    const adminLanguage = String(value ?? "")
+    const res = await runLang(
+        () => $fetch<{session: Detail["session"]}>(`/api/projects/${projectId.value}/sessions/${sid.value}`, {method: "PATCH", body: {adminLanguage}}),
+        adminLanguage ? `Auto-translating incoming messages to ${languageName(adminLanguage)}` : "Auto-translation turned off for this conversation"
+    )
+    if (res && data.value) data.value.session = res.session
+}
 
 /**
  * Ends the human takeover: the assistant answers the visitor again. An ended conversation is only marked as finished.
@@ -260,8 +286,11 @@ function dayLabel(i: number): string | null {
                                     <span v-if="m.latencyMs" :title="m.model">· {{ (m.latencyMs / 1000).toFixed(1) }}s</span>
                                 </div>
                                 <div v-if="m.role !== 'user' || visibleText(m)" class="bubble">
-                                    <p v-if="m.role === 'user'" class="pre-wrap">{{ visibleText(m) }}</p>
+                                    <p v-if="m.role === 'user'" class="pre-wrap">{{ !originalShown[m._id] && messageTranslation(m) ? messageTranslation(m) : visibleText(m) }}</p>
                                     <AdminMarkdownContent v-else :content="m.content" />
+                                    <button v-if="messageTranslation(m)" type="button" class="tr-toggle tiny dim" @click="toggleOriginal(m._id)">
+                                        <Languages :size="11" /> {{ originalShown[m._id] ? "Show translation" : `Translated to ${languageName(data.session.adminLanguage)} · Show original` }}
+                                    </button>
                                 </div>
                                 <div v-if="m.sources?.length" class="chips">
                                     <component :is="s.url ? 'a' : 'span'" v-for="(s, si) in m.sources" :key="si" class="chip" :href="s.url" target="_blank" rel="noopener" :title="s.url || s.title">
@@ -347,6 +376,10 @@ function dayLabel(i: number): string | null {
                             <dd>
                                 {{ data.session.messageCount }} <span class="dim">({{ data.session.userMessageCount }} from visitor)</span>
                             </dd>
+                            <template v-if="data.session.visitorLanguage"
+                                ><dt>Visitor language</dt>
+                                <dd>{{ languageLabel(data.session.visitorLanguage) }}</dd></template
+                            >
                             <template v-if="data.session.limitReached"
                                 ><dt>Limit</dt>
                                 <dd><UiBadge tone="danger">Message limit reached</UiBadge></dd></template
@@ -368,6 +401,10 @@ function dayLabel(i: number): string | null {
                             <dt>User agent</dt>
                             <dd class="tiny muted break">{{ data.session.userAgent || "—" }}</dd>
                         </dl>
+                    </UiCard>
+
+                    <UiCard v-if="data.autoTranslate" title="Auto-translation" description="Translates new incoming visitor messages into your chosen language.">
+                        <UiSelect :model-value="data.session.adminLanguage || ''" label="Translate incoming to" :options="adminLanguageOptions" :disabled="langPending || !!data.session.endedAt" @update:model-value="onAdminLanguageChange" />
                     </UiCard>
 
                     <UiCard title="Questions" :description="data.questions.length ? 'Escalated from this conversation' : undefined">
@@ -569,6 +606,20 @@ button.chip:hover {
     align-items: center;
     gap: 5px;
     color: var(--warning);
+}
+.tr-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+}
+.tr-toggle:hover {
+    color: var(--text);
+    text-decoration: underline;
 }
 .handoff {
     display: flex;

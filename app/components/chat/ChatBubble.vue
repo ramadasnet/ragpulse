@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import {CircleAlert, File as FileIcon, Headset} from "@lucide/vue"
+import {CircleAlert, File as FileIcon, Headset, Languages} from "@lucide/vue"
 import {DEFAULT_SUPPORT_DISPLAY_NAME} from "#shared/types"
 import {attachmentsText, uploadPreviewType} from "#shared/utils/uploads"
 
 const props = defineProps<{message: ChatUiMessage; botInitial: string; botIcon?: string; grouped?: boolean}>()
 const emit = defineEmits<{preview: [file: NonNullable<ChatUiMessage["attachments"]>[number]]}>()
 
+const showOriginal = ref(false)
+const displayContent = computed(() => (!showOriginal.value && props.message.translation ? props.message.translation : props.message.content))
 // File-only messages carry the file names as their content: the chips below already show them
 const userText = computed(() => (props.message.attachments?.length && props.message.content === attachmentsText(props.message.attachments) ? "" : props.message.content))
 const typing = computed(() => props.message.streaming && !props.message.content)
@@ -29,7 +31,11 @@ const linkSources = computed(() => (props.message.sources || []).filter((s) => s
                 <span v-if="typing" class="typing" role="status" aria-label="Assistant is typing"><i /><i /><i /></span>
                 <p v-else-if="message.error" class="err"><CircleAlert :size="15" /> {{ message.error }}</p>
                 <p v-else-if="message.role === 'user'" v-show="userText" class="plain">{{ userText }}</p>
-                <ChatMarkdown v-else :content="message.content" :streaming="message.streaming" />
+                <ChatMarkdown v-else :content="displayContent" :streaming="message.streaming" />
+                <button v-if="message.translation && !message.streaming && !message.error" type="button" class="tr-toggle" @click="showOriginal = !showOriginal">
+                    <Languages :size="11" aria-hidden="true" />
+                    {{ showOriginal ? "Show translation" : "Translated · Show original" }}
+                </button>
                 <span v-if="message.role === 'user' && message.attachments?.length" class="attachments">
                     <component
                         :is="!a.discarded && uploadPreviewType(a.name) ? 'button' : 'span'"
@@ -131,6 +137,23 @@ const linkSources = computed(() => (props.message.sources || []).filter((s) => s
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     margin: 0;
+}
+.tr-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--c-muted);
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+}
+.tr-toggle:hover {
+    color: var(--c-text);
+    text-decoration: underline;
 }
 .attachments {
     display: flex;

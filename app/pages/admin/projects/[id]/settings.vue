@@ -29,6 +29,7 @@ interface Form {
     temperature: number
     systemInstructions: string
     showCodeSources: boolean
+    autoTranslate: boolean
     rateLimit: number
     supportEmail: string
     supportDisplayName: NonNullable<Project["supportDisplayName"]>
@@ -48,6 +49,7 @@ function toForm(p: Project): Form {
         temperature: p.temperature,
         systemInstructions: p.systemInstructions,
         showCodeSources: p.showCodeSources,
+        autoTranslate: !!p.autoTranslate,
         rateLimit: p.rateLimit,
         supportEmail: p.supportEmail || "",
         supportDisplayName: {useAdminName: p.supportDisplayName?.useAdminName ?? false, customName: p.supportDisplayName?.customName || DEFAULT_SUPPORT_DISPLAY_NAME},
@@ -175,6 +177,7 @@ async function save() {
                     temperature: Math.round(Number(f.temperature) * 100) / 100,
                     systemInstructions: f.systemInstructions,
                     showCodeSources: f.showCodeSources,
+                    autoTranslate: f.autoTranslate,
                     rateLimit: Number(f.rateLimit),
                     supportEmail: f.supportEmail.trim(),
                     supportDisplayName: f.supportDisplayName,
@@ -388,6 +391,8 @@ async function deleteProject() {
                         label="Show source code references"
                         description="Lists the source code used for an answer below it. When off, only the code list is hidden: references stay listed, and answers can still link to code if the visitor asks about it."
                     />
+
+                    <UiToggle v-model="form.autoTranslate" label="Auto-translate messages" description="Allows visitors and admins to activate AI auto-translation to a chosen language per chat session." />
                 </div>
             </UiCard>
 

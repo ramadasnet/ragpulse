@@ -18,7 +18,7 @@ WORKDIR /app
 ENV NODE_ENV=production PORT=3000 HOST=0.0.0.0
 EXPOSE 3000
 # Loads the settings (settings.json production defaults, Infisical when RAG_INFISICAL_CLIENT_ID is set, RAG_ variables) before the server reads its configuration
-COPY --from=source /app/preload.js /app/settings.json ./
+COPY --from=source /app/preload.js /app/settings*.json ./
 CMD ["bun", "--preload", "./preload.js", ".output/server/index.mjs"]
 
 FROM runtime AS chat

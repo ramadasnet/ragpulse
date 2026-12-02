@@ -74,7 +74,7 @@ const checks = computed(() => {
             label: "SMTP email",
             ok: c.smtp,
             level: c.smtp ? "ok" : "warn",
-            hint: c.smtp ? "Escalations, replies and invites are emailed." : "Set RAG_smtp_pass or CLOUDFLARE_API_TOKEN (Cloudflare API token) and RAG_smtp_from to email support, visitors and invitees."
+            hint: c.smtp ? "Escalations, replies and invites are emailed." : "Set RAG_smtp_pass (or CLOUDFLARE_API_TOKEN, only for the default Cloudflare SMTP server) and RAG_smtp_from to email support, visitors and invitees."
         },
         {label: "Google sign-in", ok: c.google, level: c.google ? "ok" : oauthAny ? "warn" : "err", hint: c.google ? "Configured." : "Set RAG_oauth_google_clientId / RAG_oauth_google_clientSecret."},
         {label: "Microsoft sign-in", ok: c.microsoft, level: c.microsoft ? "ok" : oauthAny ? "warn" : "err", hint: c.microsoft ? "Configured." : "Set RAG_oauth_microsoft_clientId / RAG_oauth_microsoft_clientSecret."},

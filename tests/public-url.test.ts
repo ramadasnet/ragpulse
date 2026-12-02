@@ -3,10 +3,10 @@ import {assertPublicHost, publicUrlIssue, safeFetch} from "../server/utils/publi
 
 // Other test files allow private URLs for their local Bun.serve fixtures: force the strict mode here
 beforeEach(() => {
-    delete process.env.NUXT_ALLOW_PRIVATE_URLS
+    delete process.env.NUXT_NETWORK_ALLOW_PRIVATE_URLS
 })
 afterEach(() => {
-    process.env.NUXT_ALLOW_PRIVATE_URLS = "true"
+    process.env.NUXT_NETWORK_ALLOW_PRIVATE_URLS = "true"
 })
 
 describe("publicUrlIssue", () => {
@@ -48,8 +48,8 @@ describe("publicUrlIssue", () => {
         expect(publicUrlIssue("ftp://127.0.0.1/")).toBeNull()
     })
 
-    test("NUXT_ALLOW_PRIVATE_URLS disables all checks", () => {
-        process.env.NUXT_ALLOW_PRIVATE_URLS = "true"
+    test("NUXT_NETWORK_ALLOW_PRIVATE_URLS disables all checks", () => {
+        process.env.NUXT_NETWORK_ALLOW_PRIVATE_URLS = "true"
         expect(publicUrlIssue("http://127.0.0.1/")).toBeNull()
         expect(publicUrlIssue("http://localhost/")).toBeNull()
     })
@@ -76,7 +76,7 @@ describe("safeFetch", () => {
     })
 
     test("follows redirects manually and reports the final URL", async () => {
-        process.env.NUXT_ALLOW_PRIVATE_URLS = "true"
+        process.env.NUXT_NETWORK_ALLOW_PRIVATE_URLS = "true"
         const server = Bun.serve({
             port: 0,
             fetch(req) {

@@ -1,74 +1,101 @@
 // Production defaults, loaded by SetMeUp at startup (server/utils/startup-settings.ts), followed by settings.<APP_ENV or NODE_ENV>.json
 // (settings.development.json when neither is set) for environment specific values. Credentials are never stored here.
 // Override them with Infisical secrets or RAG_ prefixed environment variables, one underscore per level:
-// mongodbUri = RAG_mongodbUri, smtp.pass = RAG_smtp_pass, public.adminUrl = RAG_public_adminUrl.
+// mongodb.uri = RAG_mongodb_uri, smtp.pass = RAG_smtp_pass, public.adminUrl = RAG_public_adminUrl.
 {
     // Seals the admin session cookie and hashes visitor IPs: 32+ random characters (openssl rand -base64 32)
     "appSecret": "",
-    // Comma separated list of emails that are auto-provisioned as admins on first login
-    "adminEmails": "",
-    // MongoDB connection string (required, usually with credentials)
-    "mongodbUri": "",
+    "admin": {
+        // Comma separated list of emails that are auto-provisioned as admins on first login
+        "emails": ""
+    },
+    "dev": {
+        // Enables /auth/dev?email=... (only works in development builds)
+        "login": false
+    },
+    "mongodb": {
+        // MongoDB connection string (required, usually with credentials)
+        "uri": ""
+    },
     // AI provider API keys: a provider with a key is enabled (keys saved on Global Settings → AI Providers override these)
-    "anthropicApiKey": "",
-    "geminiApiKey": "",
-    "mistralApiKey": "",
-    "openaiApiKey": "",
-    "opencodeApiKey": "",
-    "opencodeGoApiKey": "",
-    "openrouterApiKey": "",
-    "openrouterBaseUrl": "https://openrouter.ai/api/v1",
-    "xaiApiKey": "",
-    // Custom OpenAI-compatible provider, enabled by its base URL. With customAiProvider, model ids without a provider prefix belong to it instead of OpenRouter.
-    "customAiProvider": false,
-    "aiProviderBaseUrl": "",
-    "aiProviderApiKey": "",
-    // Defaults: the embedding model can be changed on the Settings page (stored chunks are then re-embedded)
-    "embeddingModel": "openai/text-embedding-3-small",
-    "embeddingDimensions": 1536,
-    // Default chat model of projects without their own (can be changed on the Settings page)
-    "defaultChatModel": "openrouter/free",
-    // Chat model tried when the model of a request fails (empty = no fallback; can be changed on the Settings page)
-    "fallbackModel": "",
-    // Small, cheap model for yes / no decisions such as tagging escalated questions as user specific (empty = the project's model; can be changed on the Settings page)
-    "decisionModel": "openai/gpt-6-luna",
-    // Vision model for images and scanned PDFs (empty disables them; PDFs with text are always read locally)
-    "visionModel": "openrouter/free",
-    // Max images / scanned PDFs sent to the vision model per source sync, the rest continues on the next sync
-    "visionMaxPerSync": 100,
-    // Model that summarizes source code of git repositories (empty disables summaries; can be changed on the Settings page)
-    "codeSummaryModel": "openrouter/free",
-    // Max new code files summarized per source sync, the rest continues on the next sync (within an hour)
-    "codeSummaryMaxPerSync": 500,
-    // Website crawler User-Agent (empty = RAGPulseBot/1.0 (+chat URL)) and minimum delay between requests to one site
-    "crawlerUserAgent": "",
-    "crawlerRequestIntervalMs": 500,
-    // Allow source, branding, AI-provider and webhook URLs at private or internal addresses (intranet installs, local inference)
-    "allowPrivateUrls": false,
-    // Google Drive sources: service account JSON key (single-line JSON or base64); folders are shared with its client_email
-    "googleServiceAccountKey": "",
-    // Enables /auth/dev?email=... (only works in development builds)
-    "devLogin": false,
-    // Seconds between scheduler ticks checking for sources due for a refresh
-    "syncTickSeconds": 60,
-    // Days without activity after which the scheduler deletes chat sessions with their messages and questions (0 keeps them forever)
-    "chatSessionRetentionDays": 180,
-    // Days sync runs are kept in each source's history, can be changed on the Settings page
-    "syncHistoryDays": 30,
-    // Minutes to wait before emailing an answer to a visitor who is not in the chat, can be changed on the Settings page
-    "answerEmailDelayMinutes": 10,
-    // Minutes an escalated chat waits for a human to take over before telling the visitor the answer comes by email, can be changed on the Settings page
-    "humanTakeoverWaitMinutes": 5,
+    "anthropic": {"apiKey": ""},
+    "gemini": {"apiKey": ""},
+    "mistral": {"apiKey": ""},
+    "openai": {"apiKey": ""},
+    "opencode": {"apiKey": ""},
+    "opencodeGo": {"apiKey": ""},
+    "openrouter": {"apiKey": "", "baseUrl": "https://openrouter.ai/api/v1"},
+    "xai": {"apiKey": ""},
+    "ai": {
+        // Custom OpenAI-compatible provider, enabled by its base URL. With default, model ids without a provider prefix belong to it instead of OpenRouter.
+        "provider": {
+            "baseUrl": "",
+            "apiKey": "",
+            "default": false
+        },
+        // Small, cheap model for yes / no decisions such as tagging escalated questions as user specific (empty = the project's model; can be changed on the Settings page)
+        "decisionModel": "openai/gpt-6-luna"
+    },
+    "chat": {
+        // Default chat model of projects without their own (can be changed on the Settings page)
+        "defaultModel": "openrouter/free",
+        // Chat model tried when the model of a request fails (empty = no fallback; can be changed on the Settings page)
+        "fallbackModel": "",
+        // Days without activity after which the scheduler deletes chat sessions with their messages and questions (0 keeps them forever)
+        "sessionRetentionDays": 180,
+        // Minutes to wait before emailing an answer to a visitor who is not in the chat, can be changed on the Settings page
+        "answerEmailDelayMinutes": 10,
+        // Minutes an escalated chat waits for a human to take over before telling the visitor the answer comes by email, can be changed on the Settings page
+        "humanTakeoverWaitMinutes": 5
+    },
+    // Default embedding model, can be changed on the Settings page (stored chunks are then re-embedded)
+    "embedding": {
+        "model": "openai/text-embedding-3-small",
+        "dimensions": 1536
+    },
+    "vision": {
+        // Vision model for images and scanned PDFs (empty disables them; PDFs with text are always read locally)
+        "model": "openrouter/free",
+        // Max images / scanned PDFs sent to the vision model per source sync, the rest continues on the next sync
+        "maxPerSync": 100
+    },
+    "codeSummary": {
+        // Model that summarizes source code of git repositories (empty disables summaries; can be changed on the Settings page)
+        "model": "openrouter/free",
+        // Max new code files summarized per source sync, the rest continues on the next sync (within an hour)
+        "maxPerSync": 500
+    },
+    "crawler": {
+        // Website crawler User-Agent (empty = RAGPulseBot/1.0 (+chat URL)) and minimum delay between requests to one site
+        "userAgent": "",
+        "requestIntervalMs": 500
+    },
+    "network": {
+        // Allow source, branding, AI-provider and webhook URLs at private or internal addresses (intranet installs, local inference)
+        "allowPrivateUrls": false
+    },
+    "googleDrive": {
+        // Service account JSON key for Google Drive sources (single-line JSON or base64); folders are shared with its client_email
+        "serviceAccountKey": ""
+    },
+    "sync": {
+        // Seconds between scheduler ticks checking for sources due for a refresh
+        "tickSeconds": 60,
+        // Days sync runs are kept in each source's history, can be changed on the Settings page
+        "historyDays": 30
+    },
     // Visitor uploads: temp folder (empty = a folder in the system's temp directory) and the Cloudflare R2 bucket used instead
     // when it is complete (can be changed on the Settings page)
     "uploads": {
         "dir": "",
         // Model that checks uploads for instructions to an AI, ideally one that reads images (empty = the decision model; can be changed on the Settings page)
         "checkModel": "openai/gpt-6-luna",
-        "r2Endpoint": "",
-        "r2Bucket": "",
-        "r2AccessKeyId": "",
-        "r2SecretAccessKey": ""
+        "r2": {
+            "endpoint": "",
+            "bucket": "",
+            "accessKeyId": "",
+            "secretAccessKey": ""
+        }
     },
     // Cloudflare Email Service by default: set the pass (or the CLOUDFLARE_API_TOKEN environment variable) and the sender to send email
     "smtp": {

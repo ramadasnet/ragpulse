@@ -51,7 +51,7 @@ Reply with strict JSON only, no markdown fences: {"imageVisible": true, "manipul
 /** Text of a scanned PDF or image from the vision model (the project's model when that fails). Never cached: it is discarded with the file. */
 async function describeFile(project: Project, session: ChatSession, mime: string, bytes: Uint8Array): Promise<string> {
     const chatModel = await projectModel(project)
-    const model = String(useRuntimeConfig().visionModel || "").trim() || chatModel
+    const model = String(useRuntimeConfig().vision.model || "").trim() || chatModel
     const data = `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`
     const ask = (id: string) =>
         chatCompletion({
@@ -277,7 +277,7 @@ async function emailAdmins(project: Project, session: ChatSession, threat: Uploa
     try {
         const {users} = await useCollections()
         const admins = (await users.find({role: "admin", disabled: {$ne: true}}, {projection: {email: 1}}).toArray()).map((u) => u.email)
-        const fallback = String(useRuntimeConfig().adminEmails || "")
+        const fallback = String(useRuntimeConfig().admin.emails || "")
             .split(",")
             .map((e) => e.trim())
             .filter(Boolean)

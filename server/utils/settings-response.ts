@@ -24,7 +24,7 @@ export async function settingsResponse(): Promise<SettingsResponse> {
                 {
                     hasApiKey: !!aiProviders[p.id].apiKey,
                     saved: !!savedApiKey(doc, p.id) || (p.id === "custom" && !!doc?.aiProviderBaseUrl),
-                    envApiKey: !!(config as Record<string, unknown>)[p.configKey],
+                    envApiKey: !!configApiKey(config, p.id),
                     verified: providerVerified(s, p.id)
                 }
             ])

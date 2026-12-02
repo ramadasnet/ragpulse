@@ -78,7 +78,7 @@ const checks = computed(() => {
         },
         {label: "Google sign-in", ok: c.google, level: c.google ? "ok" : oauthAny ? "warn" : "err", hint: c.google ? "Configured." : "Set RAG_oauth_google_clientId / RAG_oauth_google_clientSecret."},
         {label: "Microsoft sign-in", ok: c.microsoft, level: c.microsoft ? "ok" : oauthAny ? "warn" : "err", hint: c.microsoft ? "Configured." : "Set RAG_oauth_microsoft_clientId / RAG_oauth_microsoft_clientSecret."},
-        {label: "Google Drive", ok: !!c.googleDrive, level: c.googleDrive ? "ok" : "warn", hint: c.googleDrive ? `Share folders with ${c.googleDrive} (Viewer) to index them.` : "Set RAG_googleServiceAccountKey to index Google Drive folders."},
+        {label: "Google Drive", ok: !!c.googleDrive, level: c.googleDrive ? "ok" : "warn", hint: c.googleDrive ? `Share folders with ${c.googleDrive} (Viewer) to index them.` : "Set RAG_googleDrive_serviceAccountKey to index Google Drive folders."},
         {label: "Admin URL", ok: !!c.adminUrl, level: c.adminUrl ? "ok" : "warn", hint: c.adminUrl || "Set RAG_public_adminUrl so links in emails and the MCP endpoint are absolute."},
         {label: "Chat URL", ok: !!c.chatUrl, level: c.chatUrl ? "ok" : "warn", hint: c.chatUrl || "Set RAG_public_chatUrl so embed snippets and chat links point to the chat instance."}
     ]

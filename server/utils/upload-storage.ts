@@ -16,7 +16,7 @@ const TEMP_FILE_RE = /^([0-9A-Za-z]{16})\.upload$/
 function uploadsDir(): string {
     const config = useRuntimeConfig()
     const custom = String(config.uploads?.dir || "").trim()
-    return join(custom || tmpdir(), `ragpulse-uploads-${createHash("sha256").update(String(config.mongodbUri)).digest("hex").slice(0, 12)}`)
+    return join(custom || tmpdir(), `ragpulse-uploads-${createHash("sha256").update(String(config.mongodb.uri)).digest("hex").slice(0, 12)}`)
 }
 
 function tempPath(id: string): string {

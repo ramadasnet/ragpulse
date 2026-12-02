@@ -40,7 +40,7 @@ describe("startup settings", () => {
     })
 
     test("loads settings.json and RAG_ variables, replacing NUXT_ variables", async () => {
-        Object.assign(process.env, {RAG_smtp_pass: "token", RAG_public_adminUrl: "https://admin.example.com", RAG_syncTickSeconds: "30", RAG_mongodbUri: "", NUXT_SMTP_PASS: "old"})
+        Object.assign(process.env, {RAG_smtp_pass: "token", RAG_public_adminUrl: "https://admin.example.com", RAG_sync_tickSeconds: "30", RAG_mongodb_uri: "", NUXT_SMTP_PASS: "old"})
 
         await loadStartupSettings(root)
 
@@ -76,16 +76,16 @@ describe("startup settings", () => {
             Response.json({
                 secrets: [
                     secret("RAG_appSecret", "vault-secret"),
-                    secret("RAG_mongodbUri", "mongodb://infisical"),
+                    secret("RAG_mongodb_uri", "mongodb://infisical"),
                     secret("RAG_smtp_pass", "vault-token"),
                     secret("RAG_INFISICAL_CLIENT_SECRET", "ignored"),
                     secret("CLOUDFLARE_API_TOKEN", "cf-token"),
                     secret("OTHER_APP_secret", "ignored")
                 ],
-                imports: [{secrets: [secret("RAG_appSecret", "imported"), secret("RAG_openrouterApiKey", "imported")]}]
+                imports: [{secrets: [secret("RAG_appSecret", "imported"), secret("RAG_openrouter_apiKey", "imported")]}]
             })
         )
-        Object.assign(process.env, infisical, {RAG_INFISICAL_ENVIRONMENT: "staging", RAG_mongodbUri: "mongodb://local", RAG_smtp_pass: ""})
+        Object.assign(process.env, infisical, {RAG_INFISICAL_ENVIRONMENT: "staging", RAG_mongodb_uri: "mongodb://local", RAG_smtp_pass: ""})
 
         await loadStartupSettings(root)
 

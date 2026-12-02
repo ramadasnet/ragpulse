@@ -53,11 +53,10 @@ export async function loadStartupSettings(dir = process.cwd()): Promise<void> {
         if (key.startsWith(infisicalPrefix)) delete env[key]
     }
     if (connection) {
-        // SetMeUp nests the secret keys by underscore: RAG_smtp_pass is vault.RAG.smtp.pass
-        const vault = (await setmeup.newInstance().loadFromInfisical(connection)) ?? {}
-        const {infisical, ...settings} = vault.RAG ?? {}
-        instance.loadJson(settings)
-        const cloudflareToken = vault.CLOUDFLARE?.API?.TOKEN
+        // Secret keys have no prefix and SetMeUp nests them by underscore: smtp_pass is vault.smtp.pass
+        const {infisical, CLOUDFLARE, ...vault} = (await setmeup.newInstance().loadFromInfisical(connection)) ?? {}
+        instance.loadJson(Object.fromEntries(Object.entries(vault).filter(([key]) => key in instance.settings)))
+        const cloudflareToken = CLOUDFLARE?.API?.TOKEN
         if (cloudflareToken && !env.CLOUDFLARE_API_TOKEN) env.CLOUDFLARE_API_TOKEN = String(cloudflareToken)
         instance.loadFromEnv(envPrefix)
     }

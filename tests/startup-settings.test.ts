@@ -75,14 +75,15 @@ describe("startup settings", () => {
         fetchSpy.mockResolvedValueOnce(
             Response.json({
                 secrets: [
-                    secret("RAG_appSecret", "vault-secret"),
-                    secret("RAG_mongodb_uri", "mongodb://infisical"),
-                    secret("RAG_smtp_pass", "vault-token"),
-                    secret("RAG_infisical_clientSecret", "ignored"),
+                    secret("appSecret", "vault-secret"),
+                    secret("mongodb_uri", "mongodb://infisical"),
+                    secret("smtp_pass", "vault-token"),
+                    secret("infisical_clientSecret", "ignored"),
                     secret("CLOUDFLARE_API_TOKEN", "cf-token"),
+                    secret("RAG_appSecret", "ignored"),
                     secret("OTHER_APP_secret", "ignored")
                 ],
-                imports: [{secrets: [secret("RAG_appSecret", "imported"), secret("RAG_openrouter_apiKey", "imported")]}]
+                imports: [{secrets: [secret("appSecret", "imported"), secret("openrouter_apiKey", "imported")]}]
             })
         )
         Object.assign(process.env, infisical, {RAG_infisical_environment: "staging", RAG_mongodb_uri: "mongodb://local", RAG_smtp_pass: ""})

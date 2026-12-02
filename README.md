@@ -181,21 +181,21 @@ Without a sender, or without a password on Cloudflare, email is disabled and **S
 ### Secrets from Infisical
 
 Instead of putting every secret in `.env`, both apps can load them from Infisical when they start. Create a machine identity
-with Universal Auth and read access to the project environment, then set only `RAG_INFISICAL_CLIENT_ID`,
-`RAG_INFISICAL_CLIENT_SECRET` and `RAG_INFISICAL_PROJECT_ID` (plus `RAG_INFISICAL_ENVIRONMENT` if it is not
+with Universal Auth and read access to the project environment, then set only `RAG_infisical_clientId`,
+`RAG_infisical_clientSecret` and `RAG_infisical_projectId` (plus `RAG_infisical_environment` if it is not
 `prod`) in the environment. Store the settings in Infisical with the same names as the environment variables (`RAG_appSecret`, `RAG_mongodb_uri`, `RAG_smtp_pass`, ...), and `CLOUDFLARE_API_TOKEN` if email uses it; other secrets are ignored.
 
-| Variable                      | Description                                                                              | Default when unset                             |
-| ----------------------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `RAG_INFISICAL_CLIENT_ID`     | Infisical Universal Auth client ID; when set, startup loads the settings from Infisical. | Unset; Infisical is not used                   |
-| `RAG_INFISICAL_CLIENT_SECRET` | Infisical Universal Auth client secret.                                                  | Unset; required with `RAG_INFISICAL_CLIENT_ID` |
-| `RAG_INFISICAL_PROJECT_ID`    | Infisical project ID.                                                                    | Unset; required with `RAG_INFISICAL_CLIENT_ID` |
-| `RAG_INFISICAL_ENVIRONMENT`   | Infisical environment slug.                                                              | `prod`                                         |
-| `RAG_INFISICAL_SECRET_PATH`   | Infisical folder path that holds the secrets.                                            | `/`                                            |
-| `RAG_INFISICAL_SITE_URL`      | Infisical instance URL, for the EU cloud or a self-hosted instance.                      | `https://app.infisical.com`                    |
+| Variable                     | Description                                                                              | Default when unset                            |
+| ---------------------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `RAG_infisical_clientId`     | Infisical Universal Auth client ID; when set, startup loads the settings from Infisical. | Unset; Infisical is not used                  |
+| `RAG_infisical_clientSecret` | Infisical Universal Auth client secret.                                                  | Unset; required with `RAG_infisical_clientId` |
+| `RAG_infisical_projectId`    | Infisical project ID.                                                                    | Unset; required with `RAG_infisical_clientId` |
+| `RAG_infisical_environment`  | Infisical environment slug.                                                              | `prod`                                        |
+| `RAG_infisical_secretPath`   | Infisical folder path that holds the secrets.                                            | `/`                                           |
+| `RAG_infisical_siteUrl`      | Infisical instance URL, for the EU cloud or a self-hosted instance.                      | `https://app.infisical.com`                   |
 
 `bun run dev`, `bun run start`, `bun run build:landing` and the Docker images preload `server/preload.ts` before the runtime
-config is read, so the landing build also loads Infisical when `RAG_INFISICAL_CLIENT_ID` is set (for its `public` settings). The admin
+config is read, so the landing build also loads Infisical when `RAG_infisical_clientId` is set (for its `public` settings). The admin
 and chat builds, typechecks and tests do not contact Infisical. `RAG_` variables with a non-empty value in the
 environment (`.env`, `docker-compose.yml`) win over Infisical; remove placeholders such as the example
 `RAG_appSecret` from `.env`. If Infisical cannot be reached, the process exits on startup (and the container restart policy

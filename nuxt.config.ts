@@ -10,6 +10,8 @@ const landing = target === "landing"
 
 const settings = setmeup.newInstance()
 settings.load(fileURLToPath(new URL("./settings.json", import.meta.url)))
+// The Infisical connection is only used by server/preload.ts
+const {infisical, ...runtimeSettings} = settings.settings
 
 const chatOnly = ["app/pages/chat/**", "server/api/chat/**", "server/routes/embed.js.ts", "server/middleware/chat-security.ts"]
 const adminOnly = [
@@ -89,7 +91,7 @@ export default defineNuxtConfig({
 
     // Defaults from settings.json: server/preload.ts loads the actual values at startup
     runtimeConfig: {
-        ...settings.settings,
+        ...runtimeSettings,
         session: {maxAge: 30 * 24 * 60 * 60},
         // Build target (RAGPULSE_APP): empty when one server serves both the admin and the chat
         appTarget: target

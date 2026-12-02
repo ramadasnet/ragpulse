@@ -3,6 +3,16 @@
 // Override them with Infisical secrets or RAG_ prefixed environment variables, one underscore per level:
 // mongodb.uri = RAG_mongodb_uri, smtp.pass = RAG_smtp_pass, public.adminUrl = RAG_public_adminUrl.
 {
+    // Infisical Universal Auth machine identity: with a client ID, startup loads the settings from Infisical (RAG_infisical_clientId, ...)
+    "infisical": {
+        "clientId": "",
+        "clientSecret": "",
+        "projectId": "",
+        "environment": "prod",
+        "secretPath": "/",
+        // EU cloud or a self-hosted instance
+        "siteUrl": "https://app.infisical.com"
+    },
     // Seals the admin session cookie and hashes visitor IPs: 32+ random characters (openssl rand -base64 32)
     "appSecret": "",
     "admin": {

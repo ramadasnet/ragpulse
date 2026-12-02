@@ -24,8 +24,8 @@ export default defineNitroPlugin((nitroApp) => {
 
     const instanceId = `${process.pid}-${newId(8)}`
     const config = useRuntimeConfig()
-    const tickMs = Math.max(10, Number(config.syncTickSeconds) || 60) * 1000
-    const retentionDays = chatSessionRetentionDays(config.chatSessionRetentionDays)
+    const tickMs = Math.max(10, Number(config.sync.tickSeconds) || 60) * 1000
+    const retentionDays = chatSessionRetentionDays(config.chat.sessionRetentionDays)
     let running = false
     let rerun = false
     let closed = false

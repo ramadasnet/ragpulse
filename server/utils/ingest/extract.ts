@@ -92,13 +92,13 @@ async function visionToMarkdown(model: string, file: BinaryFile, preset: VisionP
 export function createBinaryExtractor(detail: IngestDetail = "balanced"): (file: BinaryFile) => Promise<ExtractResult> {
     const preset = VISION_PRESETS[detail]
     const config = useRuntimeConfig()
-    const model = String(config.visionModel || "").trim()
-    const maxPerSync = Math.max(0, Number(config.visionMaxPerSync) || 0)
+    const model = String(config.vision.model || "").trim()
+    const maxPerSync = Math.max(0, Number(config.vision.maxPerSync) || 0)
     let used = 0
 
     const viaVision = async (file: BinaryFile, title?: string): Promise<ExtractResult> => {
         const kind = file.mime === "application/pdf" ? "scanned PDF" : "image"
-        if (!model) return {skipped: `${kind}, no vision model configured (RAG_visionModel)`}
+        if (!model) return {skipped: `${kind}, no vision model configured (RAG_vision_model)`}
         if (file.bytes.byteLength > MAX_VISION_BYTES) return {skipped: `${kind} larger than ${MAX_VISION_BYTES / 1024 / 1024} MB`}
 
         const {extractions} = await useCollections()

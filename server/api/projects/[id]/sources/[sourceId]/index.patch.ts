@@ -17,8 +17,8 @@ export default defineEventHandler(async (event) => {
     // Drive: re-validate folder access when the url or the key changed, and use the folder name as default title
     let driveFolderName: string | undefined
     if (source.type === "drive" && ((set.url !== undefined && set.url !== source.url) || (set.options !== undefined && set.options.serviceAccountKey !== source.options.serviceAccountKey))) {
-        const raw = (set.options ?? source.options).serviceAccountKey || useRuntimeConfig().googleServiceAccountKey
-        if (!raw) throw createError({statusCode: 400, statusMessage: "No Google service account key configured (RAG_googleServiceAccountKey)"})
+        const raw = (set.options ?? source.options).serviceAccountKey || useRuntimeConfig().googleDrive.serviceAccountKey
+        if (!raw) throw createError({statusCode: 400, statusMessage: "No Google service account key configured (RAG_googleDrive_serviceAccountKey)"})
         try {
             const folder = await getDriveFolder(parseDriveFolderId(set.url ?? source.url)!, parseServiceAccountKey(raw))
             driveFolderName = folder.name

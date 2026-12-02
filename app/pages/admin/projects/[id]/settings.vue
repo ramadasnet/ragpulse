@@ -424,7 +424,7 @@ async function deleteProject() {
                         inputmode="url"
                         :placeholder="webhookUrlPlaceholder"
                         :error="errors.webhookUrl"
-                        hint="Public http(s) endpoint by default; private URLs need RAG_allowPrivateUrls=true."
+                        hint="Public http(s) endpoint by default; private URLs need RAG_network_allowPrivateUrls=true."
                     />
                     <UiTextarea
                         v-model="form.webhookHeaders"

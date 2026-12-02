@@ -16,8 +16,8 @@ export default defineEventHandler(async (event) => {
 
     const current = await getAppSettings({fresh: true})
     const candidate: AppSettings = {...current, aiProviders: structuredClone(current.aiProviders)}
-    candidate.aiProviders[id] = {apiKey: String((config as Record<string, unknown>)[aiProviderInfo(id).configKey] || ""), verified: ""}
-    if (id === "custom") candidate.aiProviderBaseUrl = String(config.aiProviderBaseUrl || "").trim()
+    candidate.aiProviders[id] = {apiKey: configApiKey(config, id), verified: ""}
+    if (id === "custom") candidate.aiProviderBaseUrl = String(config.ai.provider.baseUrl || "").trim()
     assertGlobalModelProviders(current, candidate)
 
     const legacy = LEGACY_KEY_FIELDS[id]

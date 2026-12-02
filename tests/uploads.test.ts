@@ -521,7 +521,7 @@ describe("sweepTempUploads", () => {
         await writeFile(join(root, "abcdefghijklmnop.upload"), "legacy")
         await writeFile(join(root, "other-program.txt"), "untouched")
         Object.assign(globals, {
-            useRuntimeConfig: () => ({uploads: {dir: root}, mongodbUri}),
+            useRuntimeConfig: () => ({uploads: {dir: root}, mongodb: {uri: mongodbUri}}),
             useCollections: async () => ({
                 uploads: {
                     find: () => ({toArray: async () => [{_id: "abcdefghijklmnop"}]})

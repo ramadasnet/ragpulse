@@ -10,9 +10,9 @@ const LOCAL_SUFFIXES = [".localhost", ".local", ".internal", ".lan", ".home.arpa
 const IPV4_RE = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/
 const DNS_CACHE_TTL_MS = 5 * 60_000
 
-/** Intranet indexing / local inference opt-out (allowPrivateUrls setting): skip every private-address check. */
+/** Intranet indexing / local inference opt-out (network.allowPrivateUrls setting): skip every private-address check. */
 export function allowPrivateUrls(): boolean {
-    const value = process.env.NUXT_ALLOW_PRIVATE_URLS
+    const value = process.env.NUXT_NETWORK_ALLOW_PRIVATE_URLS
     return !!value && value !== "0" && value.toLowerCase() !== "false"
 }
 

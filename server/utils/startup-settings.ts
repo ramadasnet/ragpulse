@@ -7,25 +7,18 @@ import path from "node:path"
 import setmeup, {type InfisicalOptions} from "setmeup"
 
 const envPrefix = "RAG_"
-const infisicalPrefix = `${envPrefix}INFISICAL_`
+const infisicalPrefix = `${envPrefix}infisical_`
 
-type Env = Record<string, string | undefined>
+type InfisicalSettings = Partial<Record<"clientId" | "clientSecret" | "projectId" | "environment" | "secretPath" | "siteUrl", unknown>>
 
-/** Infisical Universal Auth connection from the RAG_INFISICAL_ variables, undefined without a client ID. */
-function infisicalConnection(env: Env): InfisicalOptions | undefined {
-    const {RAG_INFISICAL_CLIENT_ID: clientId, RAG_INFISICAL_CLIENT_SECRET: clientSecret, RAG_INFISICAL_PROJECT_ID: projectId} = env
+/** Infisical Universal Auth connection from the infisical settings, undefined without a client ID. */
+function infisicalConnection(settings: InfisicalSettings = {}): InfisicalOptions | undefined {
+    const [clientId, clientSecret, projectId, environment, secretPath, siteUrl] = (["clientId", "clientSecret", "projectId", "environment", "secretPath", "siteUrl"] as const).map((key) => String(settings[key] ?? "").trim())
     if (!clientId) return undefined
     if (!clientSecret || !projectId) {
-        throw new Error("RAG_INFISICAL_CLIENT_SECRET and RAG_INFISICAL_PROJECT_ID are required when RAG_INFISICAL_CLIENT_ID is set")
+        throw new Error("RAG_infisical_clientSecret and RAG_infisical_projectId are required when RAG_infisical_clientId is set")
     }
-    return {
-        clientId,
-        clientSecret,
-        projectId,
-        environment: env.RAG_INFISICAL_ENVIRONMENT || "prod",
-        secretPath: env.RAG_INFISICAL_SECRET_PATH || "/",
-        siteUrl: env.RAG_INFISICAL_SITE_URL || "https://app.infisical.com"
-    }
+    return {clientId, clientSecret, projectId, environment: environment || "prod", secretPath: secretPath || "/", siteUrl: siteUrl || "https://app.infisical.com"}
 }
 
 /** The NUXT_ variables Nitro reads for the settings: smtp.pass = NUXT_SMTP_PASS, mongodbUri = NUXT_MONGODB_URI. */
@@ -40,28 +33,34 @@ export function runtimeConfigEnv(settings: Record<string, unknown>, prefix = "NU
 }
 
 /**
- * Loads the settings into process.env as NUXT_ variables. The RAG_INFISICAL_ variables are removed from the environment,
+ * Loads the settings into process.env as NUXT_ variables. The Infisical connection comes from the infisical settings,
+ * which are not handed over, and the RAG_infisical_ variables are removed from the environment;
  * and empty RAG_ variables are ignored so they don't hide Infisical values. Other Infisical secrets are ignored,
  * except CLOUDFLARE_API_TOKEN, which is set in the environment when it is not set there already.
  * @param dir Folder of the settings files.
  */
 export async function loadStartupSettings(dir = process.cwd()): Promise<void> {
     const env = process.env
-    const connection = infisicalConnection(env)
     for (const [key, value] of Object.entries(env)) {
-        if (key.startsWith(infisicalPrefix) || (key.startsWith(envPrefix) && !value)) delete env[key]
+        if (key.startsWith(envPrefix) && !value) delete env[key]
     }
     const instance = setmeup.newInstance()
     const appEnv = env.APP_ENV || env.NODE_ENV || "development"
     instance.load([path.join(dir, "settings.json"), path.join(dir, `settings.${appEnv}.json`)])
+    instance.loadFromEnv(envPrefix)
+    const connection = infisicalConnection(instance.settings.infisical)
+    for (const key of Object.keys(env)) {
+        if (key.startsWith(infisicalPrefix)) delete env[key]
+    }
     if (connection) {
         // SetMeUp nests the secret keys by underscore: RAG_smtp_pass is vault.RAG.smtp.pass
         const vault = (await setmeup.newInstance().loadFromInfisical(connection)) ?? {}
-        const {INFISICAL, ...settings} = vault.RAG ?? {}
+        const {infisical, ...settings} = vault.RAG ?? {}
         instance.loadJson(settings)
         const cloudflareToken = vault.CLOUDFLARE?.API?.TOKEN
         if (cloudflareToken && !env.CLOUDFLARE_API_TOKEN) env.CLOUDFLARE_API_TOKEN = String(cloudflareToken)
+        instance.loadFromEnv(envPrefix)
     }
-    instance.loadFromEnv(envPrefix)
-    Object.assign(env, runtimeConfigEnv(instance.settings))
+    const {infisical, ...settings} = instance.settings
+    Object.assign(env, runtimeConfigEnv(settings))
 }

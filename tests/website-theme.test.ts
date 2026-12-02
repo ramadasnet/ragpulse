@@ -97,7 +97,7 @@ describe("detectWebsiteTheme", () => {
     let server: ReturnType<typeof Bun.serve>
     beforeAll(() => {
         // The theme fetcher rejects private addresses; tests run against a local Bun.serve
-        process.env.NUXT_ALLOW_PRIVATE_URLS = "true"
+        process.env.NUXT_NETWORK_ALLOW_PRIVATE_URLS = "true"
         server = Bun.serve({
             port: 0,
             fetch(req) {

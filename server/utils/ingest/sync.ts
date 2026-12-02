@@ -40,8 +40,8 @@ interface PendingDoc {
 async function fetchSource(source: Source, ctx: FetchContext): Promise<FetchOutcome> {
     if (source.type === "git") return fetchGitSource(source.url, source.options || {}, ctx)
     if (source.type === "drive") {
-        const raw = source.options?.serviceAccountKey || useRuntimeConfig().googleServiceAccountKey
-        if (!raw) throw new Error("No Google service account key configured (RAG_googleServiceAccountKey)")
+        const raw = source.options?.serviceAccountKey || useRuntimeConfig().googleDrive.serviceAccountKey
+        if (!raw) throw new Error("No Google service account key configured (RAG_googleDrive_serviceAccountKey)")
         return fetchDriveSource(source.url, {serviceAccountKey: parseServiceAccountKey(raw)}, ctx)
     }
     return fetchUrlSource(source.url, {crawl: source.options?.crawl, maxPages: source.options?.maxPages}, ctx)
@@ -58,7 +58,7 @@ function documentHash(markdown: string, detail: IngestDetail): string {
  */
 function revisionSalt(source: Source, detail: IngestDetail, codeSummaryModel: string): string {
     const {accessToken: _token, serviceAccountKey: _key, ...options} = source.options || {}
-    const visionModel = String(useRuntimeConfig().visionModel || "")
+    const visionModel = String(useRuntimeConfig().vision.model || "")
     return sha256(JSON.stringify({detail, options, codeSummaryModel, visionModel})).slice(0, 16)
 }
 
@@ -282,7 +282,7 @@ export async function syncSource(sourceId: string): Promise<SyncResult> {
             signal,
             log,
             extractBinary: createBinaryExtractor(detail),
-            summarizeCode: createCodeSummarizer(settings.codeSummaryModel, {detail, maxPerSync: Number(useRuntimeConfig().codeSummaryMaxPerSync) || 0, signal, log}),
+            summarizeCode: createCodeSummarizer(settings.codeSummaryModel, {detail, maxPerSync: Number(useRuntimeConfig().codeSummary.maxPerSync) || 0, signal, log}),
             knownVersions: new Map(existing.flatMap((d) => (d.version ? [[d.ref, d.version] as const] : []))),
             knownUpdatedAt: new Map(existing.map((d) => [d.ref, new Date(d.updatedAt).getTime()])),
             onDocument,

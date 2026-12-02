@@ -4,7 +4,7 @@ import {loadNuxtConfig} from "@nuxt/kit"
 import {loadStartupSettings, runtimeConfigEnv} from "../server/utils/startup-settings"
 
 const root = fileURLToPath(new URL("../", import.meta.url))
-const infisical = {RAG_INFISICAL_CLIENT_ID: "client-id", RAG_INFISICAL_CLIENT_SECRET: "client-secret", RAG_INFISICAL_PROJECT_ID: "project-id"}
+const infisical = {RAG_infisical_clientId: "client-id", RAG_infisical_clientSecret: "client-secret", RAG_infisical_projectId: "project-id"}
 
 function secret(secretKey: string, secretValue: string) {
     return {secretKey, secretValue}
@@ -40,7 +40,7 @@ describe("startup settings", () => {
     })
 
     test("loads settings.json and RAG_ variables, replacing NUXT_ variables", async () => {
-        Object.assign(process.env, {RAG_smtp_pass: "token", RAG_public_adminUrl: "https://admin.example.com", RAG_syncTickSeconds: "30", RAG_mongodbUri: "", NUXT_SMTP_PASS: "old"})
+        Object.assign(process.env, {RAG_smtp_pass: "token", RAG_public_adminUrl: "https://admin.example.com", RAG_sync_tickSeconds: "30", RAG_mongodb_uri: "", NUXT_SMTP_PASS: "old"})
 
         await loadStartupSettings(root)
 
@@ -65,8 +65,8 @@ describe("startup settings", () => {
     })
 
     test("requires the client secret and project ID", async () => {
-        process.env.RAG_INFISICAL_CLIENT_ID = "client-id"
-        await expect(loadStartupSettings(root)).rejects.toThrow("RAG_INFISICAL_CLIENT_SECRET")
+        process.env.RAG_infisical_clientId = "client-id"
+        await expect(loadStartupSettings(root)).rejects.toThrow("RAG_infisical_clientSecret")
         expect(fetchSpy).not.toHaveBeenCalled()
     })
 
@@ -76,16 +76,16 @@ describe("startup settings", () => {
             Response.json({
                 secrets: [
                     secret("RAG_appSecret", "vault-secret"),
-                    secret("RAG_mongodbUri", "mongodb://infisical"),
+                    secret("RAG_mongodb_uri", "mongodb://infisical"),
                     secret("RAG_smtp_pass", "vault-token"),
-                    secret("RAG_INFISICAL_CLIENT_SECRET", "ignored"),
+                    secret("RAG_infisical_clientSecret", "ignored"),
                     secret("CLOUDFLARE_API_TOKEN", "cf-token"),
                     secret("OTHER_APP_secret", "ignored")
                 ],
-                imports: [{secrets: [secret("RAG_appSecret", "imported"), secret("RAG_openrouterApiKey", "imported")]}]
+                imports: [{secrets: [secret("RAG_appSecret", "imported"), secret("RAG_openrouter_apiKey", "imported")]}]
             })
         )
-        Object.assign(process.env, infisical, {RAG_INFISICAL_ENVIRONMENT: "staging", RAG_mongodbUri: "mongodb://local", RAG_smtp_pass: ""})
+        Object.assign(process.env, infisical, {RAG_infisical_environment: "staging", RAG_mongodb_uri: "mongodb://local", RAG_smtp_pass: ""})
 
         await loadStartupSettings(root)
 
@@ -95,7 +95,8 @@ describe("startup settings", () => {
         expect(process.env.NUXT_SMTP_PASS).toBe("vault-token")
         expect(process.env.CLOUDFLARE_API_TOKEN).toBe("cf-token")
         expect(Object.values(process.env)).not.toContain("ignored")
-        expect(Object.keys(process.env).filter((key) => key.startsWith("RAG_INFISICAL_"))).toEqual([])
+        expect(Object.keys(process.env).filter((key) => key.startsWith("RAG_infisical_"))).toEqual([])
+        expect(Object.keys(process.env).filter((key) => key.startsWith("NUXT_INFISICAL_"))).toEqual([])
         expect(fetchSpy).toHaveBeenCalledTimes(2)
         const url = new URL(String(fetchSpy.mock.calls[1]![0]))
         expect(url.searchParams.get("environment")).toBe("staging")

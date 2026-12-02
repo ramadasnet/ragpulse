@@ -1,6 +1,6 @@
 export default defineEventHandler(async (event) => {
     await requireProjectAccess(event, "sources:manage")
-    const raw = useRuntimeConfig().googleServiceAccountKey
+    const raw = useRuntimeConfig().googleDrive.serviceAccountKey
     let email: string | null = null
     try {
         email = raw ? parseServiceAccountKey(raw).client_email : null

@@ -2,7 +2,7 @@
 // provider): rejects loopback, private, link-local and reserved targets so indexing can't reach the
 // internal network. Pure module (no Nuxt auto-imports).
 //
-// `RAGPULSE_ALLOW_PRIVATE_URLS=true` disables all checks (intranet installs, local inference).
+// `RAG_allowPrivateUrls=true` disables all checks (intranet installs, local inference).
 
 const LOCAL_HOSTNAMES = new Set(["localhost", "ip6-localhost", "ip6-loopback", "broadcasthost"])
 /** Hostname suffixes that only ever name internal machines */

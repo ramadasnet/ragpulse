@@ -133,9 +133,15 @@ export async function readLimitedJson(event: H3Event, maxBytes = 16_384): Promis
     }
 }
 
+let warnedMissingSecret = false
+
 /** Privacy friendly IP hash: rotates daily. */
 export function hashIp(ip: string): string {
     const secret = process.env.NUXT_APP_SECRET || "ragpulse"
+    if (!process.env.NUXT_APP_SECRET && !warnedMissingSecret) {
+        warnedMissingSecret = true
+        console.warn("RAG_appSecret is not set: visitor IPs are hashed with a public value. Set RAG_appSecret (NUXT_SESSION_PASSWORD is no longer used).")
+    }
     return sha256(`${ip}|${new Date().toISOString().slice(0, 10)}|${secret}`).slice(0, 32)
 }
 

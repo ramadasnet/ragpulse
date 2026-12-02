@@ -12,7 +12,7 @@
         "build:chat": "RAGPULSE_APP=chat bun --bun nuxt build",
         "build:landing": "RAGPULSE_APP=landing bun --bun --preload ./server/preload.ts ./node_modules/.bin/nuxt generate",
         "start": "bun --preload ./server/preload.ts .output/server/index.mjs",
-        "preview": "bun --bun nuxt preview",
+        "preview": "bun --bun --preload ./server/preload.ts nuxt preview",
         "typecheck": "nuxt prepare && vue-tsc --noEmit -p .nuxt/tsconfig.server.json && vue-tsc --noEmit -p .nuxt/tsconfig.app.json",
         "check": "bun run typecheck && bun test",
         "test": "bun test",

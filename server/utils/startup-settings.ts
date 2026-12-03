@@ -1,5 +1,5 @@
 // Loads the settings once at process startup with SetMeUp: settings.json (production defaults), settings.<APP_ENV or NODE_ENV>.json,
-// then Infisical secrets named like the environment variables (RAG_smtp_pass, CLOUDFLARE_API_TOKEN), then RAG_ environment variables.
+// then Infisical secrets named like the environment variables without the RAG_ prefix (smtp_pass, CLOUDFLARE_API_TOKEN), then RAG_ environment variables.
 // Runs from server/preload.ts, outside the Nitro bundle, so it must not depend on Nitro or Nuxt.
 // Nuxt reads its runtime config from NUXT_ variables, so every resolved setting is handed over as one of those,
 // replacing any NUXT_ variable that was set directly.
@@ -35,8 +35,8 @@ export function runtimeConfigEnv(settings: Record<string, unknown>, prefix = "NU
 /**
  * Loads the settings into process.env as NUXT_ variables. The Infisical connection comes from the infisical settings,
  * which are not handed over, and the RAG_infisical_ variables are removed from the environment;
- * and empty RAG_ variables are ignored so they don't hide Infisical values. Other Infisical secrets are ignored,
- * except CLOUDFLARE_API_TOKEN, which is set in the environment when it is not set there already.
+ * and empty RAG_ variables are ignored so they don't hide Infisical values. Infisical secrets are ignored unless their
+ * top-level setting is in the settings files, except CLOUDFLARE_API_TOKEN, which is set in the environment when it is not set there already.
  * @param dir Folder of the settings files.
  */
 export async function loadStartupSettings(dir = process.cwd()): Promise<void> {
@@ -47,6 +47,8 @@ export async function loadStartupSettings(dir = process.cwd()): Promise<void> {
     const instance = setmeup.newInstance()
     const appEnv = env.APP_ENV || env.NODE_ENV || "development"
     instance.load([path.join(dir, "settings.json"), path.join(dir, `settings.${appEnv}.json`)])
+    // Taken before the RAG_ variables are loaded, so they can't widen what Infisical may set
+    const fileKeys = new Set(Object.keys(instance.settings))
     instance.loadFromEnv(envPrefix)
     const connection = infisicalConnection(instance.settings.infisical)
     for (const key of Object.keys(env)) {
@@ -55,7 +57,7 @@ export async function loadStartupSettings(dir = process.cwd()): Promise<void> {
     if (connection) {
         // Secret keys have no prefix and SetMeUp nests them by underscore: smtp_pass is vault.smtp.pass
         const {infisical, CLOUDFLARE, ...vault} = (await setmeup.newInstance().loadFromInfisical(connection)) ?? {}
-        instance.loadJson(Object.fromEntries(Object.entries(vault).filter(([key]) => key in instance.settings)))
+        instance.loadJson(Object.fromEntries(Object.entries(vault).filter(([key]) => fileKeys.has(key))))
         const cloudflareToken = CLOUDFLARE?.API?.TOKEN
         if (cloudflareToken && !env.CLOUDFLARE_API_TOKEN) env.CLOUDFLARE_API_TOKEN = String(cloudflareToken)
         instance.loadFromEnv(envPrefix)

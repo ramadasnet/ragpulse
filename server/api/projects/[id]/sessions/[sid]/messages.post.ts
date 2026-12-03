@@ -9,7 +9,7 @@ export default defineEventHandler(async (event) => {
     const sid = getRouterParam(event, "sid")
     const {content} = await readZodBody(event, schema)
     const {sessions} = await useCollections()
-    const session = await sessions.findOne({_id: sid, projectId: project._id}, {projection: {_id: 1, endedAt: 1, endReason: 1, lastMessageAt: 1, visitorLanguage: 1}})
+    const session = await sessions.findOne({_id: sid, projectId: project._id}, {projection: {_id: 1, endedAt: 1, endReason: 1, lastMessageAt: 1, visitorLanguage: 1, adminLanguage: 1}})
     if (!session) throw createError({statusCode: 404, statusMessage: "Conversation not found"})
     await assertSessionNotEnded(session)
 

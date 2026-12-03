@@ -288,7 +288,7 @@ function dayLabel(i: number): string | null {
                                 </div>
                                 <div v-if="m.role !== 'user' || visibleText(m)" class="bubble">
                                     <p v-if="m.role === 'user'" class="pre-wrap">{{ !originalShown[m._id] && messageTranslation(m) ? messageTranslation(m) : visibleText(m) }}</p>
-                                    <AdminMarkdownContent v-else :content="m.content" />
+                                    <AdminMarkdownContent v-else :content="(!originalShown[m._id] && messageTranslation(m)) || m.content" />
                                     <button v-if="messageTranslation(m)" type="button" class="tr-toggle tiny dim" @click="toggleOriginal(m._id)">
                                         <Languages :size="11" /> {{ originalShown[m._id] ? "Show translation" : `Translated to ${languageName(data.session.adminLanguage)} · Show original` }}
                                     </button>

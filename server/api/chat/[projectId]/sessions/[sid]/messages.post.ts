@@ -152,7 +152,7 @@ export default defineEventHandler(async (event) => {
         }
 
         try {
-            for await (const ev of generateAnswer({project, session, userMessage, startedAt})) {
+            for await (const ev of generateAnswer({project, session, userMessage, startedAt, languageReady: translationSetup})) {
                 if (ev.type === "delta") send("delta", {text: ev.text})
                 else if (ev.type === "done") {
                     send("done", {message: publicChatMessage(ev.message, project, undefined, session.visitorLanguage, autoTranslateEnabled)})

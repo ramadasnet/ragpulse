@@ -189,8 +189,9 @@ function safeLength(text: string): number {
  * Generates (streams) the assistant answer for the latest user message of a session, persists the
  * assistant message and escalates to the team when the model has no confident answer.
  * Throws on retrieval / LLM errors (nothing is stored for the assistant in that case).
+ * `languageReady` is awaited before the fixed escalation notice, so a still running language detection can translate it.
  */
-export async function* generateAnswer(params: {project: Project; session: ChatSession; userMessage: ChatMessage; startedAt?: number}): AsyncGenerator<RagEvent> {
+export async function* generateAnswer(params: {project: Project; session: ChatSession; userMessage: ChatMessage; startedAt?: number; languageReady?: Promise<unknown>}): AsyncGenerator<RagEvent> {
     const {project, session, userMessage} = params
     const startedAt = params.startedAt ?? Date.now()
     const {messages, sessions} = await useCollections()
@@ -257,6 +258,8 @@ export async function* generateAnswer(params: {project: Project; session: ChatSe
     const answer = humanRequested ? "" : (tokenAt === -1 ? full : full.slice(0, tokenAt)).trim()
     const escalate = tokenAt !== -1 || !answer
     const now = new Date()
+    // Detection updates `session` in place; model answers are already in the visitor's language and don't wait
+    if (!answer) await params.languageReady
     const visitorTarget = sessionVisitorTargetLanguage(session)
     const translations = !answer && visitorTarget ? await translateMessageForTarget({project, sessionId: session._id, targetLanguage: visitorTarget, content: escalationText(project, humanRequested)}) : undefined
     const message: ChatMessage = {

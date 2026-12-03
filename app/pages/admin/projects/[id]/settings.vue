@@ -424,8 +424,8 @@ async function deleteProject() {
                             :error="errors.rateLimit"
                             hint="Visitor messages before the chat offers to contact support. Leave empty to use the global default. 0 = unlimited."
                         >
-                            <template v-if="form.rateLimit !== ''" #aside>
-                                <button type="button" class="link-btn tiny" @click="form.rateLimit = ''"><RotateCcw :size="12" /> Reset to default</button>
+                            <template #aside>
+                                <button type="button" class="link-btn tiny" :disabled="form.rateLimit === ''" @click="form.rateLimit = ''"><RotateCcw :size="12" /> Reset to default</button>
                             </template>
                         </UiInput>
                         <UiInput v-model="form.supportEmail" type="email" label="Support email" optional placeholder="support@example.com" :error="errors.supportEmail" hint="Receives escalated questions. Leave empty to disable email escalation." />
@@ -583,6 +583,10 @@ async function deleteProject() {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+}
+.link-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
 }
 .explain {
     align-self: end;

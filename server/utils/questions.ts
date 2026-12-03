@@ -1,7 +1,7 @@
 import type {AnswerEmailStatus, ChatMessage, ChatSession, Faq, Project, Question, QuestionReason} from "#shared/types"
 import {commitSessionMessage, supportReplyName} from "./chat-public"
 import logger from "./logger"
-import {translateMessageForTarget} from "./translation"
+import {translateMessageInBackground} from "./translation"
 
 export interface ReplyAuthor {
     userId?: string
@@ -322,20 +322,19 @@ export async function replyToQuestion(params: {
     try {
         // An ended conversation gets no new messages: the answer is only recorded (and emailed)
         if (params.postToChat !== false && !ended) {
-            const translations = await translateMessageForTarget({project, sessionId: question.sessionId, targetLanguage: session?.visitorLanguage, content: answer})
             message = {
                 _id: newId(),
                 projectId: question.projectId,
                 sessionId: question.sessionId,
                 role: "agent",
                 content: answer,
-                ...(translations ? {translations} : {}),
                 author: params.author,
                 questionId: question._id,
                 createdAt: now
             }
             try {
                 await commitSessionMessage(message)
+                translateMessageInBackground({project, sessionId: question.sessionId, messageId: message._id, targetLanguage: session?.visitorLanguage, content: answer})
             } catch (err: any) {
                 if (err?.statusCode !== 409) throw err
                 // The visitor ended the conversation during the translation: the answer is only recorded (and emailed)
@@ -547,14 +546,12 @@ export async function maybePostEmailFallback(project: Project, session: ChatSess
     const claimed = await sessions.updateOne({_id: session._id, humanHandledAt: {$exists: false}, endedAt: {$exists: false}, $or: [{emailFallbackAt: {$exists: false}}, {emailFallbackAt: {$lt: oldest.createdAt}}]}, {$set: {emailFallbackAt: now}})
     if (!claimed.modifiedCount) return false
     const fallbackContent = emailFallbackText(project, !!session.visitorEmail)
-    const translations = await translateMessageForTarget({project, sessionId: session._id, targetLanguage: session.visitorLanguage, content: fallbackContent})
     const message: ChatMessage = {
         _id: newId(),
         projectId: project._id,
         sessionId: session._id,
         role: "assistant",
         content: fallbackContent,
-        ...(translations ? {translations} : {}),
         emailFallback: true,
         createdAt: now
     }
@@ -571,6 +568,7 @@ export async function maybePostEmailFallback(project: Project, session: ChatSess
         await messages.deleteOne({_id: message._id})
         return false
     }
+    translateMessageInBackground({project, sessionId: session._id, messageId: message._id, targetLanguage: session.visitorLanguage, content: fallbackContent})
     logger.info("Questions.wait", `Email fallback posted for session ${session._id}`, `Project ${project._id}`)
     return true
 }

@@ -167,7 +167,6 @@ export function registerMcpSessionTools(server: McpServer, ctx: McpContext) {
                 await assertSessionNotEnded(session)
                 const {projects} = await useCollections()
                 const project = await projects.findOne({_id: session.projectId}, {projection: {_id: 1, model: 1, autoTranslate: 1}})
-                const translations = project ? await translateMessageForTarget({project, sessionId: session._id, targetLanguage: session.visitorLanguage, content}) : undefined
                 const author = {userId: ctx.user._id, name: mcpAuthorName(ctx), via: "mcp" as const}
                 const message: ChatMessage = {
                     _id: newId(),
@@ -175,11 +174,11 @@ export function registerMcpSessionTools(server: McpServer, ctx: McpContext) {
                     sessionId: session._id,
                     role: "agent",
                     content,
-                    ...(translations ? {translations} : {}),
                     author,
                     createdAt: new Date()
                 }
                 await commitSessionMessage(message)
+                if (project) translateMessageInBackground({project, sessionId: session._id, messageId: message._id, targetLanguage: session.visitorLanguage, content})
                 if (claim_handling) await claimHumanHandling(session._id, author, {requireOpenQuestion: true})
                 return mcpOk(`Message posted to session ${session._id} (${session.visitorName || "visitor"}).`, {message: mcpMessageView(message)})
             })

@@ -14,18 +14,17 @@ export default defineEventHandler(async (event) => {
     await assertSessionNotEnded(session)
 
     const author = {userId: user._id, name: user.name, via: "admin" as const}
-    const translations = await translateMessageForTarget({project, sessionId: session._id, targetLanguage: session.visitorLanguage, content})
     const message: ChatMessage = {
         _id: newId(),
         projectId: project._id,
         sessionId: session._id,
         role: "agent",
         content,
-        ...(translations ? {translations} : {}),
         author,
         createdAt: new Date()
     }
     await commitSessionMessage(message)
+    translateMessageInBackground({project, sessionId: session._id, messageId: message._id, targetLanguage: session.visitorLanguage, content})
     await claimHumanHandling(session._id, author, {at: message.createdAt})
     logger.info("Sessions.message", `Session ${session._id}`, `Project ${project._id}`, `Agent message by ${user.name} (${user.email})`)
     setResponseStatus(event, 201)

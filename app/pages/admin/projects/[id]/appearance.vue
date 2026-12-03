@@ -137,7 +137,7 @@ async function save() {
         </div>
 
         <div v-else class="layout">
-            <div class="stack" style="--gap: 16px">
+            <div class="stack section-stack">
                 <UiCard title="Style" description="The shape and feel of the chat window.">
                     <div class="styles" role="radiogroup" aria-label="Chat style">
                         <button

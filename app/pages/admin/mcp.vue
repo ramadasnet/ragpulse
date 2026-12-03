@@ -201,7 +201,7 @@ const tools: Array<{name: string; description: string; permission?: ProjectPermi
             <UiButton variant="primary" @click="openCreate"> <Plus :size="16" aria-hidden="true" /> Create token </UiButton>
         </header>
 
-        <div class="stack" style="--gap: 20px">
+        <div class="stack section-stack">
             <UiCard pad title="Endpoint" description="One endpoint for all projects. Each request is authenticated with an API token.">
                 <div class="stack" style="--gap: 16px">
                     <UiField label="Server URL">

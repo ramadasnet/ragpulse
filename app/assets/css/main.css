@@ -36,13 +36,8 @@ hr {
     flex-direction: column;
     gap: var(--gap, 12px);
 }
-.section-stack {
-    row-gap: 24px;
-}
-@media (min-width: 721px) {
-    .section-stack {
-        row-gap: 36px;
-    }
+.stack.section-stack {
+    row-gap: 36px;
 }
 .row {
     display: flex;
@@ -85,6 +80,10 @@ hr {
     .grid-2,
     .grid-4 {
         grid-template-columns: minmax(0, 1fr);
+    }
+    .stack.section-stack,
+    .grid-2.section-stack {
+        row-gap: 24px;
     }
 }
 

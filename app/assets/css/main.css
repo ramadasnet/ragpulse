@@ -16,7 +16,9 @@
     --section-body-bg: color-mix(in srgb, var(--surface) 45%, var(--surface-3));
     --section-heading-bg: color-mix(in srgb, var(--surface-3) 90%, var(--text));
     --section-divider: color-mix(in srgb, var(--section-heading-bg) 90%, var(--text));
-    --section-border: var(--surface-3);
+    --section-border: rgb(218 233 240 / 0.15);
+    --glass-sheen: inset 0 1px rgb(233 246 255 / 0.12);
+    --glass-shadow: 0 2px 6px rgb(0 0 0 / 0.16), 0 10px 24px rgb(0 0 0 / 0.18);
     --shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 8px 30px rgb(0 0 0 / 0.35);
     --sidebar-w: 248px;
 }

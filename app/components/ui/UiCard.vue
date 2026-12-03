@@ -26,6 +26,8 @@ withDefaults(defineProps<{title?: string; description?: string; pad?: boolean}>(
     --card-inset: 16px;
     background: var(--section-body-bg);
     border-color: var(--section-border);
+    border-radius: calc(var(--radius-lg) + 4px);
+    box-shadow: var(--glass-shadow);
     overflow: hidden;
 }
 .card-head {
@@ -36,6 +38,8 @@ withDefaults(defineProps<{title?: string; description?: string; pad?: boolean}>(
     padding: 14px var(--card-inset);
     background: var(--section-heading-bg);
     border-bottom: 1px solid var(--section-divider);
+    --text-dim: #bbc6d7;
+    --text-muted: #c4cedb;
 }
 .card-heading {
     flex: 1 1 200px;
@@ -70,6 +74,19 @@ withDefaults(defineProps<{title?: string; description?: string; pad?: boolean}>(
     display: flex;
     justify-content: flex-end;
     gap: 8px;
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    @media (prefers-reduced-transparency: no-preference) {
+        .card {
+            background: color-mix(in srgb, var(--section-body-bg) 72%, transparent);
+            -webkit-backdrop-filter: blur(14px) saturate(135%);
+            backdrop-filter: blur(14px) saturate(135%);
+        }
+        .card-head {
+            background: linear-gradient(110deg, rgb(233 246 255 / 0.1), transparent 75%), color-mix(in srgb, var(--section-heading-bg) 80%, transparent);
+            box-shadow: var(--glass-sheen);
+        }
+    }
 }
 @media (min-width: 721px) {
     .card {

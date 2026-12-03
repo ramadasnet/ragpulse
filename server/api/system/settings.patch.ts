@@ -34,6 +34,7 @@ export default defineEventHandler(async (event) => {
     if (input.defaultModel !== undefined) patch.defaultModel = input.defaultModel
     if (input.fallbackModel !== undefined) patch.fallbackModel = input.fallbackModel
     if (input.decisionModel !== undefined) patch.decisionModel = input.decisionModel
+    if (input.translationModel !== undefined) patch.translationModel = input.translationModel
     if (input.codeSummaryModel !== undefined) patch.codeSummaryModel = input.codeSummaryModel
     if (input.userAgent !== undefined) patch.userAgent = input.userAgent
     if (input.requestIntervalMs !== undefined) patch.requestIntervalMs = input.requestIntervalMs

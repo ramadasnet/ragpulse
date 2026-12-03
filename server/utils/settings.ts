@@ -63,7 +63,15 @@ export function providerVerified(app: AppSettings, id: AiProviderId): boolean {
  * or whose provider is disabled by this change. Throws a 400 otherwise.
  */
 export function assertGlobalModelProviders(current: AppSettings, candidate: AppSettings) {
-    const models = {defaultModel: "default model", fallbackModel: "fallback model", decisionModel: "decision model", uploadCheckModel: "upload check model", codeSummaryModel: "summary model", embeddingModel: "embedding model"} as const
+    const models = {
+        defaultModel: "default model",
+        fallbackModel: "fallback model",
+        decisionModel: "decision model",
+        translationModel: "translation model",
+        uploadCheckModel: "upload check model",
+        codeSummaryModel: "summary model",
+        embeddingModel: "embedding model"
+    } as const
     for (const [key, label] of Object.entries(models) as [keyof typeof models, string][]) {
         const id = candidate[key]
         if (!id) continue
@@ -104,6 +112,7 @@ export function defaultAppSettings(): AppSettings {
         defaultModel: String(config.chat.defaultModel || "openrouter/free").trim(),
         fallbackModel: String(config.chat.fallbackModel ?? "").trim(),
         decisionModel: String(config.ai.decisionModel ?? "").trim(),
+        translationModel: String(config.ai.translationModel ?? "").trim(),
         codeSummaryModel: String(config.codeSummary.model ?? "").trim(),
         userAgent: String(config.crawler.userAgent || "").trim(),
         requestIntervalMs: Math.max(0, Number(config.crawler.requestIntervalMs ?? 500) || 0),
@@ -213,6 +222,7 @@ export const settingsPatchSchema = z
         defaultModel: modelId,
         fallbackModel: z.union([z.literal(""), modelId]),
         decisionModel: z.union([z.literal(""), modelId]),
+        translationModel: z.union([z.literal(""), modelId]),
         codeSummaryModel: z.union([z.literal(""), modelId]),
         userAgent: z
             .string()

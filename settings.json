@@ -44,7 +44,9 @@
             "default": false
         },
         // Small, cheap model for yes / no decisions such as tagging escalated questions as user specific (empty = the project's model; can be changed on the Settings page)
-        "decisionModel": "openai/gpt-6-luna"
+        "decisionModel": "openai/gpt-6-luna",
+        // Model for AI auto-translation of incoming chat messages (empty = the project's model; can be changed on the Settings page)
+        "translationModel": ""
     },
     "chat": {
         // Default chat model of projects without their own (can be changed on the Settings page)

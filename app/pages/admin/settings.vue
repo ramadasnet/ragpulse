@@ -38,6 +38,7 @@ interface Form {
     fallback: boolean
     fallbackModel: string
     decisionModel: string
+    translationModel: string
     summarize: boolean
     codeSummaryModel: string
     userAgent: string
@@ -72,6 +73,7 @@ function toForm(s: AppSettingsView): Form {
         fallback: !!s.fallbackModel,
         fallbackModel: s.fallbackModel,
         decisionModel: s.decisionModel,
+        translationModel: s.translationModel,
         summarize: !!s.codeSummaryModel,
         codeSummaryModel: s.codeSummaryModel,
         userAgent: s.userAgent,
@@ -324,6 +326,7 @@ async function save() {
                     defaultModel: f.defaultModel.trim(),
                     fallbackModel: f.fallback ? f.fallbackModel.trim() : "",
                     decisionModel: f.decisionModel.trim(),
+                    translationModel: f.translationModel.trim(),
                     codeSummaryModel: f.summarize ? f.codeSummaryModel.trim() : "",
                     userAgent: f.userAgent.trim(),
                     requestIntervalMs: Number(f.requestIntervalMs),
@@ -498,6 +501,12 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                         label="Decision model"
                         :default-model="form.defaultModel"
                         hint="A small, cheap model for quick yes / no decisions, like tagging escalated questions as user specific. Pick the default model to use each project's own model."
+                    />
+                    <AdminModelPicker
+                        v-model="form.translationModel"
+                        label="Translation model"
+                        :default-model="form.defaultModel"
+                        hint="Model used for AI auto-translation of incoming chat messages. Pick the default model to use each project's own model."
                     />
                 </div>
             </UiCard>

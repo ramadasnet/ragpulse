@@ -165,6 +165,8 @@ export interface ChatUiMessage {
     _id: string
     role: "user" | "assistant" | "agent"
     content: string
+    /** AI translation of `content` into the visitor's active auto-translation language, when present */
+    translation?: string
     supportName?: string
     sources?: Array<{title: string; url?: string; kind: "docs" | "code"}>
     escalated?: boolean

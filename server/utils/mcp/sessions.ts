@@ -1,6 +1,7 @@
 import type {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js"
 import {z} from "zod"
 import type {ChatMessage, ChatSession} from "#shared/types"
+import {translateMessageForTarget} from "../translation"
 import {type McpContext, McpToolError, mcpAuthorName, mcpEscapeRegex, mcpJson, mcpOk, mcpParseDate, mcpProject, mcpSafely} from "./context"
 import {mcpProjectIdArg} from "./projects"
 
@@ -164,6 +165,8 @@ export function registerMcpSessionTools(server: McpServer, ctx: McpContext) {
             mcpSafely(ctx, "send_session_message", async () => {
                 const session = await sessionFor(ctx, session_id, "questions:reply")
                 await assertSessionNotEnded(session)
+                const {projects} = await useCollections()
+                const project = await projects.findOne({_id: session.projectId}, {projection: {_id: 1, model: 1, autoTranslate: 1}})
                 const author = {userId: ctx.user._id, name: mcpAuthorName(ctx), via: "mcp" as const}
                 const message: ChatMessage = {
                     _id: newId(),
@@ -175,6 +178,7 @@ export function registerMcpSessionTools(server: McpServer, ctx: McpContext) {
                     createdAt: new Date()
                 }
                 await commitSessionMessage(message)
+                if (project) translateMessageInBackground({project, sessionId: session._id, messageId: message._id, targetLanguage: session.visitorLanguage, content})
                 if (claim_handling) await claimHumanHandling(session._id, author, {requireOpenQuestion: true})
                 return mcpOk(`Message posted to session ${session._id} (${session.visitorName || "visitor"}).`, {message: mcpMessageView(message)})
             })

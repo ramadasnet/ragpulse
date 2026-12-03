@@ -22,7 +22,8 @@ const names = [
     "projectModel",
     "cleanFaqText",
     "sessionEnded",
-    "indexFaq"
+    "indexFaq",
+    "createError"
 ] as const
 const original = new Map(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
 // Push notifications of escalations are fire-and-forget and never throw
@@ -166,7 +167,7 @@ describe("visitor answer emails", () => {
         Object.assign(globalThis, {
             useCollections: async () => ({
                 questions: {findOne: async () => ({...question, answeredBy: {name: "Previous responder", via: "admin"}}), updateOne: async () => ({modifiedCount: 1}), countDocuments: async () => 0},
-                sessions: {findOne: findSession(finished), updateOne: async () => {}},
+                sessions: {findOne: findSession(finished), updateOne: async () => ({matchedCount: 1})},
                 messages: {insertOne: async () => {}},
                 projects: {findOne: async () => ({...project, supportDisplayName: {useAdminName: true, customName: "Customer Care"}})}
             }),
@@ -402,7 +403,7 @@ describe("user-specific questions", () => {
         Object.assign(globalThis, {
             useCollections: async () => ({
                 questions: {findOne: async () => question, updateOne: async () => ({modifiedCount: 1}), countDocuments: async () => 0},
-                sessions: {findOne: async () => null, updateOne: async () => {}},
+                sessions: {findOne: async () => null, updateOne: async () => ({matchedCount: 1})},
                 messages: {insertOne: async () => {}},
                 projects: {findOne: async () => project},
                 faqs: {insertOne: async (doc: any) => faqs.push(doc)}
@@ -432,6 +433,7 @@ describe("user-specific questions", () => {
                     updateOne: async (_: unknown, update: {$unset?: Partial<Record<keyof typeof chat, "">>}) => {
                         if (update.$unset?.humanHandledAt === "") delete chat.humanHandledAt
                         if (update.$unset?.humanHandledBy === "") delete chat.humanHandledBy
+                        return {matchedCount: 1}
                     }
                 }
             })
@@ -439,6 +441,23 @@ describe("user-specific questions", () => {
         const result = await replyToQuestion({questionId: "q1", answer: "Use the reset link.", author, addToFaq: false, notifyVisitor: false})
         expect(result.message?.content).toBe("Use the reset link.")
         expect(chat).toEqual(released ? {} : before)
+    })
+
+    test("a conversation ended while the reply is prepared gets no message", async () => {
+        mockReply({_id: "q1", projectId: "project", sessionId: "session", question: "How do I reset my password?", status: "open", createdAt: new Date()})
+        const collections = await (globalThis as any).useCollections()
+        const deleted: unknown[] = []
+        Object.assign(globalThis, {
+            createError: (input: {statusCode: number; statusMessage: string}) => Object.assign(new Error(input.statusMessage), input),
+            useCollections: async () => ({
+                ...collections,
+                sessions: {...collections.sessions, updateOne: async () => ({matchedCount: 0})},
+                messages: {insertOne: async () => {}, deleteOne: async (filter: unknown) => deleted.push(filter)}
+            })
+        })
+        const result = await replyToQuestion({questionId: "q1", answer: "Use the reset link.", author, addToFaq: false, notifyVisitor: false})
+        expect(result.message).toBeUndefined()
+        expect(deleted).toEqual([{_id: "faq"}])
     })
 
     test.each([

@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import {AlertTriangle, Globe, ImageUp, RotateCcw, Send, Trash2} from "@lucide/vue"
 import type {IngestDetail, Project, ProjectPermission} from "#shared/types"
-import {DEFAULT_SUPPORT_DISPLAY_NAME, INGEST_DETAIL_INFO, INGEST_DETAILS, MANUAL_REFRESH, projectIngestDetail, REFRESH_PRESETS} from "#shared/types"
+import {DEFAULT_RATE_LIMIT, DEFAULT_SUPPORT_DISPLAY_NAME, INGEST_DETAIL_INFO, INGEST_DETAILS, MANUAL_REFRESH, MAX_RATE_LIMIT, projectIngestDetail, REFRESH_PRESETS} from "#shared/types"
 import {SYSTEM_INSTRUCTION_TEMPLATES, systemInstructionTemplate} from "#shared/utils/instructions"
 import {CHAT_LANGUAGES, languageLabel} from "#shared/utils/languages"
 import {DEFAULT_ESCALATION_WEBHOOK_BODY, ESCALATION_WEBHOOK_PLACEHOLDERS} from "#shared/utils/webhook"
 
-type ProjectWithPerms = Project & {permissions: ProjectPermission[]; globalAutoTranslate?: boolean; globalDefaultLanguage?: string}
+type ProjectWithPerms = Project & {permissions: ProjectPermission[]; globalAutoTranslate?: boolean; globalDefaultLanguage?: string; globalRateLimit?: number}
 
 const projectId = useProjectId()
 const allowed = await guardProjectPage(projectId.value!, "settings:edit")
@@ -32,7 +32,7 @@ interface Form {
     showCodeSources: boolean
     autoTranslate: "" | "on" | "off"
     defaultLanguage: string
-    rateLimit: number
+    rateLimit: number | ""
     supportEmail: string
     supportDisplayName: NonNullable<Project["supportDisplayName"]>
     refreshIntervalHours: number
@@ -53,7 +53,7 @@ function toForm(p: Project): Form {
         showCodeSources: p.showCodeSources,
         autoTranslate: p.autoTranslate === true ? "on" : p.autoTranslate === false ? "off" : "",
         defaultLanguage: p.defaultLanguage || "",
-        rateLimit: p.rateLimit,
+        rateLimit: p.rateLimit ?? "",
         supportEmail: p.supportEmail || "",
         supportDisplayName: {useAdminName: p.supportDisplayName?.useAdminName ?? false, customName: p.supportDisplayName?.customName || DEFAULT_SUPPORT_DISPLAY_NAME},
         refreshIntervalHours: p.refreshIntervalHours,
@@ -106,7 +106,7 @@ const errors = computed(() => {
         e.website = "Enter a valid URL, e.g. https://example.com"
     }
     if (f.supportEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.supportEmail.trim())) e.supportEmail = "Enter a valid email"
-    if (!Number.isInteger(Number(f.rateLimit)) || f.rateLimit < 0 || f.rateLimit > 1000) e.rateLimit = "Between 0 and 1000"
+    if (f.rateLimit !== "" && (!Number.isInteger(f.rateLimit) || f.rateLimit < 0 || f.rateLimit > MAX_RATE_LIMIT)) e.rateLimit = `Between 0 and ${MAX_RATE_LIMIT}`
     if (f.webhookUrl.trim()) {
         try {
             const u = new URL(f.webhookUrl.trim())
@@ -182,7 +182,7 @@ async function save() {
                     showCodeSources: f.showCodeSources,
                     autoTranslate: f.autoTranslate === "on" ? true : f.autoTranslate === "off" ? false : null,
                     defaultLanguage: f.defaultLanguage,
-                    rateLimit: Number(f.rateLimit),
+                    rateLimit: f.rateLimit === "" ? null : f.rateLimit,
                     supportEmail: f.supportEmail.trim(),
                     supportDisplayName: f.supportDisplayName,
                     refreshIntervalHours: Number(f.refreshIntervalHours),
@@ -193,7 +193,7 @@ async function save() {
         reindex ? "Settings saved, sources are being re-indexed" : "Settings saved"
     )
     if (!updated) return
-    project.value = {...updated, globalAutoTranslate: project.value?.globalAutoTranslate, globalDefaultLanguage: project.value?.globalDefaultLanguage}
+    project.value = {...updated, globalAutoTranslate: project.value?.globalAutoTranslate, globalDefaultLanguage: project.value?.globalDefaultLanguage, globalRateLimit: project.value?.globalRateLimit}
     refreshProjects().catch(() => {})
 }
 
@@ -207,6 +207,7 @@ const autoTranslateOptions = computed(() => [
     {value: "off", label: "Off"}
 ])
 const defaultLanguageOptions = computed(() => [{value: "", label: `Use global default (${languageLabel(project.value?.globalDefaultLanguage || "en")})`}, ...CHAT_LANGUAGES.map((l) => ({value: l.code, label: languageLabel(l.code)}))])
+const globalRateLimit = computed(() => project.value?.globalRateLimit ?? DEFAULT_RATE_LIMIT)
 
 const instructionTemplateOptions = [{value: "", label: "Choose a template", disabled: true}, ...SYSTEM_INSTRUCTION_TEMPLATES.map((name) => ({value: name, label: name}))]
 const instructionTemplate = computed({
@@ -413,7 +414,20 @@ async function deleteProject() {
             <UiCard title="Limits & support" description="Protect your budget and route hard questions to humans.">
                 <div class="stack" style="--gap: 18px">
                     <div class="grid-2">
-                        <UiInput v-model.number="form.rateLimit" type="number" min="0" max="1000" label="Messages per conversation" :error="errors.rateLimit" hint="Visitor messages before the chat offers to contact support. 0 = unlimited." />
+                        <UiInput
+                            v-model.number="form.rateLimit"
+                            type="number"
+                            :min="0"
+                            :max="MAX_RATE_LIMIT"
+                            label="Messages per conversation"
+                            :placeholder="globalRateLimit === 0 ? 'Global default (unlimited)' : `Global default (${globalRateLimit})`"
+                            :error="errors.rateLimit"
+                            hint="Visitor messages before the chat offers to contact support. Leave empty to use the global default. 0 = unlimited."
+                        >
+                            <template #aside>
+                                <button type="button" class="link-btn tiny" :disabled="form.rateLimit === ''" @click="form.rateLimit = ''"><RotateCcw :size="12" /> Reset to default</button>
+                            </template>
+                        </UiInput>
                         <UiInput v-model="form.supportEmail" type="email" label="Support email" optional placeholder="support@example.com" :error="errors.supportEmail" hint="Receives escalated questions. Leave empty to disable email escalation." />
                     </div>
                     <UiToggle v-model="form.supportDisplayName.useAdminName" label="Show the replying admin’s name" description="Visitors see the admin’s name on current and past replies. Other support replies still use the support display name." />
@@ -569,6 +583,10 @@ async function deleteProject() {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+}
+.link-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
 }
 .explain {
     align-self: end;

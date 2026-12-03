@@ -12,7 +12,9 @@ import {
     DEFAULT_CHAT_AUTO_CLOSE_DAYS,
     DEFAULT_HUMAN_TAKEOVER_WAIT_MINUTES,
     DEFAULT_QUESTION_RETENTION_DAYS,
+    DEFAULT_RATE_LIMIT,
     HUMAN_TAKEOVER_MAX_WAIT_MINUTES,
+    MAX_RATE_LIMIT,
     QUESTION_RETENTION_MAX_DAYS,
     SYNC_HISTORY_MAX_DAYS
 } from "#shared/types"
@@ -122,6 +124,7 @@ export function defaultAppSettings(): AppSettings {
         syncHistoryDays: syncHistoryDays(config.sync.historyDays),
         questionRetentionDays: DEFAULT_QUESTION_RETENTION_DAYS,
         globalInstructions: DEFAULT_GLOBAL_INSTRUCTIONS,
+        defaultRateLimit: DEFAULT_RATE_LIMIT,
         answerEmailDelayMinutes: answerEmailDelayMinutes(config.chat.answerEmailDelayMinutes),
         humanTakeoverWaitMinutes: humanTakeoverWaitMinutes(config.chat.humanTakeoverWaitMinutes),
         chatAutoCloseDays: DEFAULT_CHAT_AUTO_CLOSE_DAYS,
@@ -239,6 +242,7 @@ export const settingsPatchSchema = z
         /** 0 = keep forever */
         questionRetentionDays: z.number().int().min(0).max(QUESTION_RETENTION_MAX_DAYS),
         globalInstructions: z.string().trim().max(20_000),
+        defaultRateLimit: z.number().int().min(0).max(MAX_RATE_LIMIT),
         answerEmailDelayMinutes: z.number().int().min(0).max(ANSWER_EMAIL_MAX_DELAY_MINUTES),
         humanTakeoverWaitMinutes: z.number().int().min(0).max(HUMAN_TAKEOVER_MAX_WAIT_MINUTES),
         /** 0 = never */

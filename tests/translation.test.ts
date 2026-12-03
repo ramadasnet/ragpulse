@@ -1,5 +1,6 @@
 import {afterEach, describe, expect, mock, test} from "bun:test"
 import type {ChatMessage, ChatSession, Project} from "../shared/types"
+import {DEFAULT_RATE_LIMIT, MAX_RATE_LIMIT} from "../shared/types"
 import {CHAT_LANGUAGE_CODES, CHAT_LANGUAGES, isValidLanguageCode, languageLabel, languageName} from "../shared/utils/languages"
 
 mock.module("#shared/types", () => import("../shared/types/index.ts"))
@@ -47,6 +48,33 @@ describe("shared/utils/languages", () => {
 })
 
 describe("project & global settings schemas", () => {
+    test("new project limits inherit the global setting and can be overridden or reset", () => {
+        Object.assign(globalThis, {newId: () => "proj-1", allowedHostPatterns: () => []})
+        const project = buildProject({title: "Docs", website: "https://example.com"})
+        expect(project.rateLimit).toBeUndefined()
+        expect(publicChatConfig(project, {defaultRateLimit: DEFAULT_RATE_LIMIT}).rateLimit).toBe(20)
+        expect(publicChatConfig(project, {defaultRateLimit: 35}).rateLimit).toBe(35)
+        expect(publicChatConfig(project, {defaultRateLimit: 0}).rateLimit).toBe(0)
+
+        const {$set} = buildProjectUpdate(project, projectUpdateSchema.parse({rateLimit: 0}))
+        const overridden = {...project, ...$set}
+        expect(publicChatConfig(overridden, {defaultRateLimit: 35}).rateLimit).toBe(0)
+        expect(publicChatConfig({...project, rateLimit: 20}, {defaultRateLimit: 35}).rateLimit).toBe(20)
+
+        const {$unset} = buildProjectUpdate(overridden, projectUpdateSchema.parse({rateLimit: null}))
+        expect($unset).toEqual({rateLimit: ""})
+    })
+
+    test("global and project limits accept only whole numbers between zero and the maximum", () => {
+        expect(settingsPatchSchema.parse({defaultRateLimit: 0})).toEqual({defaultRateLimit: 0})
+        expect(settingsPatchSchema.parse({defaultRateLimit: MAX_RATE_LIMIT})).toEqual({defaultRateLimit: MAX_RATE_LIMIT})
+        expect(settingsPatchSchema.safeParse({defaultRateLimit: null}).success).toBe(false)
+        for (const rateLimit of [-1, 1.5, MAX_RATE_LIMIT + 1]) {
+            expect(settingsPatchSchema.safeParse({defaultRateLimit: rateLimit}).success).toBe(false)
+            expect(projectUpdateSchema.safeParse({rateLimit}).success).toBe(false)
+        }
+    })
+
     test("project leaves autoTranslate and defaultLanguage unset (inherit global) and allows overriding or clearing them", () => {
         Object.assign(globalThis, {newId: () => "proj-1"})
         const project = buildProject({title: "Docs", website: "https://example.com"})
@@ -112,7 +140,7 @@ describe("public chat serialization", () => {
 
     test("does not expose autoTranslate toggle to visitors in publicChatConfig", () => {
         Object.assign(globalThis, {allowedHostPatterns: () => []})
-        expect("autoTranslate" in publicChatConfig(project)).toBe(false)
+        expect("autoTranslate" in publicChatConfig(project, {defaultRateLimit: DEFAULT_RATE_LIMIT})).toBe(false)
         expect(publicChatSession(session).visitorLanguage).toBe("pt")
     })
 

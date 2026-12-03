@@ -1,5 +1,6 @@
 import type {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js"
 import {z} from "zod"
+import {projectRateLimit} from "#shared/types"
 import {type McpContext, mcpOk, mcpProject, mcpSafely} from "./context"
 
 export const mcpProjectIdArg = z.string().min(1).describe("Project id (see list_projects)")
@@ -67,7 +68,7 @@ export function registerMcpProjectTools(server: McpServer, ctx: McpContext) {
                         model: await projectModel(project),
                         temperature: project.temperature,
                         systemInstructions: project.systemInstructions,
-                        rateLimit: project.rateLimit,
+                        rateLimit: projectRateLimit(project, await getAppSettings()),
                         supportEmail: project.supportEmail,
                         allowedDomains: project.allowedDomains,
                         refreshIntervalHours: project.refreshIntervalHours,

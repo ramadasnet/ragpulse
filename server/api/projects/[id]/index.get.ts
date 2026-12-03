@@ -4,6 +4,7 @@ export default defineEventHandler(async (event) => {
     return {
         ...projectForUser(user, project),
         permissions: projectPermissions(user, project._id),
+        globalRateLimit: app.defaultRateLimit,
         globalAutoTranslate: !!app.autoTranslate,
         globalDefaultLanguage: app.defaultLanguage || "en"
     }

@@ -1,4 +1,5 @@
 import type {ChatSession} from "#shared/types"
+import {projectRateLimit} from "#shared/types"
 import {allowedUploadExtensions, isUploadNameAllowed} from "#shared/utils/uploads"
 import logger from "../../../../../utils/logger"
 
@@ -29,7 +30,8 @@ export default defineEventHandler(async (event) => {
     if (session.flagged) throw createError({statusCode: 403, statusMessage: "File uploads are blocked in this conversation"})
 
     const human = !!session.humanHandledAt
-    if (!human && (session.limitReached || (project.rateLimit > 0 && session.userMessageCount >= project.rateLimit))) {
+    const rateLimit = projectRateLimit(project, settings)
+    if (!human && (session.limitReached || (rateLimit > 0 && session.userMessageCount >= rateLimit))) {
         throw createError({statusCode: 403, statusMessage: "You've reached the message limit for this conversation"})
     }
     const rawName = rawFileName(getRequestHeader(event, "x-file-name") || "").slice(0, 2000)

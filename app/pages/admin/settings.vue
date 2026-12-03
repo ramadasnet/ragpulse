@@ -419,14 +419,9 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
         </div>
 
         <form v-else class="stack section-stack sections" novalidate @submit.prevent="save">
-            <UiCard>
-                <template #header>
-                    <div class="row" style="--gap: 8px">
-                        <ShieldCheck :size="16" class="dim" />
-                        <h2 class="card-title">Global system instructions</h2>
-                    </div>
-                </template>
-                <div class="stack" style="--gap: 16px">
+            <UiCard title="Global system instructions">
+                <template #icon><ShieldCheck :size="18" /></template>
+                <div class="stack settings-fields">
                     <p class="small muted">Base instructions used by all projects. They are added to every answer and take precedence over the instructions of each project.</p>
                     <UiTextarea
                         v-model="form.globalInstructions"
@@ -445,14 +440,9 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                 </div>
             </UiCard>
 
-            <UiCard>
-                <template #header>
-                    <div class="row" style="--gap: 8px">
-                        <KeyRound :size="16" class="dim" />
-                        <h2 class="card-title">AI Providers</h2>
-                    </div>
-                </template>
-                <div class="stack" style="--gap: 16px">
+            <UiCard title="AI Providers">
+                <template #icon><KeyRound :size="18" /></template>
+                <div class="stack settings-fields">
                     <p class="small muted">The APIs used for chat answers and embeddings, for every project. A provider is enabled once it has an API key, and the model pickers list the models of all enabled providers.</p>
                     <div v-if="noEmbeddings" class="notice warn" role="alert">
                         <AlertTriangle :size="16" class="warn-icon" />
@@ -461,65 +451,66 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                             <p class="tiny muted">Knowledge is indexed and searched with embeddings, which not every provider offers (OpenCode Go, Anthropic and xAI don't). Enable {{ EMBEDDING_PROVIDER_NAMES }}.</p>
                         </div>
                     </div>
-                    <AdminProviderPicker v-model="provider" label="AI provider" :status="providerStatus" :hint="providerHint" />
-                    <UiInput
-                        v-if="provider === 'custom'"
-                        v-model="baseUrl"
-                        label="Base URL"
-                        inputmode="url"
-                        autocomplete="off"
-                        :placeholder="aiProviderBaseUrlPlaceholder"
-                        :hint="aiProviderBaseUrlHint"
-                        @keydown.enter.prevent="testProvider(provider)"
-                    />
-                    <UiInput
-                        :key="provider"
-                        v-model="keys[provider]"
-                        secret
-                        :label="provider === 'custom' ? 'API key' : `${providerInfo.name} API key`"
-                        :optional="provider === 'custom'"
-                        :placeholder="providerView?.hasApiKey ? '•••••••• (configured)' : providerInfo.keyPlaceholder"
-                        :error="testErrors[provider]"
-                        :hint="keyHint"
-                        @keydown.enter.prevent="testProvider(provider)"
-                    >
-                        <template v-if="providerView?.saved" #aside>
-                            <button type="button" class="link-btn tiny" @click="removeCredentials(provider)">{{ provider === "custom" ? "Remove" : "Remove key" }}</button>
-                        </template>
-                    </UiInput>
-                    <div class="row end">
-                        <UiButton variant="secondary" size="sm" :loading="testing.includes(provider)" :disabled="testing.includes(provider) || (!pendingCredentials(provider) && !providerEnabled(provider))" @click="testProvider(provider)">
-                            {{ pendingCredentials(provider) ? "Test and save" : "Test again" }}
-                        </UiButton>
+                    <div class="stack settings-fields">
+                        <h3>Provider credentials</h3>
+                        <AdminProviderPicker v-model="provider" label="AI provider" :status="providerStatus" :hint="providerHint" />
+                        <UiInput
+                            v-if="provider === 'custom'"
+                            v-model="baseUrl"
+                            label="Base URL"
+                            inputmode="url"
+                            autocomplete="off"
+                            :placeholder="aiProviderBaseUrlPlaceholder"
+                            :hint="aiProviderBaseUrlHint"
+                            @keydown.enter.prevent="testProvider(provider)"
+                        />
+                        <UiInput
+                            :key="provider"
+                            v-model="keys[provider]"
+                            secret
+                            :label="provider === 'custom' ? 'API key' : `${providerInfo.name} API key`"
+                            :optional="provider === 'custom'"
+                            :placeholder="providerView?.hasApiKey ? '•••••••• (configured)' : providerInfo.keyPlaceholder"
+                            :error="testErrors[provider]"
+                            :hint="keyHint"
+                            @keydown.enter.prevent="testProvider(provider)"
+                        >
+                            <template v-if="providerView?.saved" #aside>
+                                <button type="button" class="link-btn tiny" @click="removeCredentials(provider)">{{ provider === "custom" ? "Remove" : "Remove key" }}</button>
+                            </template>
+                        </UiInput>
+                        <div class="row end">
+                            <UiButton variant="secondary" size="sm" :loading="testing.includes(provider)" :disabled="testing.includes(provider) || (!pendingCredentials(provider) && !providerEnabled(provider))" @click="testProvider(provider)">
+                                {{ pendingCredentials(provider) ? "Test and save" : "Test again" }}
+                            </UiButton>
+                        </div>
                     </div>
-                    <AdminModelPicker v-model="form.defaultModel" label="Default model" hint="Used by every project that doesn't pick a model of its own. Any chat model of the enabled providers." />
-                    <p v-if="errors.defaultModel" class="field-error">{{ errors.defaultModel }}</p>
-                    <UiToggle
-                        v-model="form.fallback"
-                        label="Use a fallback model"
-                        description="When a request to a model fails (chat answers, FAQ imports, summaries), it is retried once with this model. Pick one of another provider to survive provider outages."
-                    />
-                    <template v-if="form.fallback">
-                        <AdminModelPicker v-model="form.fallbackModel" label="Fallback model" hint="Any chat model of the enabled providers." />
-                        <p v-if="errors.fallbackModel" class="field-error">{{ errors.fallbackModel }}</p>
-                    </template>
-                    <AdminModelPicker
-                        v-model="form.decisionModel"
-                        label="Decision model"
-                        :default-model="form.defaultModel"
-                        hint="A small, cheap model for quick yes / no decisions, like tagging escalated questions as user specific. Pick the default model to use each project's own model."
-                    />
+                    <div class="stack settings-fields settings-group">
+                        <h3>Chat models</h3>
+                        <AdminModelPicker v-model="form.defaultModel" label="Default model" hint="Used by every project that doesn't pick a model of its own. Any chat model of the enabled providers." />
+                        <p v-if="errors.defaultModel" class="field-error">{{ errors.defaultModel }}</p>
+                        <UiToggle
+                            v-model="form.fallback"
+                            label="Use a fallback model"
+                            description="When a request to a model fails (chat answers, FAQ imports, summaries), it is retried once with this model. Pick one of another provider to survive provider outages."
+                        />
+                        <template v-if="form.fallback">
+                            <AdminModelPicker v-model="form.fallbackModel" label="Fallback model" hint="Any chat model of the enabled providers." />
+                            <p v-if="errors.fallbackModel" class="field-error">{{ errors.fallbackModel }}</p>
+                        </template>
+                        <AdminModelPicker
+                            v-model="form.decisionModel"
+                            label="Decision model"
+                            :default-model="form.defaultModel"
+                            hint="A small, cheap model for quick yes / no decisions, like tagging escalated questions as user specific. Pick the default model to use each project's own model."
+                        />
+                    </div>
                 </div>
             </UiCard>
 
-            <UiCard>
-                <template #header>
-                    <div class="row" style="--gap: 8px">
-                        <Languages :size="16" class="dim" />
-                        <h2 class="card-title">Auto-translation</h2>
-                    </div>
-                </template>
-                <div class="stack" style="--gap: 16px">
+            <UiCard title="Auto-translation">
+                <template #icon><Languages :size="18" /></template>
+                <div class="stack settings-fields">
                     <UiToggle
                         v-model="form.autoTranslate"
                         label="Auto-translate conversations"
@@ -540,14 +531,9 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                 </div>
             </UiCard>
 
-            <UiCard>
-                <template #header>
-                    <div class="row" style="--gap: 8px">
-                        <Code2 :size="16" class="dim" />
-                        <h2 class="card-title">Source code summaries</h2>
-                    </div>
-                </template>
-                <div class="stack" style="--gap: 16px">
+            <UiCard title="Source code summaries">
+                <template #icon><Code2 :size="18" /></template>
+                <div class="stack settings-fields">
                     <UiToggle
                         v-model="form.summarize"
                         label="Summarize source code of git repositories"
@@ -561,14 +547,9 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                 </div>
             </UiCard>
 
-            <UiCard>
-                <template #header>
-                    <div class="row" style="--gap: 8px">
-                        <Sparkles :size="16" class="dim" />
-                        <h2 class="card-title">Embeddings</h2>
-                    </div>
-                </template>
-                <div class="stack" style="--gap: 16px">
+            <UiCard title="Embeddings">
+                <template #icon><Sparkles :size="18" /></template>
+                <div class="stack settings-fields">
                     <p class="small muted">Turns knowledge and visitor questions into vectors for retrieval. Applies to every project.</p>
 
                     <div v-if="reembedding" class="notice info" role="status" aria-live="polite">
@@ -613,14 +594,9 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
 
             <AdminUploadsCard v-if="form" :form="form" :errors="errors" :settings="data.settings" @remove-bucket="removeBucket" />
 
-            <UiCard>
-                <template #header>
-                    <div class="row" style="--gap: 8px">
-                        <Bot :size="16" class="dim" />
-                        <h2 class="card-title">Website crawler</h2>
-                    </div>
-                </template>
-                <div class="stack" style="--gap: 16px">
+            <UiCard title="Website crawler">
+                <template #icon><Bot :size="18" /></template>
+                <div class="stack settings-fields">
                     <UiInput
                         v-model="form.userAgent"
                         label="User-Agent"
@@ -644,14 +620,9 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                 </div>
             </UiCard>
 
-            <UiCard>
-                <template #header>
-                    <div class="row" style="--gap: 8px">
-                        <Mail :size="16" class="dim" />
-                        <h2 class="card-title">Escalation & emails</h2>
-                    </div>
-                </template>
-                <div class="stack" style="--gap: 16px">
+            <UiCard title="Escalation & emails">
+                <template #icon><Mail :size="18" /></template>
+                <div class="stack settings-fields">
                     <UiInput
                         v-model.number="form.humanTakeoverWaitMinutes"
                         type="number"
@@ -673,14 +644,9 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                 </div>
             </UiCard>
 
-            <UiCard>
-                <template #header>
-                    <div class="row" style="--gap: 8px">
-                        <Eraser :size="16" class="dim" />
-                        <h2 class="card-title">Cleanup</h2>
-                    </div>
-                </template>
-                <div class="stack" style="--gap: 16px">
+            <UiCard title="Cleanup">
+                <template #icon><Eraser :size="18" /></template>
+                <div class="stack settings-fields">
                     <UiInput
                         v-model.number="form.chatAutoCloseDays"
                         type="number"
@@ -727,6 +693,16 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
 <style scoped>
 .sections {
     padding-bottom: 72px;
+}
+.settings-fields {
+    gap: 20px;
+}
+.settings-group {
+    border-top: 1px solid var(--section-divider);
+    padding-top: 20px;
+}
+.sections :deep(.field-hint) {
+    color: var(--text-muted);
 }
 .link-btn {
     background: none;

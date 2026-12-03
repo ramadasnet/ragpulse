@@ -6,9 +6,12 @@ withDefaults(defineProps<{title?: string; description?: string; pad?: boolean}>(
     <section class="panel card">
         <header v-if="title || $slots.actions || $slots.header" class="card-head">
             <slot name="header">
-                <div class="card-heading stack" style="--gap: 4px">
-                    <h2 class="card-title">{{ title }}</h2>
-                    <p v-if="description" class="muted small">{{ description }}</p>
+                <div class="card-heading">
+                    <span v-if="$slots.icon" class="card-icon" aria-hidden="true"><slot name="icon" /></span>
+                    <div class="stack" style="--gap: 4px">
+                        <h2 class="card-title">{{ title }}</h2>
+                        <p v-if="description" class="muted small">{{ description }}</p>
+                    </div>
                 </div>
             </slot>
             <div v-if="$slots.actions" class="card-actions row"><slot name="actions" /></div>
@@ -21,6 +24,7 @@ withDefaults(defineProps<{title?: string; description?: string; pad?: boolean}>(
 <style scoped>
 .card {
     --card-inset: 16px;
+    background: var(--section-body-bg);
     border-color: var(--section-border);
     overflow: hidden;
 }
@@ -31,20 +35,33 @@ withDefaults(defineProps<{title?: string; description?: string; pad?: boolean}>(
     gap: 10px 16px;
     padding: 14px var(--card-inset);
     background: var(--section-heading-bg);
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--section-divider);
 }
 .card-heading {
     flex: 1 1 200px;
     min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.card-icon {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-sm);
+    background: var(--accent-soft);
+    color: var(--accent);
 }
 .card-actions {
     margin-inline-start: auto;
 }
 .card-head :deep(.card-title) {
-    font-size: 16px;
+    font-size: 17px;
 }
 .card-body {
-    padding: var(--card-inset);
+    padding: calc(var(--card-inset) + 4px) var(--card-inset);
 }
 .card-foot {
     padding: 12px var(--card-inset);
@@ -56,7 +73,7 @@ withDefaults(defineProps<{title?: string; description?: string; pad?: boolean}>(
 }
 @media (min-width: 721px) {
     .card {
-        --card-inset: 20px;
+        --card-inset: 24px;
     }
 }
 </style>

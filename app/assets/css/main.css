@@ -13,8 +13,10 @@
     --info: #60a5fa;
     --info-soft: rgb(96 165 250 / 0.12);
 
-    --section-heading-bg: var(--surface-2);
-    --section-border: var(--border-strong);
+    --section-body-bg: color-mix(in srgb, var(--surface) 45%, var(--surface-3));
+    --section-heading-bg: color-mix(in srgb, var(--surface-3) 90%, var(--text));
+    --section-divider: color-mix(in srgb, var(--section-heading-bg) 90%, var(--text));
+    --section-border: var(--surface-3);
     --shadow: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 8px 30px rgb(0 0 0 / 0.35);
     --sidebar-w: 248px;
 }
@@ -35,11 +37,11 @@ hr {
     gap: var(--gap, 12px);
 }
 .section-stack {
-    row-gap: 20px;
+    row-gap: 24px;
 }
 @media (min-width: 721px) {
     .section-stack {
-        row-gap: 24px;
+        row-gap: 36px;
     }
 }
 .row {

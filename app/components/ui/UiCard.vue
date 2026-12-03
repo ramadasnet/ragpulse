@@ -75,17 +75,16 @@ withDefaults(defineProps<{title?: string; description?: string; pad?: boolean}>(
     justify-content: flex-end;
     gap: 8px;
 }
-@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-    @media (prefers-reduced-transparency: no-preference) {
-        .card {
-            background: color-mix(in srgb, var(--section-body-bg) 72%, transparent);
-            -webkit-backdrop-filter: blur(14px) saturate(135%);
-            backdrop-filter: blur(14px) saturate(135%);
-        }
-        .card-head {
-            background: linear-gradient(110deg, rgb(233 246 255 / 0.1), transparent 75%), color-mix(in srgb, var(--section-heading-bg) 80%, transparent);
-            box-shadow: var(--glass-sheen);
-        }
+/* Glass look without backdrop-filter: cards sit only over the fixed, smooth
+   shell gradient, so a blur there is invisible but would re-run per card on
+   every scroll frame. Translucency alone lets the tint show through. */
+@media (prefers-reduced-transparency: no-preference) {
+    .card {
+        background: color-mix(in srgb, var(--section-body-bg) 72%, transparent);
+    }
+    .card-head {
+        background: linear-gradient(110deg, rgb(233 246 255 / 0.1), transparent 75%), color-mix(in srgb, var(--section-heading-bg) 80%, transparent);
+        box-shadow: var(--glass-sheen);
     }
 }
 @media (min-width: 721px) {

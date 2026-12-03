@@ -1,7 +1,7 @@
 import type {AnswerEmailStatus, ChatMessage, ChatSession, Faq, Project, Question, QuestionReason} from "#shared/types"
 import {commitSessionMessage, supportReplyName} from "./chat-public"
 import logger from "./logger"
-import {translateMessageInBackground} from "./translation"
+import {sessionVisitorTargetLanguage, translateMessageInBackground} from "./translation"
 
 export interface ReplyAuthor {
     userId?: string
@@ -305,7 +305,7 @@ export async function replyToQuestion(params: {
     const claimed = question.status === "open" ? (await questions.updateOne({_id: question._id, status: "open"}, {$set: update})).modifiedCount > 0 : false
     if (params.onlyOpen && !claimed) throw createError({statusCode: 409, statusMessage: "Question was already answered or dismissed"})
 
-    const session = await sessions.findOne({_id: question.sessionId}, {projection: {visitorSeenAt: 1, learnedFaqId: 1, endedAt: 1, endReason: 1, lastMessageAt: 1, finishedAt: 1, visitorLanguage: 1}})
+    const session = await sessions.findOne({_id: question.sessionId}, {projection: {visitorSeenAt: 1, learnedFaqId: 1, endedAt: 1, endReason: 1, lastMessageAt: 1, finishedAt: 1, visitorLanguage: 1, adminLanguage: 1}})
     let ended = !!session && (await sessionEnded(session))
     let message: ChatMessage | undefined
     let counted = false
@@ -334,7 +334,7 @@ export async function replyToQuestion(params: {
             }
             try {
                 await commitSessionMessage(message)
-                translateMessageInBackground({project, sessionId: question.sessionId, messageId: message._id, targetLanguage: session?.visitorLanguage, content: answer})
+                translateMessageInBackground({project, sessionId: question.sessionId, messageId: message._id, targetLanguage: sessionVisitorTargetLanguage(session), content: answer})
             } catch (err: any) {
                 if (err?.statusCode !== 409) throw err
                 // The visitor ended the conversation during the translation: the answer is only recorded (and emailed)
@@ -568,7 +568,7 @@ export async function maybePostEmailFallback(project: Project, session: ChatSess
         await messages.deleteOne({_id: message._id})
         return false
     }
-    translateMessageInBackground({project, sessionId: session._id, messageId: message._id, targetLanguage: session.visitorLanguage, content: fallbackContent})
+    translateMessageInBackground({project, sessionId: session._id, messageId: message._id, targetLanguage: sessionVisitorTargetLanguage(session), content: fallbackContent})
     logger.info("Questions.wait", `Email fallback posted for session ${session._id}`, `Project ${project._id}`)
     return true
 }

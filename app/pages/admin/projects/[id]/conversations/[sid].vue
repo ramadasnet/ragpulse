@@ -44,7 +44,7 @@ const adminLanguageOptions = [{value: "", label: "Off"}, ...CHAT_LANGUAGES.map((
 
 function messageTranslation(m: ChatMessage): string | undefined {
     const lang = data.value?.session.adminLanguage
-    if (!data.value?.autoTranslate || !lang || m.role !== "user") return undefined
+    if (!data.value?.autoTranslate || !lang || m.role === "agent") return undefined
     return m.translations?.[lang]
 }
 
@@ -404,10 +404,14 @@ function dayLabel(i: number): string | null {
                         </dl>
                     </UiCard>
 
-                    <UiCard v-if="data.autoTranslate" title="Auto-translation" description="Translates new incoming visitor messages into your chosen language.">
+                    <UiCard
+                        v-if="data.autoTranslate"
+                        title="Auto-translation"
+                        description="Activated automatically when a visitor writes in a non-default language. Translates visitor and AI messages for admins, and reverse-translates your replies to the visitor's language."
+                    >
                         <UiSelect
                             :model-value="data.session.adminLanguage || ''"
-                            label="Translate incoming to"
+                            label="Translate conversation to"
                             :options="adminLanguageOptions"
                             :disabled="!canReply || langPending || !!data.session.endedAt"
                             @update:model-value="onAdminLanguageChange"

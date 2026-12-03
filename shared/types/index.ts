@@ -95,8 +95,10 @@ export interface Project {
     escalationWebhook?: EscalationWebhook
     /** Show source code references under chat answers */
     showCodeSources: boolean
-    /** Allow visitors and admins to enable AI auto-translation per conversation */
+    /** Override the global AI auto-translation toggle for this project. Unset = follow Global Settings. */
     autoTranslate?: boolean
+    /** Expected language code of users and admins for this project. Unset = follow Global Settings. */
+    defaultLanguage?: string
     theme: ChatTheme
     enabled: boolean
     createdAt: Date
@@ -238,10 +240,12 @@ export interface ChatSession {
     uploadCount?: number
     /** Set when the visitor uploaded a malicious file: the file was rejected and the session can't upload anymore */
     flagged?: {at: Date; threat: UploadThreat; fileName: string}
-    /** Target language code for auto-translating incoming messages for the visitor. Unset = off. */
+    /** Language code identified for the visitor (used to reverse-translate human replies). Unset = not identified yet. */
     visitorLanguage?: string
-    /** Target language code for auto-translating incoming visitor messages for admins. Unset = off. */
+    /** Target language code for auto-translating visitor and AI messages for admins. Unset = off. */
     adminLanguage?: string
+    /** Number of visitor messages inspected for automatic language detection (capped at 2). */
+    languageDetectAttempts?: number
     createdAt: Date
     lastMessageAt: Date
 }
@@ -462,6 +466,10 @@ export interface AppSettings {
     fallbackModel: string
     /** Small, cheap model for yes / no decisions, e.g. whether an escalated question is user specific. Empty = the project's chat model. */
     decisionModel: string
+    /** Enable AI auto-translation globally across projects (projects can still override on or off). Default false. */
+    autoTranslate: boolean
+    /** Expected default language code of users and admins (e.g. `en`). Conversations in other languages auto-activate translation. */
+    defaultLanguage: string
     /** Model for auto-translating chat messages. Empty = the project's chat model. */
     translationModel: string
     /** Model that summarizes source code of git repositories. Empty disables summaries. */

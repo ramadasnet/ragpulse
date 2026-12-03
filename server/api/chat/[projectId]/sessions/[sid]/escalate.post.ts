@@ -57,10 +57,11 @@ export default defineEventHandler(async (event) => {
         questionId = question._id
     }
 
+    const {enabled: autoTranslateEnabled} = await resolveAutoTranslate(project)
     return {
         ok: true,
         questionId,
-        message: message ? publicChatMessage(message, project, undefined, session.visitorLanguage) : undefined,
+        message: message ? publicChatMessage(message, project, undefined, session.visitorLanguage, autoTranslateEnabled) : undefined,
         session: publicChatSession(session)
     }
 })

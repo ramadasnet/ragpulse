@@ -155,7 +155,6 @@ export function publicChatConfig(project: Project) {
         icon: project.icon ? `/api/chat/${project._id}/icon?v=${new Date(project.updatedAt).getTime()}` : undefined,
         rateLimit: project.rateLimit,
         hasSupport: !!project.supportEmail,
-        autoTranslate: !!project.autoTranslate,
         allowedHosts: allowedHostPatterns(project)
     }
 }
@@ -200,11 +199,12 @@ export function supportReplyName(project: Pick<Project, "supportDisplayName">, a
 }
 
 /** Message as shown to the visitor. Source code references are dropped when the project hides them. */
-export function publicChatMessage(message: ChatMessage, project: Pick<Project, "showCodeSources" | "supportDisplayName" | "autoTranslate">, discardedUploads?: Set<string>, visitorLanguage?: string) {
+export function publicChatMessage(message: ChatMessage, project: Pick<Project, "showCodeSources" | "supportDisplayName" | "autoTranslate">, discardedUploads?: Set<string>, visitorLanguage?: string, autoTranslateEnabled?: boolean) {
     // Sources stored before the `kind` field existed count as documents
     const all = message.sources?.map((s) => ({...s, kind: s.kind === "code" ? ("code" as const) : ("docs" as const)}))
     const sources = project.showCodeSources === false ? all?.filter((s) => s.kind !== "code") : all
-    const translation = project.autoTranslate && visitorLanguage && message.role !== "user" ? message.translations?.[visitorLanguage] : undefined
+    const enabled = autoTranslateEnabled ?? !!project.autoTranslate
+    const translation = enabled && visitorLanguage && message.role !== "user" ? message.translations?.[visitorLanguage] : undefined
     return {
         _id: message._id,
         role: message.role,

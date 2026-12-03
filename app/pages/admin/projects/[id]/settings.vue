@@ -3,9 +3,10 @@ import {AlertTriangle, Globe, ImageUp, RotateCcw, Send, Trash2} from "@lucide/vu
 import type {IngestDetail, Project, ProjectPermission} from "#shared/types"
 import {DEFAULT_SUPPORT_DISPLAY_NAME, INGEST_DETAIL_INFO, INGEST_DETAILS, MANUAL_REFRESH, projectIngestDetail, REFRESH_PRESETS} from "#shared/types"
 import {SYSTEM_INSTRUCTION_TEMPLATES, systemInstructionTemplate} from "#shared/utils/instructions"
+import {CHAT_LANGUAGES, languageLabel} from "#shared/utils/languages"
 import {DEFAULT_ESCALATION_WEBHOOK_BODY, ESCALATION_WEBHOOK_PLACEHOLDERS} from "#shared/utils/webhook"
 
-type ProjectWithPerms = Project & {permissions: ProjectPermission[]}
+type ProjectWithPerms = Project & {permissions: ProjectPermission[]; globalAutoTranslate?: boolean; globalDefaultLanguage?: string}
 
 const projectId = useProjectId()
 const allowed = await guardProjectPage(projectId.value!, "settings:edit")
@@ -29,7 +30,8 @@ interface Form {
     temperature: number
     systemInstructions: string
     showCodeSources: boolean
-    autoTranslate: boolean
+    autoTranslate: "" | "on" | "off"
+    defaultLanguage: string
     rateLimit: number
     supportEmail: string
     supportDisplayName: NonNullable<Project["supportDisplayName"]>
@@ -49,7 +51,8 @@ function toForm(p: Project): Form {
         temperature: p.temperature,
         systemInstructions: p.systemInstructions,
         showCodeSources: p.showCodeSources,
-        autoTranslate: !!p.autoTranslate,
+        autoTranslate: p.autoTranslate === true ? "on" : p.autoTranslate === false ? "off" : "",
+        defaultLanguage: p.defaultLanguage || "",
         rateLimit: p.rateLimit,
         supportEmail: p.supportEmail || "",
         supportDisplayName: {useAdminName: p.supportDisplayName?.useAdminName ?? false, customName: p.supportDisplayName?.customName || DEFAULT_SUPPORT_DISPLAY_NAME},
@@ -177,7 +180,8 @@ async function save() {
                     temperature: Math.round(Number(f.temperature) * 100) / 100,
                     systemInstructions: f.systemInstructions,
                     showCodeSources: f.showCodeSources,
-                    autoTranslate: f.autoTranslate,
+                    autoTranslate: f.autoTranslate === "on" ? true : f.autoTranslate === "off" ? false : null,
+                    defaultLanguage: f.defaultLanguage,
                     rateLimit: Number(f.rateLimit),
                     supportEmail: f.supportEmail.trim(),
                     supportDisplayName: f.supportDisplayName,
@@ -189,13 +193,20 @@ async function save() {
         reindex ? "Settings saved, sources are being re-indexed" : "Settings saved"
     )
     if (!updated) return
-    project.value = updated
+    project.value = {...updated, globalAutoTranslate: project.value?.globalAutoTranslate, globalDefaultLanguage: project.value?.globalDefaultLanguage}
     refreshProjects().catch(() => {})
 }
 
 function discard() {
     if (project.value) form.value = toForm(project.value)
 }
+
+const autoTranslateOptions = computed(() => [
+    {value: "", label: `Use global setting (${project.value?.globalAutoTranslate ? "On" : "Off"})`},
+    {value: "on", label: "On"},
+    {value: "off", label: "Off"}
+])
+const defaultLanguageOptions = computed(() => [{value: "", label: `Use global default (${languageLabel(project.value?.globalDefaultLanguage || "en")})`}, ...CHAT_LANGUAGES.map((l) => ({value: l.code, label: languageLabel(l.code)}))])
 
 const instructionTemplateOptions = [{value: "", label: "Choose a template", disabled: true}, ...SYSTEM_INSTRUCTION_TEMPLATES.map((name) => ({value: name, label: name}))]
 const instructionTemplate = computed({
@@ -392,7 +403,10 @@ async function deleteProject() {
                         description="Lists the source code used for an answer below it. When off, only the code list is hidden: references stay listed, and answers can still link to code if the visitor asks about it."
                     />
 
-                    <UiToggle v-model="form.autoTranslate" label="Auto-translate messages" description="Allows visitors and admins to activate AI auto-translation to a chosen language per chat session." />
+                    <div class="grid-2">
+                        <UiSelect v-model="form.autoTranslate" label="Auto-translate conversations" :options="autoTranslateOptions" hint="Automatically translates non-default-language conversations for admins and reverse-translates human replies." />
+                        <UiSelect v-model="form.defaultLanguage" label="Default language" :options="defaultLanguageOptions" hint="Expected language of users and admins for this project." />
+                    </div>
                 </div>
             </UiCard>
 

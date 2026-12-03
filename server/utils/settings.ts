@@ -2,6 +2,7 @@
 // Both the admin and the chat instance read them; the cache keeps the chat instance in sync within CACHE_TTL_MS.
 import {z} from "zod"
 import type {AiProviderSettings, AppSettings, Project} from "#shared/types"
+import {CHAT_LANGUAGE_CODES, isValidLanguageCode} from "../../shared/utils/languages"
 import {createHash} from "node:crypto"
 import {AI_PROVIDERS, aiProviderInfo, type AiProviderId} from "#shared/utils/ai-providers"
 import {
@@ -112,6 +113,8 @@ export function defaultAppSettings(): AppSettings {
         defaultModel: String(config.chat.defaultModel || "openrouter/free").trim(),
         fallbackModel: String(config.chat.fallbackModel ?? "").trim(),
         decisionModel: String(config.ai.decisionModel ?? "").trim(),
+        autoTranslate: config.ai.autoTranslate === true || String(config.ai.autoTranslate).toLowerCase() === "true",
+        defaultLanguage: isValidLanguageCode(String(config.ai.defaultLanguage ?? "").trim()) ? String(config.ai.defaultLanguage).trim() : "en",
         translationModel: String(config.ai.translationModel ?? "").trim(),
         codeSummaryModel: String(config.codeSummary.model ?? "").trim(),
         userAgent: String(config.crawler.userAgent || "").trim(),
@@ -222,6 +225,8 @@ export const settingsPatchSchema = z
         defaultModel: modelId,
         fallbackModel: z.union([z.literal(""), modelId]),
         decisionModel: z.union([z.literal(""), modelId]),
+        autoTranslate: z.boolean(),
+        defaultLanguage: z.enum(CHAT_LANGUAGE_CODES),
         translationModel: z.union([z.literal(""), modelId]),
         codeSummaryModel: z.union([z.literal(""), modelId]),
         userAgent: z

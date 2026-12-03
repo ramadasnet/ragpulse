@@ -38,8 +38,9 @@ hr {
     flex-direction: column;
     gap: var(--gap, 12px);
 }
-.stack.section-stack {
-    row-gap: 36px;
+.stack.section-stack,
+.grid-2.section-stack {
+    gap: 36px;
 }
 .row {
     display: flex;

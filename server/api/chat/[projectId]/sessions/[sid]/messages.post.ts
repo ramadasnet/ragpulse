@@ -1,5 +1,6 @@
 import {z} from "zod"
 import type {ChatMessage, Upload} from "#shared/types"
+import {projectRateLimit} from "#shared/types"
 import {attachmentsText, UPLOAD_MAX_PER_MESSAGE} from "#shared/utils/uploads"
 import logger from "../../../../../utils/logger"
 
@@ -77,10 +78,11 @@ export default defineEventHandler(async (event) => {
         session.languageDetectAttempts = current?.languageDetectAttempts
         const {enabled: autoTranslateEnabled} = await resolveAutoTranslate(project)
 
-        if (!human && (session.limitReached || (project.rateLimit > 0 && session.userMessageCount >= project.rateLimit))) {
+        const rateLimit = projectRateLimit(project, await getAppSettings())
+        if (!human && (session.limitReached || (rateLimit > 0 && session.userMessageCount >= rateLimit))) {
             if (!session.limitReached) {
                 await sessions.updateOne({_id: session._id}, {$set: {limitReached: true}})
-                logger.info("Chat.limit", `Session ${session._id}`, `Project ${project._id}`, `Message limit reached (${project.rateLimit})`)
+                logger.info("Chat.limit", `Session ${session._id}`, `Project ${project._id}`, `Message limit reached (${rateLimit})`)
             }
             send("limit", {
                 message: "You've reached the message limit for this conversation. Send your question to our team and we'll get back to you.",

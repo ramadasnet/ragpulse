@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {AlertTriangle, Bot, Code2, Eraser, KeyRound, Languages, Mail, ShieldCheck, Sparkles} from "@lucide/vue"
 import type {AppSettingsView, EmbeddingStatus} from "#shared/types"
-import {ANSWER_EMAIL_MAX_DELAY_MINUTES, CHAT_AUTO_CLOSE_MAX_DAYS, HUMAN_TAKEOVER_MAX_WAIT_MINUTES, QUESTION_RETENTION_MAX_DAYS, SYNC_HISTORY_MAX_DAYS} from "#shared/types"
+import {ANSWER_EMAIL_MAX_DELAY_MINUTES, CHAT_AUTO_CLOSE_MAX_DAYS, HUMAN_TAKEOVER_MAX_WAIT_MINUTES, MAX_RATE_LIMIT, QUESTION_RETENTION_MAX_DAYS, SYNC_HISTORY_MAX_DAYS} from "#shared/types"
 import {AI_PROVIDERS, aiProviderInfo, EMBEDDING_PROVIDER_NAMES, type AiProviderId} from "#shared/utils/ai-providers"
 import {DEFAULT_GLOBAL_INSTRUCTIONS} from "#shared/utils/instructions"
 import {CHAT_LANGUAGES, languageLabel} from "#shared/utils/languages"
@@ -49,6 +49,7 @@ interface Form {
     syncHistoryDays: number | string
     questionRetentionDays: number | string
     globalInstructions: string
+    defaultRateLimit: number | string
     answerEmailDelayMinutes: number | string
     humanTakeoverWaitMinutes: number | string
     chatAutoCloseDays: number | string
@@ -86,6 +87,7 @@ function toForm(s: AppSettingsView): Form {
         syncHistoryDays: s.syncHistoryDays,
         questionRetentionDays: s.questionRetentionDays,
         globalInstructions: s.globalInstructions,
+        defaultRateLimit: s.defaultRateLimit,
         answerEmailDelayMinutes: s.answerEmailDelayMinutes,
         humanTakeoverWaitMinutes: s.humanTakeoverWaitMinutes,
         chatAutoCloseDays: s.chatAutoCloseDays,
@@ -164,6 +166,8 @@ const errors = computed(() => {
     if (!Number.isInteger(days) || days < 1 || days > SYNC_HISTORY_MAX_DAYS) e.syncHistoryDays = `Between 1 and ${SYNC_HISTORY_MAX_DAYS} days`
     const questionDays = Number(f.questionRetentionDays)
     if (!Number.isInteger(questionDays) || questionDays < 0 || questionDays > QUESTION_RETENTION_MAX_DAYS) e.questionRetentionDays = `Between 0 and ${QUESTION_RETENTION_MAX_DAYS} days`
+    const rateLimit = Number(f.defaultRateLimit)
+    if (f.defaultRateLimit === "" || !Number.isInteger(rateLimit) || rateLimit < 0 || rateLimit > MAX_RATE_LIMIT) e.defaultRateLimit = `Between 0 and ${MAX_RATE_LIMIT}`
     const delay = Number(f.answerEmailDelayMinutes)
     if (!Number.isInteger(delay) || delay < 0 || delay > ANSWER_EMAIL_MAX_DELAY_MINUTES) e.answerEmailDelayMinutes = `Between 0 and ${ANSWER_EMAIL_MAX_DELAY_MINUTES} minutes`
     const wait = Number(f.humanTakeoverWaitMinutes)
@@ -340,6 +344,7 @@ async function save() {
                     syncHistoryDays: Number(f.syncHistoryDays),
                     questionRetentionDays: Number(f.questionRetentionDays),
                     globalInstructions: f.globalInstructions.trim(),
+                    defaultRateLimit: Number(f.defaultRateLimit),
                     answerEmailDelayMinutes: Number(f.answerEmailDelayMinutes),
                     humanTakeoverWaitMinutes: Number(f.humanTakeoverWaitMinutes),
                     chatAutoCloseDays: Number(f.chatAutoCloseDays),
@@ -623,6 +628,15 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
             <UiCard title="Escalation & emails">
                 <template #icon><Mail :size="18" /></template>
                 <div class="stack settings-fields">
+                    <UiInput
+                        v-model.number="form.defaultRateLimit"
+                        type="number"
+                        :min="0"
+                        :max="MAX_RATE_LIMIT"
+                        label="Messages per conversation"
+                        :error="errors.defaultRateLimit"
+                        hint="Visitor messages before the chat offers to contact support. Applies to projects without a custom limit. 0 = unlimited."
+                    />
                     <UiInput
                         v-model.number="form.humanTakeoverWaitMinutes"
                         type="number"

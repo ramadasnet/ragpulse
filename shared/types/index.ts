@@ -82,7 +82,7 @@ export interface Project {
     model: string
     temperature: number
     /** Max user messages per chat session before redirecting to support. 0 = unlimited. */
-    rateLimit: number
+    rateLimit?: number
     supportEmail?: string
     supportDisplayName?: {useAdminName: boolean; customName: string}
     /** Domains allowed to embed the chat. Supports wildcards like `*.example.com`. The website domain is always allowed. */
@@ -484,6 +484,7 @@ export interface AppSettings {
     questionRetentionDays: number
     /** System instructions applied to the chat of every project, with precedence over project instructions. Empty disables them. */
     globalInstructions: string
+    defaultRateLimit: number
     /** Minutes an escalated chat waits for a team member to take over before telling the visitor the answer comes by email. 0 = right away. */
     humanTakeoverWaitMinutes: number
     /** Minutes to wait before emailing an answer to a visitor who is not in the chat (cancelled when they see it). 0 = right away. */
@@ -581,6 +582,14 @@ export const REFRESH_PRESETS = [2, 4, 12, 24, 48, 72, 168, 336]
 /** Whether a refresh interval is valid: manual only, or 1 hour to 14 days. */
 export function isRefreshInterval(hours: number): boolean {
     return hours === MANUAL_REFRESH || (Number.isInteger(hours) && hours >= REFRESH_MIN_HOURS && hours <= REFRESH_MAX_HOURS)
+}
+
+export const DEFAULT_RATE_LIMIT = 20
+export const MAX_RATE_LIMIT = 1000
+
+/** Visitor messages allowed before the chat offers support. Zero is unlimited. */
+export function projectRateLimit(project: Pick<Project, "rateLimit">, settings: Pick<AppSettings, "defaultRateLimit">): number {
+    return project.rateLimit ?? settings.defaultRateLimit
 }
 
 export const DEFAULT_HUMAN_TAKEOVER_WAIT_MINUTES = 5

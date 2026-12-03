@@ -1,7 +1,7 @@
 import type {H3Event} from "h3"
 import {z} from "zod"
 import type {ChatTheme, Project, ProjectAccess, ProjectPermission, User} from "#shared/types"
-import {CHAT_STYLE_IDS, DEFAULT_REFRESH_HOURS, DEFAULT_THEME, INGEST_DETAILS, isRefreshInterval, PROJECT_PERMISSIONS} from "#shared/types"
+import {CHAT_STYLE_IDS, DEFAULT_REFRESH_HOURS, DEFAULT_THEME, INGEST_DETAILS, isRefreshInterval, MAX_RATE_LIMIT, PROJECT_PERMISSIONS} from "#shared/types"
 import {CHAT_LANGUAGE_CODES} from "../../shared/utils/languages"
 import {defaultSystemInstructions} from "#shared/utils/instructions"
 import {DEFAULT_ESCALATION_WEBHOOK_BODY} from "#shared/utils/webhook"
@@ -167,7 +167,7 @@ export const projectUpdateSchema = z
         /** Empty = the default model of the Global Settings */
         model: z.union([z.literal(""), modelSchema]),
         temperature: z.number().min(0).max(2),
-        rateLimit: z.number().int().min(0).max(1000),
+        rateLimit: z.number().int().min(0).max(MAX_RATE_LIMIT).nullable(),
         supportEmail: z.string().trim().toLowerCase().pipe(supportEmailSchema),
         supportDisplayName: z.object({useAdminName: z.boolean(), customName: z.string().trim().max(60)}),
         allowedDomains: z.array(z.string().max(300)).max(50, "At most 50 allowed domains"),
@@ -201,7 +201,6 @@ export function buildProject(input: ProjectCreateInput): Project {
         // Empty follows the default model of the Global Settings
         model: input.model || "",
         temperature: 0.3,
-        rateLimit: 20,
         allowedDomains: [],
         refreshIntervalHours: DEFAULT_REFRESH_HOURS,
         showCodeSources: true,
@@ -218,9 +217,13 @@ export function buildProject(input: ProjectCreateInput): Project {
 export function buildProjectUpdate(project: Project, patch: ProjectUpdateInput): {$set: Partial<Project>; $unset: Record<string, "">} {
     const $set: Partial<Project> = {updatedAt: new Date()}
     const $unset: Record<string, ""> = {}
-    const simple = ["title", "website", "systemInstructions", "model", "temperature", "rateLimit", "refreshIntervalHours", "ingestDetail", "showCodeSources", "supportDisplayName", "enabled"] as const
+    const simple = ["title", "website", "systemInstructions", "model", "temperature", "refreshIntervalHours", "ingestDetail", "showCodeSources", "supportDisplayName", "enabled"] as const
     for (const key of simple) {
         if (patch[key] !== undefined) ($set as any)[key] = patch[key]
+    }
+    if (patch.rateLimit !== undefined) {
+        if (patch.rateLimit === null) $unset.rateLimit = ""
+        else $set.rateLimit = patch.rateLimit
     }
     if (patch.autoTranslate !== undefined) {
         if (patch.autoTranslate === null) $unset.autoTranslate = ""

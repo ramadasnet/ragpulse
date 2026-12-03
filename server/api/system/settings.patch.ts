@@ -43,6 +43,7 @@ export default defineEventHandler(async (event) => {
     if (input.syncHistoryDays !== undefined) patch.syncHistoryDays = input.syncHistoryDays
     if (input.questionRetentionDays !== undefined) patch.questionRetentionDays = input.questionRetentionDays
     if (input.globalInstructions !== undefined) patch.globalInstructions = input.globalInstructions
+    if (input.defaultRateLimit !== undefined) patch.defaultRateLimit = input.defaultRateLimit
     if (input.answerEmailDelayMinutes !== undefined) patch.answerEmailDelayMinutes = input.answerEmailDelayMinutes
     if (input.humanTakeoverWaitMinutes !== undefined) patch.humanTakeoverWaitMinutes = input.humanTakeoverWaitMinutes
     if (input.chatAutoCloseDays !== undefined) patch.chatAutoCloseDays = input.chatAutoCloseDays

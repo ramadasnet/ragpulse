@@ -1,7 +1,7 @@
 import type {H3Event} from "h3"
 import {timingSafeEqual} from "node:crypto"
 import type {AppSettings, ChatMessage, ChatSession, Project} from "#shared/types"
-import {DEFAULT_SUPPORT_DISPLAY_NAME, DEFAULT_THEME} from "../../shared/types"
+import {DEFAULT_SUPPORT_DISPLAY_NAME, DEFAULT_THEME, projectRateLimit} from "../../shared/types"
 import {allowedUploadExtensions} from "../../shared/utils/uploads"
 
 // Helpers shared by the public chat API (/api/chat/**), the chat page middleware and embed.js.
@@ -145,7 +145,7 @@ export function hashIp(ip: string): string {
     return sha256(`${ip}|${new Date().toISOString().slice(0, 10)}|${secret}`).slice(0, 32)
 }
 
-export function publicChatConfig(project: Project) {
+export function publicChatConfig(project: Project, settings: Pick<AppSettings, "defaultRateLimit">) {
     return {
         projectId: project._id,
         title: project.title,
@@ -153,7 +153,7 @@ export function publicChatConfig(project: Project) {
         theme: {...DEFAULT_THEME, ...project.theme, botName: project.theme?.botName || project.title},
         /** Project icon URL (versioned so caches refresh when the project changes) */
         icon: project.icon ? `/api/chat/${project._id}/icon?v=${new Date(project.updatedAt).getTime()}` : undefined,
-        rateLimit: project.rateLimit,
+        rateLimit: projectRateLimit(project, settings),
         hasSupport: !!project.supportEmail,
         allowedHosts: allowedHostPatterns(project)
     }

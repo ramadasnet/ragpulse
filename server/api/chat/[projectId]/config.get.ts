@@ -6,5 +6,6 @@ export default defineEventHandler(async (event) => {
         Vary: "Origin"
     })
     const project = await requireChatProject(event, {checkOrigin: false})
-    return {...publicChatConfig(project), uploads: publicUploadConfig(await getAppSettings())}
+    const settings = await getAppSettings()
+    return {...publicChatConfig(project, settings), uploads: publicUploadConfig(settings)}
 })

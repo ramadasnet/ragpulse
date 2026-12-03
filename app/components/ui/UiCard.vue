@@ -31,12 +31,13 @@ withDefaults(defineProps<{title?: string; description?: string; pad?: boolean}>(
     overflow: hidden;
 }
 .card-head {
+    --card-heading-bg: color-mix(in srgb, var(--section-heading-bg) 67%, var(--section-body-bg));
     display: flex;
     align-items: flex-start;
     flex-wrap: wrap;
     gap: 10px 16px;
     padding: 14px var(--card-inset);
-    background: var(--section-heading-bg);
+    background: var(--card-heading-bg);
     border-bottom: 1px solid var(--section-divider);
     --text-dim: #bbc6d7;
     --text-muted: #c4cedb;
@@ -84,7 +85,7 @@ withDefaults(defineProps<{title?: string; description?: string; pad?: boolean}>(
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
     @media (prefers-reduced-transparency: no-preference) {
         .card-head {
-            background: linear-gradient(115deg, rgb(233 246 255 / 0.17), rgb(233 246 255 / 0.03) 75%), color-mix(in srgb, var(--section-heading-bg) 76%, transparent);
+            background: linear-gradient(115deg, rgb(233 246 255 / 0.12), rgb(233 246 255 / 0.02) 75%), color-mix(in srgb, var(--card-heading-bg) 76%, transparent);
             border-bottom-color: color-mix(in srgb, var(--section-divider) 72%, transparent);
             box-shadow: var(--glass-sheen);
             -webkit-backdrop-filter: blur(6px) saturate(120%);

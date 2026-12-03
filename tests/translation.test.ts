@@ -172,16 +172,28 @@ describe("server/utils/translation", () => {
         expect(sessionVisitorTargetLanguage({visitorLanguage: undefined, adminLanguage: "en"})).toBeUndefined()
     })
 
-    test("detectLanguage calls the model and parses the language code", async () => {
+    test("detectLanguage prefers decisionModel when set, falls back to translationModel, and parses the language code", async () => {
+        const usedModels: string[] = []
         Object.assign(globalThis, {
             hasAiProvider: async () => true,
-            getAppSettings: async () => ({translationModel: "anthropic/claude-haiku", decisionModel: "", defaultModel: "openrouter/free"}),
-            chatCompletion: async () => ({content: "es"})
+            getAppSettings: async () => ({translationModel: "anthropic/claude-haiku", decisionModel: "openai/gpt-6-luna", defaultModel: "openrouter/free"}),
+            chatCompletion: async (opts: {model: string}) => {
+                usedModels.push(opts.model)
+                return {content: "es"}
+            }
         })
         expect(await detectLanguage({text: "Hola, necesito ayuda con mi pedido", project, sessionId: "s1"})).toBe("es")
+        expect(usedModels).toEqual(["openai/gpt-6-luna"])
 
-        Object.assign(globalThis, {chatCompletion: async () => ({content: "unknown"})})
+        Object.assign(globalThis, {
+            getAppSettings: async () => ({translationModel: "anthropic/claude-haiku", decisionModel: "", defaultModel: "openrouter/free"}),
+            chatCompletion: async (opts: {model: string}) => {
+                usedModels.push(opts.model)
+                return {content: "unknown"}
+            }
+        })
         expect(await detectLanguage({text: "???", project, sessionId: "s1"})).toBeNull()
+        expect(usedModels).toEqual(["openai/gpt-6-luna", "anthropic/claude-haiku"])
     })
 
     test("detectAndActivateSessionLanguage activates translation on 1st message when language differs from default", async () => {

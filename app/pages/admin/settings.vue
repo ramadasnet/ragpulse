@@ -535,7 +535,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                         v-model="form.translationModel"
                         label="Translation model"
                         :default-model="form.defaultModel"
-                        hint="Model used for language detection and AI auto-translation. Pick the default model to use each project's own model."
+                        hint="Model used for AI auto-translation of chat messages (language detection uses the decision model first). Pick the default model to use each project's own model."
                     />
                 </div>
             </UiCard>

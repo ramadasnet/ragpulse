@@ -38,7 +38,7 @@ export function parseDetectedLanguage(raw: string): ChatLanguageCode | null {
 }
 
 /**
- * Identifies the language of a visitor message using the configured translation (or decision / project) model.
+ * Identifies the language of a visitor message using the configured decision (or translation / project) model.
  * Returns a supported ISO 639-1 language code, or null when the text is too short/ambiguous or detection fails.
  */
 export async function detectLanguage(params: {text: string; project: Pick<Project, "_id" | "model">; sessionId?: string}): Promise<ChatLanguageCode | null> {
@@ -47,7 +47,7 @@ export async function detectLanguage(params: {text: string; project: Pick<Projec
     try {
         if (!(await hasAiProvider())) return null
         const app = await getAppSettings()
-        const model = app.translationModel || app.decisionModel || params.project.model || app.defaultModel
+        const model = app.decisionModel || app.translationModel || params.project.model || app.defaultModel
         if (!model) return null
         const res = await chatCompletion({
             model,

@@ -70,10 +70,12 @@ export default defineEventHandler(async (event) => {
         const {messages, sessions, uploads} = await useCollections()
         // While a human handles the conversation the message limit (assistant budget) does not apply.
         // Re-read the flag: a team reply may have claimed the session after it was loaded above.
-        const current = await sessions.findOne({_id: session._id}, {projection: {humanHandledAt: 1, humanHandledBy: 1, visitorLanguage: 1, adminLanguage: 1}})
+        const current = await sessions.findOne({_id: session._id}, {projection: {humanHandledAt: 1, humanHandledBy: 1, visitorLanguage: 1, adminLanguage: 1, languageDetectAttempts: 1}})
         const human = !!current?.humanHandledAt
         session.visitorLanguage = current?.visitorLanguage
         session.adminLanguage = current?.adminLanguage
+        session.languageDetectAttempts = current?.languageDetectAttempts
+        const {enabled: autoTranslateEnabled} = await resolveAutoTranslate(project)
 
         if (!human && (session.limitReached || (project.rateLimit > 0 && session.userMessageCount >= project.rateLimit))) {
             if (!session.limitReached) {
@@ -113,10 +115,13 @@ export default defineEventHandler(async (event) => {
         } else {
             await messages.insertOne(userMessage)
         }
-        // Translate incoming visitor message for admins when auto-translation is active for this session
-        if (project.autoTranslate && session.adminLanguage) {
-            translateMessageInBackground({project, sessionId: session._id, messageId: userMessage._id, targetLanguage: session.adminLanguage, content})
-        }
+        // Automatically detect visitor language (1st/2nd message) and translate incoming visitor message for admins
+        const translationSetup = autoTranslateEnabled
+            ? detectAndActivateSessionLanguage({project, session, userMessage}).catch((err) => {
+                  logger.warn("Chat.translate", `Auto-translation setup failed for session ${session._id}`, err)
+                  return {visitorLanguage: session.visitorLanguage, adminLanguage: session.adminLanguage}
+              })
+            : Promise.resolve({visitorLanguage: session.visitorLanguage, adminLanguage: session.adminLanguage})
         // Visitor messages while a human handles the chat don't consume the assistant budget
         const inc: Record<string, number> = {messageCount: 1}
         if (!human) inc.userMessageCount = 1
@@ -147,10 +152,27 @@ export default defineEventHandler(async (event) => {
         }
 
         try {
-            for await (const ev of generateAnswer({project, session, userMessage, startedAt})) {
+            for await (const ev of generateAnswer({project, session, userMessage, startedAt, languageReady: translationSetup})) {
                 if (ev.type === "delta") send("delta", {text: ev.text})
-                else if (ev.type === "done") send("done", {message: publicChatMessage(ev.message, project, undefined, session.visitorLanguage)})
-                else send("escalated", {questionId: ev.question._id, message: publicChatMessage(ev.message, project, undefined, session.visitorLanguage)})
+                else if (ev.type === "done") {
+                    send("done", {message: publicChatMessage(ev.message, project, undefined, session.visitorLanguage, autoTranslateEnabled)})
+                    if (autoTranslateEnabled) {
+                        void translationSetup.then(({adminLanguage}) => {
+                            if (adminLanguage && !ev.message.translations?.[adminLanguage]) {
+                                translateMessageInBackground({project, sessionId: session._id, messageId: ev.message._id, targetLanguage: adminLanguage, content: ev.message.content})
+                            }
+                        })
+                    }
+                } else {
+                    send("escalated", {questionId: ev.question._id, message: publicChatMessage(ev.message, project, undefined, session.visitorLanguage, autoTranslateEnabled)})
+                    if (autoTranslateEnabled) {
+                        void translationSetup.then(({adminLanguage}) => {
+                            if (adminLanguage && !ev.message.translations?.[adminLanguage]) {
+                                translateMessageInBackground({project, sessionId: session._id, messageId: ev.message._id, targetLanguage: adminLanguage, content: ev.message.content})
+                            }
+                        })
+                    }
+                }
             }
         } catch (err: any) {
             logger.error("Chat.messages", `Answer failed for session ${session._id}`, err)

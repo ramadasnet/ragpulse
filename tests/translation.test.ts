@@ -11,12 +11,11 @@ mock.module("#shared/utils/webhook", () => import("../shared/utils/webhook.ts"))
 const {publicChatConfig, publicChatMessage, publicChatSession} = await import("../server/utils/chat-public")
 const {buildProject, buildProjectUpdate, projectUpdateSchema} = await import("../server/utils/projects")
 const {settingsPatchSchema} = await import("../server/utils/settings")
-const {translateMessageForTarget, translateMessageInBackground, translateText} = await import("../server/utils/translation")
+const {detectAndActivateSessionLanguage, detectLanguage, MAX_LANGUAGE_DETECT_ATTEMPTS, parseDetectedLanguage, resolveAutoTranslate, sessionVisitorTargetLanguage, translateMessageForTarget, translateMessageInBackground, translateText} =
+    await import("../server/utils/translation")
 
 const globals = ["newId", "allowedHostPatterns", "hasAiProvider", "getAppSettings", "chatCompletion", "useCollections", "searchKnowledge", "streamChatCompletion"] as const
 const savedGlobals = new Map(globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
-
-const {generateAnswer} = await import("../server/utils/rag")
 
 afterEach(() => {
     for (const name of globals) {
@@ -48,21 +47,33 @@ describe("shared/utils/languages", () => {
 })
 
 describe("project & global settings schemas", () => {
-    test("project defaults autoTranslate to false and allows toggling it", () => {
+    test("project leaves autoTranslate and defaultLanguage unset (inherit global) and allows overriding or clearing them", () => {
         Object.assign(globalThis, {newId: () => "proj-1"})
         const project = buildProject({title: "Docs", website: "https://example.com"})
-        expect(project.autoTranslate).toBe(false)
+        expect(project.autoTranslate).toBeUndefined()
+        expect(project.defaultLanguage).toBeUndefined()
 
-        const parsed = projectUpdateSchema.parse({autoTranslate: true})
-        expect(parsed.autoTranslate).toBe(true)
+        const parsedOn = projectUpdateSchema.parse({autoTranslate: true, defaultLanguage: "pt"})
+        expect(parsedOn.autoTranslate).toBe(true)
+        expect(parsedOn.defaultLanguage).toBe("pt")
+        const updateOn = buildProjectUpdate(project, parsedOn)
+        expect(updateOn.$set.autoTranslate).toBe(true)
+        expect(updateOn.$set.defaultLanguage).toBe("pt")
 
-        const update = buildProjectUpdate(project, parsed)
-        expect(update.$set.autoTranslate).toBe(true)
+        const parsedClear = projectUpdateSchema.parse({autoTranslate: null, defaultLanguage: ""})
+        const updateClear = buildProjectUpdate({...project, autoTranslate: true, defaultLanguage: "pt"}, parsedClear)
+        expect(updateClear.$unset?.autoTranslate).toBe("")
+        expect(updateClear.$unset?.defaultLanguage).toBe("")
     })
 
-    test("settingsPatchSchema accepts translationModel", () => {
-        expect(settingsPatchSchema.parse({translationModel: "openai/gpt-4o-mini"}).translationModel).toBe("openai/gpt-4o-mini")
-        expect(settingsPatchSchema.parse({translationModel: ""}).translationModel).toBe("")
+    test("settingsPatchSchema accepts autoTranslate, defaultLanguage, and translationModel", () => {
+        expect(settingsPatchSchema.parse({autoTranslate: true, defaultLanguage: "es", translationModel: "openai/gpt-4o-mini"})).toEqual({
+            autoTranslate: true,
+            defaultLanguage: "es",
+            translationModel: "openai/gpt-4o-mini"
+        })
+        expect(settingsPatchSchema.parse({autoTranslate: false, translationModel: ""})).toEqual({autoTranslate: false, translationModel: ""})
+        expect(() => settingsPatchSchema.parse({defaultLanguage: "xx"})).toThrow()
     })
 })
 
@@ -94,18 +105,18 @@ describe("public chat serialization", () => {
         unansweredCount: 0,
         limitReached: false,
         visitorLanguage: "pt",
+        adminLanguage: "en",
         createdAt: new Date(),
         lastMessageAt: new Date()
     }
 
-    test("exposes autoTranslate in publicChatConfig and visitorLanguage in publicChatSession", () => {
+    test("does not expose autoTranslate toggle to visitors in publicChatConfig", () => {
         Object.assign(globalThis, {allowedHostPatterns: () => []})
-        expect(publicChatConfig(project).autoTranslate).toBe(true)
-        expect(publicChatConfig({...project, autoTranslate: false}).autoTranslate).toBe(false)
+        expect("autoTranslate" in publicChatConfig(project)).toBe(false)
         expect(publicChatSession(session).visitorLanguage).toBe("pt")
     })
 
-    test("attaches translation to incoming agent/assistant messages only when project toggle and visitorLanguage are active", () => {
+    test("attaches saved reverse-translation to agent/assistant messages when autoTranslate is effective and visitorLanguage is set", () => {
         const agentMsg: ChatMessage = {
             _id: "m1",
             projectId: project._id,
@@ -117,17 +128,185 @@ describe("public chat serialization", () => {
         }
         const userMsg: ChatMessage = {...agentMsg, _id: "m2", role: "user"}
 
-        expect(publicChatMessage(agentMsg, project, undefined, "pt").translation).toBe("Olá!")
-        expect(publicChatMessage(agentMsg, project, undefined, "es").translation).toBe("¡Hola!")
-        expect(publicChatMessage(agentMsg, project, undefined, "fr").translation).toBeUndefined()
-        expect(publicChatMessage(agentMsg, project, undefined, undefined).translation).toBeUndefined()
-        expect(publicChatMessage(agentMsg, {...project, autoTranslate: false}, undefined, "pt").translation).toBeUndefined()
-        expect(publicChatMessage(userMsg, project, undefined, "pt").translation).toBeUndefined()
+        expect(publicChatMessage(agentMsg, project, undefined, "pt", true).translation).toBe("Olá!")
+        expect(publicChatMessage(agentMsg, project, undefined, "es", true).translation).toBe("¡Hola!")
+        expect(publicChatMessage(agentMsg, {...project, autoTranslate: undefined}, undefined, "pt", true).translation).toBe("Olá!")
+        expect(publicChatMessage(agentMsg, project, undefined, "pt", false).translation).toBeUndefined()
+        expect(publicChatMessage(agentMsg, project, undefined, "fr", true).translation).toBeUndefined()
+        expect(publicChatMessage(agentMsg, project, undefined, undefined, true).translation).toBeUndefined()
+        expect(publicChatMessage(userMsg, project, undefined, "pt", true).translation).toBeUndefined()
     })
 })
 
 describe("server/utils/translation", () => {
-    const project: Pick<Project, "_id" | "model" | "autoTranslate"> = {_id: "p1", model: "openai/gpt-4o-mini", autoTranslate: true}
+    const project: Pick<Project, "_id" | "model" | "autoTranslate" | "defaultLanguage"> = {_id: "p1", model: "openai/gpt-4o-mini", autoTranslate: true}
+
+    test("resolveAutoTranslate inherits from global settings and lets project override on/off and defaultLanguage", async () => {
+        Object.assign(globalThis, {getAppSettings: async () => ({autoTranslate: false, defaultLanguage: "en"})})
+        expect(await resolveAutoTranslate({})).toEqual({enabled: false, defaultLanguage: "en"})
+        expect(await resolveAutoTranslate({autoTranslate: true})).toEqual({enabled: true, defaultLanguage: "en"})
+        expect(await resolveAutoTranslate({autoTranslate: true, defaultLanguage: "pt"})).toEqual({enabled: true, defaultLanguage: "pt"})
+
+        Object.assign(globalThis, {getAppSettings: async () => ({autoTranslate: true, defaultLanguage: "es"})})
+        expect(await resolveAutoTranslate({})).toEqual({enabled: true, defaultLanguage: "es"})
+        expect(await resolveAutoTranslate({autoTranslate: false})).toEqual({enabled: false, defaultLanguage: "es"})
+        expect(await resolveAutoTranslate({defaultLanguage: "fr"})).toEqual({enabled: true, defaultLanguage: "fr"})
+    })
+
+    test("parseDetectedLanguage extracts supported ISO codes and rejects unknown/invalid values", () => {
+        expect(parseDetectedLanguage("es")).toBe("es")
+        expect(parseDetectedLanguage(" PT. ")).toBe("pt")
+        expect(parseDetectedLanguage('"fr"')).toBe("fr")
+        expect(parseDetectedLanguage("pt-BR")).toBe("pt")
+        expect(parseDetectedLanguage("unknown")).toBeNull()
+        expect(parseDetectedLanguage("none")).toBeNull()
+        expect(parseDetectedLanguage("und")).toBeNull()
+        expect(parseDetectedLanguage("xx")).toBeNull()
+        expect(parseDetectedLanguage("")).toBeNull()
+    })
+
+    test("sessionVisitorTargetLanguage only returns visitorLanguage when auto-translation is active for a non-default language", () => {
+        expect(sessionVisitorTargetLanguage({visitorLanguage: "es", adminLanguage: "en"})).toBe("es")
+        expect(sessionVisitorTargetLanguage({visitorLanguage: "en", adminLanguage: undefined})).toBeUndefined()
+        expect(sessionVisitorTargetLanguage({visitorLanguage: "en", adminLanguage: "en"})).toBeUndefined()
+        expect(sessionVisitorTargetLanguage({visitorLanguage: undefined, adminLanguage: "en"})).toBeUndefined()
+    })
+
+    test("detectLanguage prefers decisionModel when set, falls back to translationModel, and parses the language code", async () => {
+        const usedModels: string[] = []
+        Object.assign(globalThis, {
+            hasAiProvider: async () => true,
+            getAppSettings: async () => ({translationModel: "anthropic/claude-haiku", decisionModel: "openai/gpt-6-luna", defaultModel: "openrouter/free"}),
+            chatCompletion: async (opts: {model: string}) => {
+                usedModels.push(opts.model)
+                return {content: "es"}
+            }
+        })
+        expect(await detectLanguage({text: "Hola, necesito ayuda con mi pedido", project, sessionId: "s1"})).toBe("es")
+        expect(usedModels).toEqual(["openai/gpt-6-luna"])
+
+        Object.assign(globalThis, {
+            getAppSettings: async () => ({translationModel: "anthropic/claude-haiku", decisionModel: "", defaultModel: "openrouter/free"}),
+            chatCompletion: async (opts: {model: string}) => {
+                usedModels.push(opts.model)
+                return {content: "unknown"}
+            }
+        })
+        expect(await detectLanguage({text: "???", project, sessionId: "s1"})).toBeNull()
+        expect(usedModels).toEqual(["openai/gpt-6-luna", "anthropic/claude-haiku"])
+    })
+
+    test("detectAndActivateSessionLanguage activates translation on 1st message when language differs from default", async () => {
+        const sessionUpdates: unknown[] = []
+        const messageUpdates: unknown[] = []
+        Object.assign(globalThis, {
+            hasAiProvider: async () => true,
+            getAppSettings: async () => ({autoTranslate: false, defaultLanguage: "en", translationModel: "", defaultModel: "openrouter/free"}),
+            chatCompletion: async (opts: {messages: Array<{role: string; content: string}>}) => {
+                const sys = opts.messages[0]?.content ?? ""
+                if (sys.includes("Identify the language")) return {content: "es"}
+                return {content: "Hello, I need help"}
+            },
+            useCollections: async () => ({
+                sessions: {
+                    updateOne: async (_filter: unknown, update: unknown) => {
+                        sessionUpdates.push(update)
+                    }
+                },
+                messages: {
+                    updateOne: async (filter: unknown, update: unknown) => {
+                        messageUpdates.push({filter, update})
+                    }
+                }
+            })
+        })
+        const session = {_id: "s1"} as Pick<ChatSession, "_id" | "visitorLanguage" | "adminLanguage" | "languageDetectAttempts">
+        const result = await detectAndActivateSessionLanguage({project, session, userMessage: {_id: "m1", content: "Hola, necesito ayuda"}})
+        await new Promise((r) => setTimeout(r, 20))
+
+        expect(result).toEqual({visitorLanguage: "es", adminLanguage: "en"})
+        expect(session.visitorLanguage).toBe("es")
+        expect(session.adminLanguage).toBe("en")
+        expect(session.languageDetectAttempts).toBe(1)
+        expect(sessionUpdates).toEqual([{$inc: {languageDetectAttempts: 1}}, {$set: {visitorLanguage: "es", adminLanguage: "en"}}])
+        expect(messageUpdates).toEqual([{filter: {_id: "m1"}, update: {$set: {"translations.en": "Hello, I need help"}}}])
+    })
+
+    test("detectAndActivateSessionLanguage retries on 2nd message and retro-translates prior visitor & AI messages", async () => {
+        const sessionUpdates: unknown[] = []
+        const messageUpdates: Array<{filter: unknown; update: unknown}> = []
+        let detectCount = 0
+        Object.assign(globalThis, {
+            hasAiProvider: async () => true,
+            getAppSettings: async () => ({autoTranslate: true, defaultLanguage: "en", translationModel: "", defaultModel: "openrouter/free"}),
+            chatCompletion: async (opts: {messages: Array<{role: string; content: string}>}) => {
+                const sys = opts.messages[0]?.content ?? ""
+                const user = opts.messages[1]?.content ?? ""
+                if (sys.includes("Identify the language")) {
+                    detectCount++
+                    return {content: detectCount === 1 ? "unknown" : "es"}
+                }
+                return {content: `EN:${user}`}
+            },
+            useCollections: async () => ({
+                sessions: {
+                    updateOne: async (_filter: unknown, update: unknown) => {
+                        sessionUpdates.push(update)
+                    }
+                },
+                messages: {
+                    find: () => ({
+                        toArray: async () => [
+                            {_id: "m1", role: "user", content: "123"},
+                            {_id: "a1", role: "assistant", content: "Hola, ¿en qué puedo ayudarte?"}
+                        ]
+                    }),
+                    updateOne: async (filter: unknown, update: unknown) => {
+                        messageUpdates.push({filter, update})
+                    }
+                }
+            })
+        })
+        const session = {_id: "s1"} as Pick<ChatSession, "_id" | "visitorLanguage" | "adminLanguage" | "languageDetectAttempts">
+        const first = await detectAndActivateSessionLanguage({project: {_id: "p1", model: "openai/gpt-4o-mini"}, session, userMessage: {_id: "m1", content: "123"}})
+        expect(first).toEqual({visitorLanguage: undefined, adminLanguage: undefined})
+        expect(session.languageDetectAttempts).toBe(1)
+
+        const second = await detectAndActivateSessionLanguage({project: {_id: "p1", model: "openai/gpt-4o-mini"}, session, userMessage: {_id: "m2", content: "Necesito ayuda con mi cuenta"}})
+        await new Promise((r) => setTimeout(r, 25))
+        expect(second).toEqual({visitorLanguage: "es", adminLanguage: "en"})
+        expect(session.languageDetectAttempts).toBe(2)
+        expect(messageUpdates).toEqual([
+            {filter: {_id: "m2"}, update: {$set: {"translations.en": "EN:Necesito ayuda con mi cuenta"}}},
+            {filter: {_id: "m1"}, update: {$set: {"translations.en": "EN:123"}}},
+            {filter: {_id: "a1"}, update: {$set: {"translations.en": "EN:Hola, ¿en qué puedo ayudarte?"}}}
+        ])
+    })
+
+    test("detectAndActivateSessionLanguage does not activate when visitor language matches defaultLanguage and stops after 2 attempts", async () => {
+        let detectCalls = 0
+        Object.assign(globalThis, {
+            hasAiProvider: async () => true,
+            getAppSettings: async () => ({autoTranslate: true, defaultLanguage: "en", translationModel: "", defaultModel: "openrouter/free"}),
+            chatCompletion: async () => {
+                detectCalls++
+                return {content: "en"}
+            },
+            useCollections: async () => ({
+                sessions: {updateOne: async () => {}},
+                messages: {updateOne: async () => {}}
+            })
+        })
+        const sameLangSession = {_id: "s1"} as Pick<ChatSession, "_id" | "visitorLanguage" | "adminLanguage" | "languageDetectAttempts">
+        const res = await detectAndActivateSessionLanguage({project, session: sameLangSession, userMessage: {_id: "m1", content: "Hello there"}})
+        expect(res).toEqual({visitorLanguage: "en", adminLanguage: undefined})
+        expect(detectCalls).toBe(1)
+
+        const exhaustedSession = {_id: "s2", languageDetectAttempts: MAX_LANGUAGE_DETECT_ATTEMPTS} as Pick<ChatSession, "_id" | "visitorLanguage" | "adminLanguage" | "languageDetectAttempts">
+        const res2 = await detectAndActivateSessionLanguage({project, session: exhaustedSession, userMessage: {_id: "m2", content: "Hola"}})
+        expect(res2).toEqual({visitorLanguage: undefined, adminLanguage: undefined})
+        expect(detectCalls).toBe(1)
+    })
 
     test("translateText uses translationModel when set, else falls back to project model", async () => {
         const usedModels: string[] = []
@@ -164,17 +343,18 @@ describe("server/utils/translation", () => {
         expect(await translateText({text: "Hello world", targetLanguage: "pt", project})).toBeNull()
     })
 
-    test("translateMessageForTarget skips when project toggle is off or targetLanguage is unset", async () => {
+    test("translateMessageForTarget respects effective global/project toggle and targetLanguage", async () => {
         let called = false
         Object.assign(globalThis, {
             hasAiProvider: async () => true,
-            getAppSettings: async () => ({translationModel: "", defaultModel: "openrouter/free"}),
+            getAppSettings: async () => ({autoTranslate: false, defaultLanguage: "en", translationModel: "", defaultModel: "openrouter/free"}),
             chatCompletion: async () => {
                 called = true
                 return {content: "Hola"}
             }
         })
         expect(await translateMessageForTarget({project: {...project, autoTranslate: false}, sessionId: "s1", targetLanguage: "es", content: "Hello"})).toBeUndefined()
+        expect(await translateMessageForTarget({project: {_id: "p1", model: "openai/gpt-4o-mini"}, sessionId: "s1", targetLanguage: "es", content: "Hello"})).toBeUndefined()
         expect(await translateMessageForTarget({project, sessionId: "s1", targetLanguage: undefined, content: "Hello"})).toBeUndefined()
         expect(called).toBe(false)
 
@@ -186,7 +366,7 @@ describe("server/utils/translation", () => {
         const updates: Array<{filter: unknown; update: unknown}> = []
         Object.assign(globalThis, {
             hasAiProvider: async () => true,
-            getAppSettings: async () => ({translationModel: "", defaultModel: "openrouter/free"}),
+            getAppSettings: async () => ({autoTranslate: false, defaultLanguage: "en", translationModel: "", defaultModel: "openrouter/free"}),
             chatCompletion: async () => ({content: "Preciso de ajuda"}),
             useCollections: async () => ({
                 messages: {
@@ -199,61 +379,5 @@ describe("server/utils/translation", () => {
         translateMessageInBackground({project, sessionId: "s1", messageId: "m1", targetLanguage: "pt", content: "I need help"})
         await new Promise((r) => setTimeout(r, 20))
         expect(updates).toEqual([{filter: {_id: "m1"}, update: {$set: {"translations.pt": "Preciso de ajuda"}}}])
-    })
-
-    test("generateAnswer instructs the model to reply in visitorLanguage when autoTranslate is enabled", async () => {
-        let systemPrompt = ""
-        const now = new Date()
-        Object.assign(globalThis, {
-            newId: () => "msg-a1",
-            getAppSettings: async () => ({globalInstructions: "", defaultModel: "openrouter/free", translationModel: ""}),
-            searchKnowledge: async () => [],
-            useCollections: async () => ({
-                messages: {
-                    find: () => ({sort: () => ({limit: () => ({toArray: async () => []})})}),
-                    insertOne: async () => {}
-                },
-                sessions: {updateOne: async () => {}}
-            }),
-            streamChatCompletion: async function* (opts: {messages: Array<{role: string; content: string}>}) {
-                systemPrompt = opts.messages[0]?.content ?? ""
-                yield {type: "delta", text: "Olá!"}
-            }
-        })
-        const fullProject: Project = {
-            _id: "p1",
-            title: "Acme",
-            website: "https://acme.test",
-            systemInstructions: "",
-            model: "openai/gpt-4o-mini",
-            temperature: 0.3,
-            rateLimit: 20,
-            allowedDomains: [],
-            refreshIntervalHours: 168,
-            showCodeSources: true,
-            autoTranslate: true,
-            theme: {mode: "dark", accent: "#7c5cff", accent2: "#22d3ee", highlight: "#f5c451", botName: "Acme", welcomeMessage: "Hi", placeholder: "Ask", position: "right", style: "classic", showPoweredBy: true},
-            enabled: true,
-            createdAt: now,
-            updatedAt: now
-        }
-        const session: ChatSession = {
-            _id: "s1",
-            projectId: "p1",
-            visitorName: "Ana",
-            tokenHash: "h",
-            userMessageCount: 1,
-            messageCount: 1,
-            unansweredCount: 0,
-            limitReached: false,
-            visitorLanguage: "pt",
-            createdAt: now,
-            lastMessageAt: now
-        }
-        const userMessage: ChatMessage = {_id: "m1", projectId: "p1", sessionId: "s1", role: "user", content: "Hello", createdAt: now}
-        for await (const _ of generateAnswer({project: fullProject, session, userMessage})) {
-            // drain
-        }
-        expect(systemPrompt).toContain("6. Always reply in Portuguese.")
     })
 })

@@ -15,7 +15,11 @@ export default defineEventHandler(async (event) => {
     }
     const {messages, uploads} = await useCollections()
     const list = (await messages.find({sessionId: session._id}).sort({createdAt: -1}).limit(500).toArray()).reverse()
-    const discarded = list.some((m) => m.attachments?.length) ? new Set((await uploads.find({sessionId: session._id, discardedAt: {$exists: true}}, {projection: {_id: 1}}).toArray()).map((u) => u._id)) : undefined
+    const [{enabled: autoTranslateEnabled}, discarded] = await Promise.all([
+        resolveAutoTranslate(project),
+        list.some((m) => m.attachments?.length) ? uploads.find({sessionId: session._id, discardedAt: {$exists: true}}, {projection: {_id: 1}}).toArray() : Promise.resolve(undefined)
+    ])
+    const discardedSet = discarded ? new Set(discarded.map((u) => u._id)) : undefined
     setResponseHeader(event, "Cache-Control", "no-store")
-    return {session: publicChatSession(session), messages: list.map((m) => publicChatMessage(m, project, discarded, session.visitorLanguage))}
+    return {session: publicChatSession(session), messages: list.map((m) => publicChatMessage(m, project, discardedSet, session.visitorLanguage, autoTranslateEnabled))}
 })

@@ -45,6 +45,10 @@
         },
         // Small, cheap model for yes / no decisions such as tagging escalated questions as user specific (empty = the project's model; can be changed on the Settings page)
         "decisionModel": "openai/gpt-6-luna",
+        // Enable AI auto-translation globally across projects (projects can still override on or off; can be changed on the Settings page)
+        "autoTranslate": false,
+        // Expected default language code of users and admins (can be changed on the Settings page)
+        "defaultLanguage": "en",
         // Model for AI auto-translation of incoming chat messages (empty = the project's model; can be changed on the Settings page)
         "translationModel": ""
     },

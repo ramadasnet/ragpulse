@@ -2,6 +2,7 @@ import type {H3Event} from "h3"
 import {z} from "zod"
 import type {ChatTheme, Project, ProjectAccess, ProjectPermission, User} from "#shared/types"
 import {CHAT_STYLE_IDS, DEFAULT_REFRESH_HOURS, DEFAULT_THEME, INGEST_DETAILS, isRefreshInterval, PROJECT_PERMISSIONS} from "#shared/types"
+import {CHAT_LANGUAGE_CODES} from "../../shared/utils/languages"
 import {defaultSystemInstructions} from "#shared/utils/instructions"
 import {DEFAULT_ESCALATION_WEBHOOK_BODY} from "#shared/utils/webhook"
 import {publicUrlIssue} from "./public-url"
@@ -176,7 +177,10 @@ export const projectUpdateSchema = z
         ingestDetail: z.enum(INGEST_DETAILS),
         escalationWebhook: escalationWebhookSchema,
         showCodeSources: z.boolean(),
-        autoTranslate: z.boolean(),
+        /** null resets to inherit Global Settings */
+        autoTranslate: z.boolean().nullable(),
+        /** Empty string resets to inherit Global Settings */
+        defaultLanguage: z.union([z.literal(""), z.enum(CHAT_LANGUAGE_CODES)]),
         theme: themePatchSchema,
         enabled: z.boolean()
     })
@@ -201,7 +205,6 @@ export function buildProject(input: ProjectCreateInput): Project {
         allowedDomains: [],
         refreshIntervalHours: DEFAULT_REFRESH_HOURS,
         showCodeSources: true,
-        autoTranslate: false,
         theme: {...DEFAULT_THEME, botName: input.title.slice(0, 60)},
         enabled: true,
         createdAt: now,
@@ -215,9 +218,17 @@ export function buildProject(input: ProjectCreateInput): Project {
 export function buildProjectUpdate(project: Project, patch: ProjectUpdateInput): {$set: Partial<Project>; $unset: Record<string, "">} {
     const $set: Partial<Project> = {updatedAt: new Date()}
     const $unset: Record<string, ""> = {}
-    const simple = ["title", "website", "systemInstructions", "model", "temperature", "rateLimit", "refreshIntervalHours", "ingestDetail", "showCodeSources", "autoTranslate", "supportDisplayName", "enabled"] as const
+    const simple = ["title", "website", "systemInstructions", "model", "temperature", "rateLimit", "refreshIntervalHours", "ingestDetail", "showCodeSources", "supportDisplayName", "enabled"] as const
     for (const key of simple) {
         if (patch[key] !== undefined) ($set as any)[key] = patch[key]
+    }
+    if (patch.autoTranslate !== undefined) {
+        if (patch.autoTranslate === null) $unset.autoTranslate = ""
+        else $set.autoTranslate = patch.autoTranslate
+    }
+    if (patch.defaultLanguage !== undefined) {
+        if (patch.defaultLanguage) $set.defaultLanguage = patch.defaultLanguage
+        else $unset.defaultLanguage = ""
     }
     if (patch.supportEmail !== undefined) {
         if (patch.supportEmail) $set.supportEmail = patch.supportEmail

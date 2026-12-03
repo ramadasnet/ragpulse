@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import {AlertTriangle, Bot, Code2, Eraser, KeyRound, Mail, ShieldCheck, Sparkles} from "@lucide/vue"
+import {AlertTriangle, Bot, Code2, Eraser, KeyRound, Languages, Mail, ShieldCheck, Sparkles} from "@lucide/vue"
 import type {AppSettingsView, EmbeddingStatus} from "#shared/types"
 import {ANSWER_EMAIL_MAX_DELAY_MINUTES, CHAT_AUTO_CLOSE_MAX_DAYS, HUMAN_TAKEOVER_MAX_WAIT_MINUTES, QUESTION_RETENTION_MAX_DAYS, SYNC_HISTORY_MAX_DAYS} from "#shared/types"
 import {AI_PROVIDERS, aiProviderInfo, EMBEDDING_PROVIDER_NAMES, type AiProviderId} from "#shared/utils/ai-providers"
 import {DEFAULT_GLOBAL_INSTRUCTIONS} from "#shared/utils/instructions"
+import {CHAT_LANGUAGES, languageLabel} from "#shared/utils/languages"
 import {parseUploadExtensions, UPLOAD_DISCARD_MAX_DAYS, UPLOAD_MAX_FILES_LIMIT, UPLOAD_MAX_MB_LIMIT, uploadExtensionIssue, type UploadDiscard, type UploadPreset} from "#shared/utils/uploads"
 
 interface SettingsResponse {
@@ -38,6 +39,8 @@ interface Form {
     fallback: boolean
     fallbackModel: string
     decisionModel: string
+    autoTranslate: boolean
+    defaultLanguage: string
     translationModel: string
     summarize: boolean
     codeSummaryModel: string
@@ -73,6 +76,8 @@ function toForm(s: AppSettingsView): Form {
         fallback: !!s.fallbackModel,
         fallbackModel: s.fallbackModel,
         decisionModel: s.decisionModel,
+        autoTranslate: !!s.autoTranslate,
+        defaultLanguage: s.defaultLanguage || "en",
         translationModel: s.translationModel,
         summarize: !!s.codeSummaryModel,
         codeSummaryModel: s.codeSummaryModel,
@@ -326,6 +331,8 @@ async function save() {
                     defaultModel: f.defaultModel.trim(),
                     fallbackModel: f.fallback ? f.fallbackModel.trim() : "",
                     decisionModel: f.decisionModel.trim(),
+                    autoTranslate: f.autoTranslate,
+                    defaultLanguage: f.defaultLanguage,
                     translationModel: f.translationModel.trim(),
                     codeSummaryModel: f.summarize ? f.codeSummaryModel.trim() : "",
                     userAgent: f.userAgent.trim(),
@@ -502,11 +509,33 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                         :default-model="form.defaultModel"
                         hint="A small, cheap model for quick yes / no decisions, like tagging escalated questions as user specific. Pick the default model to use each project's own model."
                     />
+                </div>
+            </UiCard>
+
+            <UiCard>
+                <template #header>
+                    <div class="row" style="--gap: 8px">
+                        <Languages :size="16" class="dim" />
+                        <h2 class="card-title">Auto-translation</h2>
+                    </div>
+                </template>
+                <div class="stack" style="--gap: 16px">
+                    <UiToggle
+                        v-model="form.autoTranslate"
+                        label="Auto-translate conversations"
+                        description="Detects when a visitor writes in another language and automatically translates visitor and AI messages for admins, and reverse-translates human replies back to the visitor. Projects can still turn this on or off."
+                    />
+                    <UiSelect
+                        v-model="form.defaultLanguage"
+                        label="Default language"
+                        :options="CHAT_LANGUAGES.map((l) => ({value: l.code, label: languageLabel(l.code)}))"
+                        hint="Expected language of users and admins. Conversations detected in a different language activate auto-translation automatically."
+                    />
                     <AdminModelPicker
                         v-model="form.translationModel"
                         label="Translation model"
                         :default-model="form.defaultModel"
-                        hint="Model used for AI auto-translation of incoming chat messages. Pick the default model to use each project's own model."
+                        hint="Model used for AI auto-translation of chat messages (language detection uses the decision model first). Pick the default model to use each project's own model."
                     />
                 </div>
             </UiCard>

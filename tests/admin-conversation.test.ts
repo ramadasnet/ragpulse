@@ -22,7 +22,8 @@ test("conversation can be given back only during an active takeover with an admi
             uploads: {find: () => ({toArray: () => []})}
         }),
         SESSION_SAFE_PROJECTION: {},
-        sessionEnded: () => !!session.endedAt
+        sessionEnded: () => !!session.endedAt,
+        resolveAutoTranslate: async () => ({enabled: false, defaultLanguage: "en"})
     }
     const original = Object.entries(overrides).map(([key]) => [key, Object.getOwnPropertyDescriptor(globals, key)] as const)
     try {

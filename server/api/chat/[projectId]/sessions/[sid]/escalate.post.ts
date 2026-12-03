@@ -1,5 +1,6 @@
 import {z} from "zod"
 import type {ChatMessage, ChatSession} from "#shared/types"
+import logger from "../../../../../utils/logger"
 
 const schema = z.object({
     name: z.string().trim().max(80).optional(),
@@ -45,6 +46,8 @@ export default defineEventHandler(async (event) => {
         const now = new Date()
         message = {_id: newId(), projectId: project._id, sessionId: session._id, role: "user", content: text, createdAt: now}
         await messages.insertOne(message)
+        // Same language detection and admin translation as a chat message
+        void detectAndActivateSessionLanguage({project, session, userMessage: message}).catch((err) => logger.warn("Chat.translate", `Auto-translation setup failed for session ${session._id}`, err))
         await sessions.updateOne({_id: session._id}, {$inc: {messageCount: 1}, $set: {lastMessageAt: now}, $unset: {finishedAt: "", finishedBy: ""}})
         const question = await createQuestion({
             project,
@@ -57,10 +60,11 @@ export default defineEventHandler(async (event) => {
         questionId = question._id
     }
 
+    const {enabled: autoTranslateEnabled} = await resolveAutoTranslate(project)
     return {
         ok: true,
         questionId,
-        message: message ? publicChatMessage(message, project, undefined, session.visitorLanguage) : undefined,
+        message: message ? publicChatMessage(message, project, undefined, session.visitorLanguage, autoTranslateEnabled) : undefined,
         session: publicChatSession(session)
     }
 })

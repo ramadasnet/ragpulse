@@ -19,12 +19,16 @@ export default defineEventHandler(async (event) => {
     if (!session) throw createError({statusCode: 404, statusMessage: "Conversation not found"})
 
     if (body.adminLanguage !== undefined) {
-        if (body.adminLanguage && !project.autoTranslate) {
+        const {enabled} = await resolveAutoTranslate(project)
+        if (body.adminLanguage && !enabled) {
             throw createError({statusCode: 400, statusMessage: "Auto-translation is not enabled for this project"})
         }
-        await sessions.updateOne({_id: session._id}, body.adminLanguage ? {$set: {adminLanguage: body.adminLanguage}} : {$unset: {adminLanguage: ""}})
+        await sessions.updateOne({_id: session._id}, body.adminLanguage ? {$set: {adminLanguage: body.adminLanguage}} : {$unset: {adminLanguage: ""}, $set: {languageDetectAttempts: MAX_LANGUAGE_DETECT_ATTEMPTS}})
         if (body.adminLanguage) session.adminLanguage = body.adminLanguage
-        else delete session.adminLanguage
+        else {
+            delete session.adminLanguage
+            session.languageDetectAttempts = MAX_LANGUAGE_DETECT_ATTEMPTS
+        }
     }
 
     if (body.finished !== undefined) {

@@ -1,7 +1,7 @@
 import type {AnswerEmailStatus, ChatMessage, ChatSession, Faq, Project, Question, QuestionReason} from "#shared/types"
 import {commitSessionMessage, supportReplyName} from "./chat-public"
 import logger from "./logger"
-import {sessionVisitorTargetLanguage, translateMessageInBackground} from "./translation"
+import {noticeTargetLanguage, sessionVisitorTargetLanguage, translateMessageInBackground} from "./translation"
 
 export interface ReplyAuthor {
     userId?: string
@@ -568,7 +568,7 @@ export async function maybePostEmailFallback(project: Project, session: ChatSess
         await messages.deleteOne({_id: message._id})
         return false
     }
-    translateMessageInBackground({project, sessionId: session._id, messageId: message._id, targetLanguage: sessionVisitorTargetLanguage(session), content: fallbackContent})
+    translateMessageInBackground({project, sessionId: session._id, messageId: message._id, targetLanguage: noticeTargetLanguage(session), content: fallbackContent})
     logger.info("Questions.wait", `Email fallback posted for session ${session._id}`, `Project ${project._id}`)
     return true
 }

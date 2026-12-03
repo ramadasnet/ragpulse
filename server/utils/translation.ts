@@ -18,6 +18,11 @@ export function sessionVisitorTargetLanguage(session?: Pick<ChatSession, "visito
     return session.visitorLanguage
 }
 
+/** Target language for the built-in (English) system notices: the visitor's language, even when it is also the admin default. */
+export function noticeTargetLanguage(session: Pick<ChatSession, "visitorLanguage">): string | undefined {
+    return session.visitorLanguage === "en" ? undefined : session.visitorLanguage
+}
+
 /** Resolves effective auto-translation enabled flag and default language for a project (project overrides Global Settings). */
 export async function resolveAutoTranslate(project: Pick<Project, "autoTranslate" | "defaultLanguage">): Promise<{enabled: boolean; defaultLanguage: ChatLanguageCode}> {
     const app = await getAppSettings()
@@ -38,7 +43,8 @@ export function parseDetectedLanguage(raw: string): ChatLanguageCode | null {
 }
 
 /**
- * Identifies the language of a visitor message using the configured decision (or translation / project) model.
+ * Identifies the language of a visitor message using the configured decision model, retried with the
+ * translation / project model when it fails (it may not exist on the configured providers).
  * Returns a supported ISO 639-1 language code, or null when the text is too short/ambiguous or detection fails.
  */
 export async function detectLanguage(params: {text: string; project: Pick<Project, "_id" | "model">; sessionId?: string}): Promise<ChatLanguageCode | null> {
@@ -47,26 +53,30 @@ export async function detectLanguage(params: {text: string; project: Pick<Projec
     try {
         if (!(await hasAiProvider())) return null
         const app = await getAppSettings()
-        const model = app.decisionModel || app.translationModel || params.project.model || app.defaultModel
+        const chatModel = app.translationModel || params.project.model || app.defaultModel
+        const model = app.decisionModel || chatModel
         if (!model) return null
-        const res = await chatCompletion({
-            model,
-            temperature: 0,
-            maxTokens: 16,
-            noReasoning: true,
-            signal: AbortSignal.timeout(DETECT_TIMEOUT_MS),
-            session: params.sessionId,
-            log: {action: "Chat.detectLanguage", context: [params.sessionId ? `Session ${params.sessionId}` : `Project ${params.project._id}`]},
-            messages: [
-                {
-                    role: "system",
-                    content: `Identify the language of the user's message.
+        const detect = (id: string) =>
+            chatCompletion({
+                model: id,
+                temperature: 0,
+                // The answer is tiny, but reasoning models spend their hidden thinking from the same budget
+                maxTokens: TRANSLATE_MIN_TOKENS,
+                noReasoning: true,
+                signal: AbortSignal.timeout(DETECT_TIMEOUT_MS),
+                session: params.sessionId,
+                log: {action: "Chat.detectLanguage", context: [params.sessionId ? `Session ${params.sessionId}` : `Project ${params.project._id}`]},
+                messages: [
+                    {
+                        role: "system",
+                        content: `Identify the language of the user's message.
 Reply with ONLY one two-letter ISO 639-1 code from this list: ${CHAT_LANGUAGE_CODES.join(", ")}.
 If the message is too short, numeric, ambiguous, or not in a recognizable language, reply with ONLY: unknown.`
-                },
-                {role: "user", content: trimmed.slice(0, 1000)}
-            ]
-        })
+                    },
+                    {role: "user", content: trimmed.slice(0, 1000)}
+                ]
+            })
+        const res = await detect(model).catch((err) => (!chatModel || model === chatModel ? Promise.reject(err) : detect(chatModel)))
         return parseDetectedLanguage(res.content)
     } catch (err) {
         logger.warn("Chat.detectLanguage", `Language detection failed for ${params.sessionId || params.project._id}`, err)

@@ -3,7 +3,7 @@ import type {ChatMessage, ChatSession, MessageSourceRef, Project, Question} from
 import type {LlmMessage, LlmUsage} from "./llm"
 import type {SearchHit} from "./vector"
 import {isCodeFile, OVERVIEW_REF} from "./ingest/git"
-import {sessionVisitorTargetLanguage, translateMessageForTarget} from "./translation"
+import {noticeTargetLanguage, translateMessageForTarget} from "./translation"
 
 // Retrieval augmented answer generation for the public chat.
 
@@ -260,7 +260,7 @@ export async function* generateAnswer(params: {project: Project; session: ChatSe
     const now = new Date()
     // Detection updates `session` in place; model answers are already in the visitor's language and don't wait
     if (!answer) await params.languageReady
-    const visitorTarget = sessionVisitorTargetLanguage(session)
+    const visitorTarget = noticeTargetLanguage(session)
     const translations = !answer && visitorTarget ? await translateMessageForTarget({project, sessionId: session._id, targetLanguage: visitorTarget, content: escalationText(project, humanRequested)}) : undefined
     const message: ChatMessage = {
         _id: newId(),

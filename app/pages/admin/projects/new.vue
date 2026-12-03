@@ -94,7 +94,7 @@ async function submit() {
             </div>
         </header>
 
-        <form class="stack" style="--gap: 16px" novalidate @submit.prevent="submit">
+        <form class="stack section-stack" novalidate @submit.prevent="submit">
             <UiCard title="Basics" description="Shown to visitors in the chat header and emails.">
                 <div class="grid-2">
                     <UiInput v-model="form.title" label="Project name" placeholder="Acme Cloud" :error="errors.title" autofocus maxlength="120" />

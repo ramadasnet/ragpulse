@@ -192,9 +192,25 @@ async function logout() {
 
 <style scoped>
 .shell {
+    --text-dim: #a0acbf;
+    background: var(--bg);
+    isolation: isolate;
     display: grid;
     grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
     min-height: 100dvh;
+}
+.shell::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: radial-gradient(ellipse 82% 64% at 76% -6%, color-mix(in srgb, var(--accent) 17%, transparent), transparent 78%), radial-gradient(ellipse 76% 68% at 12% 100%, color-mix(in srgb, var(--info) 12%, transparent), transparent 82%);
+}
+@media (prefers-reduced-transparency: reduce) {
+    .shell::before {
+        display: none;
+    }
 }
 .sidebar {
     position: sticky;
@@ -411,12 +427,25 @@ async function logout() {
         border-bottom: 1px solid var(--border);
         position: sticky;
         top: 0;
-        background: rgb(10 11 14 / 0.85);
-        backdrop-filter: blur(8px);
+        background: var(--bg-elev);
         z-index: 20;
     }
     .mobile-bar a {
         display: flex;
+    }
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    @media (min-width: 901px) and (prefers-reduced-transparency: no-preference) {
+        .sidebar {
+            background: color-mix(in srgb, var(--bg-elev) 84%, transparent);
+        }
+    }
+    @media (max-width: 900px) and (prefers-reduced-transparency: no-preference) {
+        .mobile-bar {
+            background: color-mix(in srgb, var(--bg-elev) 88%, transparent);
+            -webkit-backdrop-filter: blur(8px);
+            backdrop-filter: blur(8px);
+        }
     }
 }
 </style>

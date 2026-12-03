@@ -347,7 +347,7 @@ async function deleteProject() {
 
         <p v-if="error" class="panel panel-pad danger-text">{{ errorMessage(error) }}</p>
 
-        <div v-else-if="!form" class="stack" style="--gap: 16px">
+        <div v-else-if="!form" class="stack section-stack">
             <div v-for="i in 3" :key="i" class="panel panel-pad stack">
                 <div class="skeleton" style="width: 30%; height: 16px" />
                 <div class="skeleton" style="height: 38px" />
@@ -355,7 +355,7 @@ async function deleteProject() {
             </div>
         </div>
 
-        <form v-else class="stack sections" style="--gap: 16px" novalidate @submit.prevent="save">
+        <form v-else class="stack section-stack sections" novalidate @submit.prevent="save">
             <UiCard title="General">
                 <div class="stack" style="--gap: 16px">
                     <div class="grid-2">
@@ -620,7 +620,7 @@ async function deleteProject() {
     }
 }
 .danger-card {
-    border-color: rgb(255 107 107 / 0.3);
+    --section-border: rgb(255 107 107 / 0.3);
 }
 .savebar {
     position: sticky;

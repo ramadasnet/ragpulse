@@ -61,14 +61,9 @@ const presetHint = computed(() => {
 </script>
 
 <template>
-    <UiCard>
-        <template #header>
-            <div class="row" style="--gap: 8px">
-                <FileUp :size="16" class="dim" />
-                <h2 class="card-title">Chat file uploads</h2>
-            </div>
-        </template>
-        <div class="stack" style="--gap: 16px">
+    <UiCard title="Chat file uploads">
+        <template #icon><FileUp :size="18" /></template>
+        <div class="stack" style="--gap: 20px">
             <UiToggle v-model="form.uploadsEnabled" label="Allow visitors to upload files" description="Visitors can attach files to their chat messages. Every file is checked before it is stored or shown to the assistant." />
             <template v-if="form.uploadsEnabled">
                 <UiSelect v-model="form.uploadPreset" label="Allowed file types" :options="presetOptions" :hint="presetHint" />
@@ -99,8 +94,8 @@ const presetHint = computed(() => {
                 <UiSelect v-model="form.uploadDiscard" label="Delete uploaded files" :options="discardOptions" />
                 <UiInput v-if="form.uploadDiscard === 'days'" v-model.number="form.uploadDiscardDays" type="number" :min="1" :max="UPLOAD_DISCARD_MAX_DAYS" label="Delete after (days)" :error="errors.uploadDiscardDays" />
                 <div class="bucket">
-                    <p class="small strong">Cloudflare R2 bucket</p>
-                    <p class="tiny dim">
+                    <h3>Cloudflare R2 bucket</h3>
+                    <p class="small muted">
                         Optional. Fill in all four fields to use a bucket. Without a bucket, files are stored in the temp folder of the server that received them. With separate admin and chat servers, the team can only download files from a bucket.
                     </p>
                     <UiInput v-model="form.uploadR2Endpoint" label="S3 API endpoint" inputmode="url" autocomplete="off" placeholder="https://ACCOUNT-ID.r2.cloudflarestorage.com" />
@@ -118,9 +113,6 @@ const presetHint = computed(() => {
 </template>
 
 <style scoped>
-.card-title {
-    font-size: 15px;
-}
 .link-btn {
     background: none;
     border: 0;
@@ -130,9 +122,9 @@ const presetHint = computed(() => {
 .bucket {
     display: flex;
     flex-direction: column;
-    gap: 16px;
-    padding-top: 16px;
-    border-top: 1px solid var(--border);
+    gap: 20px;
+    padding-top: 20px;
+    border-top: 1px solid var(--section-divider);
 }
 .bucket > p {
     margin: 0;

@@ -112,12 +112,12 @@ async function save() {
 
         <UiEmpty v-if="error" title="Could not load project" :description="errorMessage(error)" />
 
-        <div v-else-if="!project" class="stack" style="--gap: 16px">
+        <div v-else-if="!project" class="stack section-stack">
             <div class="skeleton" style="height: 160px" />
             <div class="skeleton" style="height: 160px" />
         </div>
 
-        <div v-else class="stack" style="--gap: 16px">
+        <div v-else class="stack section-stack">
             <div v-if="!project.enabled" class="notice">
                 This project is disabled: the chat and embeds return “not found” until you enable it in
                 <NuxtLink :to="`/admin/projects/${project._id}/settings`">Settings</NuxtLink>.
@@ -136,7 +136,7 @@ async function save() {
                 </div>
             </UiCard>
 
-            <div class="grid-2">
+            <div class="grid-2 section-stack">
                 <UiCard title="Inline iframe" description="Embed the chat inside a page, e.g. a help center or contact page.">
                     <UiCopy :value="iframeSnippet" multiline />
                 </UiCard>

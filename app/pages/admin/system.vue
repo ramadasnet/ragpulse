@@ -117,7 +117,7 @@ const vector = computed(() => {
 
         <p v-if="error" class="panel panel-pad danger-text">{{ errorMessage(error) }}</p>
 
-        <div v-else-if="!data" class="stack" style="--gap: 16px">
+        <div v-else-if="!data" class="stack section-stack">
             <div class="grid-4">
                 <div v-for="i in 4" :key="i" class="panel stat-skel">
                     <div class="skeleton" style="width: 50%; height: 11px" />
@@ -127,7 +127,7 @@ const vector = computed(() => {
             <div class="panel panel-pad stack"><div v-for="i in 6" :key="i" class="skeleton" style="height: 16px" /></div>
         </div>
 
-        <div v-else class="stack" style="--gap: 16px">
+        <div v-else class="stack section-stack">
             <div class="grid-4">
                 <UiStat label="Data size" :value="formatBytes(data.db.dataSize)" :hint="`${formatNumber(data.db.objects)} documents`" />
                 <UiStat label="Storage" :value="formatBytes(data.db.storageSize)" hint="On disk (compressed)" />
@@ -135,7 +135,7 @@ const vector = computed(() => {
                 <UiStat label="Database" :value="data.db.name" :hint="`Embeddings: ${data.embeddingDimensions} dims`" />
             </div>
 
-            <div class="grid-2">
+            <div class="grid-2 section-stack">
                 <UiCard>
                     <template #header>
                         <div class="row" style="--gap: 8px">

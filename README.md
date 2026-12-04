@@ -45,6 +45,12 @@ RAGPulse creates the vector index automatically on startup and tells you the act
 
 ## Quick start
 
+> **Setting up RAGPulse on your own server?** Follow [SETUP.md](SETUP.md): a step-by-step guide covering Docker, MongoDB and vector search
+> options, configuration (environment variables, settings files or Infisical), single-host or split admin / chat deployments, admin users
+> and testing your first project. It also ends with a ready-made prompt for AI agents.
+
+To try it locally from a clone of this repository:
+
 ```bash
 cp .env.example .env        # fill in OpenRouter key, OAuth credentials, admin emails, SMTP
 docker compose up -d        # MongoDB (atlas-local), admin on http://localhost:3000, chat on http://localhost:3001
@@ -104,6 +110,8 @@ redeploy in [Dokploy](https://dokploy.com). Add these under Settings → Secrets
 The redeploy step is skipped unless both `DOKPLOY_URL` and `DOKPLOY_API_KEY` are set; once they are, a missing app ID fails the job.
 
 ## Configuration
+
+For a guided walkthrough of choosing and applying these settings on a new server, see [SETUP.md](SETUP.md#5-configure-ragpulse).
 
 Settings are loaded with [SetMeUp](https://github.com/igoramadas/setmeup) once at startup: the production defaults in [`settings.json`](settings.json), then `settings.<APP_ENV or NODE_ENV>.json` ([`settings.development.json`](settings.development.json) when neither is set, which points at the local MongoDB), then [Infisical](#secrets-from-infisical), then `RAG_` environment variables, with one underscore per level of `settings.json` (`smtp.pass` = `RAG_smtp_pass`), see [`.env.example`](.env.example). Empty `RAG_` variables are ignored, so a setting described below as "empty" (e.g. to disable a model) is cleared with an empty value in Infisical or `settings.json`. Both apps take the same configuration. The important ones:
 

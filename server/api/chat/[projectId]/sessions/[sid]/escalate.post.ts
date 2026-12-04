@@ -42,6 +42,7 @@ export default defineEventHandler(async (event) => {
 
     let message: ChatMessage | undefined
     let questionId: string | undefined
+    const {enabled: autoTranslateEnabled, defaultLanguage} = await resolveAutoTranslate(project)
     if (text) {
         const now = new Date()
         message = {_id: newId(), projectId: project._id, sessionId: session._id, role: "user", content: text, createdAt: now}
@@ -52,7 +53,7 @@ export default defineEventHandler(async (event) => {
         const question = await createQuestion({
             project,
             session,
-            question: text,
+            question: (autoTranslateEnabled ? await translateText({text, targetLanguage: defaultLanguage, project, sessionId: session._id}) : null) || text,
             reason: session.limitReached ? "rate_limit" : "user_request",
             messageId: message._id,
             visitorEmail: email
@@ -60,7 +61,6 @@ export default defineEventHandler(async (event) => {
         questionId = question._id
     }
 
-    const {enabled: autoTranslateEnabled} = await resolveAutoTranslate(project)
     return {
         ok: true,
         questionId,

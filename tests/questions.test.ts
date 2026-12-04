@@ -46,6 +46,7 @@ test("escalation returns before SMTP completes and records successful delivery a
     Object.assign(globalThis, {
         useCollections: async () => ({
             questions: {
+                find: () => ({toArray: async () => []}),
                 insertOne: async () => {},
                 updateOne: async (_: unknown, update: unknown) => {
                     updates.push(update)
@@ -75,6 +76,7 @@ test.each([false, "reject", "unconfigured"])("escalation remains available when 
     Object.assign(globalThis, {
         useCollections: async () => ({
             questions: {
+                find: () => ({toArray: async () => []}),
                 insertOne: async () => {},
                 updateOne: async (_: unknown, update: unknown) => {
                     updates.push(update)
@@ -109,12 +111,17 @@ test.each([false, "reject", "unconfigured"])("escalation remains available when 
 /** In-memory questions, messages and sessions collections, enough for the escalation paths. */
 function fakeDb(messages: any[] = []) {
     const questions: any[] = []
+    let unansweredCount = 0
     return {
         questions,
         messages,
+        get unansweredCount() {
+            return unansweredCount
+        },
         collections: async () => ({
             questions: {
                 findOne: async (filter: any) => questions.find((q) => q.messageId === filter.messageId && q.status === filter.status) ?? null,
+                find: (filter: any) => ({toArray: async () => questions.filter((q) => q.sessionId === filter.sessionId && q.status === filter.status)}),
                 insertOne: async (doc: any) => {
                     questions.push(doc)
                 },
@@ -127,7 +134,7 @@ function fakeDb(messages: any[] = []) {
                     messages.push(doc)
                 }
             },
-            sessions: {updateOne: async () => {}}
+            sessions: {updateOne: async (_: unknown, update: any) => (unansweredCount += update.$inc?.unansweredCount ?? 0)}
         })
     }
 }
@@ -258,6 +265,98 @@ test("a second escalation while the first question is still open gets its own qu
         ["session", "m1", "open"],
         ["session", "m2", "open"]
     ])
+})
+
+test("a paraphrase with more troubleshooting detail reuses the original open escalation", async () => {
+    const db = fakeDb()
+    const original = "Why can't I connect my public Last.fm account to Strautomator when it keeps failing with a 403 error?"
+    const repeated = "Why does connecting a public Last.fm account to Strautomator fail with a 403 error, even from two different browsers and two different public Last.fm accounts?"
+    let emails = 0
+    let comparisons = 0
+    mockEscalation(db, {
+        hasAiProvider: async () => true,
+        getAppSettings: async () => ({decisionModel: "cheap"}),
+        sendMail: async () => {
+            emails++
+            return false
+        },
+        chatCompletion: async (opts: any) => {
+            comparisons++
+            expect(opts.model).toBe("cheap")
+            expect(JSON.parse(opts.messages[1].content)).toEqual({newQuestion: repeated, openQuestions: [{number: 1, question: original}]})
+            return {content: "1"}
+        }
+    })
+    const first = await createQuestion({project, session, question: original, reason: "low_confidence", messageId: "m1", userSpecific: false})
+    const second = await createQuestion({project, session, question: repeated, reason: "low_confidence", messageId: "m2", userSpecific: false})
+    expect(second).toBe(first)
+    expect(db.questions).toEqual([first])
+    expect(db.unansweredCount).toBe(1)
+    expect(emails).toBe(1)
+    expect(comparisons).toBe(1)
+})
+
+test.each(["no provider", "error", "empty", "no match"])("reuses normalized matches but keeps distinct questions with %s", async (outcome) => {
+    const db = fakeDb()
+    let comparisons = 0
+    mockEscalation(db, {
+        hasAiProvider: async () => outcome !== "no provider",
+        getAppSettings: async () => ({decisionModel: "cheap"}),
+        chatCompletion: async () => {
+            comparisons++
+            if (outcome === "error") throw new Error("Unavailable")
+            return {content: outcome === "empty" ? "" : "0"}
+        }
+    })
+    const ask = (question: string, messageId: string) => createQuestion({project, session, question, reason: "low_confidence", messageId, userSpecific: false})
+    const first = await ask("What is the limit?", "m1")
+    expect(await ask("  WHAT  is the limit?  ", "m2")).toBe(first)
+    expect(await ask("How do I change my plan?", "m3")).not.toBe(first)
+    expect(db.questions).toHaveLength(2)
+    expect(comparisons).toBe(outcome === "no provider" ? 0 : 1)
+})
+
+test("identical questions from another conversation or already answered are not reused", async () => {
+    const db = fakeDb()
+    const question = "What is the limit?"
+    db.questions.push({_id: "other-chat", sessionId: "another-session", messageId: "m1", status: "open", question}, {_id: "answered", sessionId: session._id, messageId: "m2", status: "answered", question})
+    mockEscalation(db)
+    const result = await createQuestion({project, session, question, reason: "low_confidence", messageId: "m3"})
+    expect(result._id).toBe("id1")
+    expect(db.questions).toHaveLength(3)
+})
+
+test.each([
+    [undefined, "English", "How do I reset my password?"],
+    [false, "the visitor's language", "Come reimposto la password?"]
+] as const)("question extraction follows project auto-translate=%p", async (autoTranslate, expectedLanguage, extracted) => {
+    const userMessage = {_id: "m1", sessionId: "session", role: "user", content: "Come reimposto la password?"} as any
+    Object.assign(globalThis, {
+        hasAiProvider: async () => true,
+        getAppSettings: async () => ({autoTranslate: true, defaultLanguage: "fr"}),
+        projectModel: async () => "test",
+        chatCompletion: async ({messages}: any) => {
+            expect(messages[0].content).toContain(`question in ${expectedLanguage}.`)
+            expect(messages[1].content).toContain(userMessage.content)
+            return {content: extracted}
+        }
+    })
+    expect(await extractEscalatedQuestion({...project, autoTranslate, defaultLanguage: "en"}, [userMessage], userMessage, false)).toBe(extracted)
+})
+
+test.each(["no provider", "empty", "error"])("question extraction preserves the original handoff fallback with %s", async (outcome) => {
+    const prior = {_id: "m1", sessionId: "session", role: "user", content: "Come reimposto la password?"} as any
+    const handoff = {...prior, _id: "m2", content: "Vorrei parlare con una persona."}
+    Object.assign(globalThis, {
+        hasAiProvider: async () => outcome !== "no provider",
+        getAppSettings: async () => ({autoTranslate: true, defaultLanguage: "en"}),
+        projectModel: async () => "test",
+        chatCompletion: async () => {
+            if (outcome === "error") throw new Error("Unavailable")
+            return {content: ""}
+        }
+    })
+    expect(await extractEscalatedQuestion(project, [prior, handoff], handoff, true)).toBe(prior.content)
 })
 
 test("the Default template keeps the existing project instructions", () => {
@@ -409,6 +508,7 @@ describe("user-specific questions", () => {
                 faqs: {insertOne: async (doc: any) => faqs.push(doc)}
             }),
             newId: () => "faq",
+            getAppSettings: async () => ({}),
             sessionEnded: async () => false,
             cleanFaqText,
             indexFaq: async () => {}
@@ -416,6 +516,28 @@ describe("user-specific questions", () => {
         return faqs
     }
     const author = {name: "Support", via: "admin"} as const
+
+    test.each(["translated", "empty", "error"])("FAQ localization handles %s translations without changing the support reply", async (outcome) => {
+        const question = "Come reimposto la password?"
+        const answer = "Usa il link di reimpostazione."
+        const faqs = mockReply({_id: "q1", projectId: "project", sessionId: "session", question, status: "open", userSpecific: false, createdAt: new Date()})
+        const calls: string[] = []
+        Object.assign(globalThis, {
+            hasAiProvider: async () => true,
+            getAppSettings: async () => ({autoTranslate: true, defaultLanguage: "en", translationModel: "translation"}),
+            chatCompletion: async ({messages}: any) => {
+                expect(messages[0].content).toContain("into English (en)")
+                calls.push(messages[1].content)
+                if (outcome === "error") throw new Error("Unavailable")
+                if (outcome === "empty") return {content: ""}
+                return {content: messages[1].content === question ? "How do I reset my password?" : "Use the reset link."}
+            }
+        })
+        const result = await replyToQuestion({questionId: "q1", answer, author, notifyVisitor: false})
+        expect(calls).toEqual([question, answer])
+        expect(result.question.answer).toBe(answer)
+        expect(faqs).toEqual([expect.objectContaining({question: outcome === "translated" ? "How do I reset my password?" : question, answer: outcome === "translated" ? "Use the reset link." : answer})])
+    })
 
     test.each([
         ["open", true],

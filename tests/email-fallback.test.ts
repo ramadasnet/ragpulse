@@ -45,6 +45,7 @@ function fakeDb(session: Record<string, any>) {
     const messages: any[] = []
     const collections = {
         questions: {
+            find: (filter: any) => ({toArray: async () => questions.filter((q) => q.sessionId === filter.sessionId && q.status === filter.status)}),
             insertOne: async (doc: any) => {
                 questions.push(doc)
             },

@@ -1,7 +1,7 @@
 import {afterEach, describe, expect, test} from "bun:test"
 import type {ChatSession} from "../shared/types"
 import {escapeHtml, type MailOptions} from "../server/utils/mail"
-import {claimHumanHandling, classifyUserSpecific, createQuestion, extractEscalatedQuestion, replyToQuestion, sendDueAnswerEmails} from "../server/utils/questions"
+import {claimHumanHandling, classifyUserSpecific, createQuestion, draftAnswerFromChat, extractEscalatedQuestion, replyToQuestion, sendDueAnswerEmails} from "../server/utils/questions"
 import {cleanFaqText} from "../server/utils/session-learning"
 import {ESCALATE_TOKEN, generateAnswer, HUMAN_TOKEN, toLlmHistory} from "../server/utils/rag"
 import {defaultSystemInstructions, systemInstructionTemplate} from "../shared/utils/instructions"
@@ -46,6 +46,7 @@ test("escalation returns before SMTP completes and records successful delivery a
     Object.assign(globalThis, {
         useCollections: async () => ({
             questions: {
+                find: () => ({toArray: async () => []}),
                 insertOne: async () => {},
                 updateOne: async (_: unknown, update: unknown) => {
                     updates.push(update)
@@ -75,6 +76,7 @@ test.each([false, "reject", "unconfigured"])("escalation remains available when 
     Object.assign(globalThis, {
         useCollections: async () => ({
             questions: {
+                find: () => ({toArray: async () => []}),
                 insertOne: async () => {},
                 updateOne: async (_: unknown, update: unknown) => {
                     updates.push(update)
@@ -109,12 +111,24 @@ test.each([false, "reject", "unconfigured"])("escalation remains available when 
 /** In-memory questions, messages and sessions collections, enough for the escalation paths. */
 function fakeDb(messages: any[] = []) {
     const questions: any[] = []
+    let unansweredCount = 0
     return {
         questions,
         messages,
+        get unansweredCount() {
+            return unansweredCount
+        },
         collections: async () => ({
             questions: {
                 findOne: async (filter: any) => questions.find((q) => q.messageId === filter.messageId && q.status === filter.status) ?? null,
+                find: (filter: any) => ({toArray: async () => questions.filter((q) => q.sessionId === filter.sessionId && q.status === filter.status)}),
+                findOneAndUpdate: async (filter: any, update: any) => {
+                    const q = questions.find((item) => item._id === filter._id && item.status === filter.status)
+                    if (!q) return null
+                    Object.assign(q, update.$set)
+                    for (const [key, value] of Object.entries(update.$push ?? {})) q[key] = [...(q[key] ?? []), value]
+                    return q
+                },
                 insertOne: async (doc: any) => {
                     questions.push(doc)
                 },
@@ -127,7 +141,7 @@ function fakeDb(messages: any[] = []) {
                     messages.push(doc)
                 }
             },
-            sessions: {updateOne: async () => {}}
+            sessions: {updateOne: async (_: unknown, update: any) => (unansweredCount += update.$inc?.unansweredCount ?? 0)}
         })
     }
 }
@@ -142,6 +156,7 @@ function mockEscalation(db: ReturnType<typeof fakeDb>, extra: Record<string, unk
         sendMail: async () => false,
         sendEscalationWebhook: async () => {},
         hasAiProvider: async () => false,
+        projectModel: async () => "project-model",
         ...extra
     })
 }
@@ -258,6 +273,133 @@ test("a second escalation while the first question is still open gets its own qu
         ["session", "m1", "open"],
         ["session", "m2", "open"]
     ])
+})
+
+test("a paraphrase with more troubleshooting detail reuses the original open escalation", async () => {
+    const db = fakeDb()
+    const original = "Why can't I connect my public Last.fm account to Strautomator when it keeps failing with a 403 error?"
+    const repeated = "Why does connecting a public Last.fm account to Strautomator fail with a 403 error, even from two different browsers and two different public Last.fm accounts?"
+    let emails = 0
+    let comparisons = 0
+    mockEscalation(db, {
+        hasAiProvider: async () => true,
+        getAppSettings: async () => ({decisionModel: "cheap"}),
+        sendMail: async () => {
+            emails++
+            return false
+        },
+        chatCompletion: async (opts: any) => {
+            comparisons++
+            expect(opts.model).toBe("cheap")
+            expect(JSON.parse(opts.messages[1].content)).toEqual({newQuestion: repeated, openQuestions: [{number: 1, question: original}]})
+            return {content: "1"}
+        }
+    })
+    const first = await createQuestion({project, session, question: original, reason: "low_confidence", messageId: "m1", userSpecific: false})
+    const second = await createQuestion({project, session, question: repeated, reason: "low_confidence", messageId: "m2", userSpecific: false})
+    expect(second).toBe(first)
+    expect(db.questions).toEqual([first])
+    expect(db.unansweredCount).toBe(1)
+    expect(emails).toBe(1)
+    expect(comparisons).toBe(1)
+})
+
+test.each(["no provider", "error", "empty", "no match"])("reuses normalized matches but keeps distinct questions with %s", async (outcome) => {
+    const db = fakeDb()
+    let comparisons = 0
+    mockEscalation(db, {
+        hasAiProvider: async () => outcome !== "no provider",
+        getAppSettings: async () => ({decisionModel: "cheap"}),
+        chatCompletion: async () => {
+            comparisons++
+            if (outcome === "error") throw new Error("Unavailable")
+            return {content: outcome === "empty" ? "" : "0"}
+        }
+    })
+    const ask = (question: string, messageId: string) => createQuestion({project, session, question, reason: "low_confidence", messageId, userSpecific: false})
+    const first = await ask("What is the limit?", "m1")
+    expect(await ask("  WHAT  is the limit?  ", "m2")).toBe(first)
+    expect(await ask("How do I change my plan?", "m3")).not.toBe(first)
+    expect(db.questions).toHaveLength(2)
+    // An unavailable decision model is retried with the project's model
+    expect(comparisons).toBe(outcome === "no provider" ? 0 : outcome === "error" ? 2 : 1)
+})
+
+test("a repeated escalation records the repeat and the newly entered email on the reused question", async () => {
+    const db = fakeDb()
+    mockEscalation(db)
+    const first = await createQuestion({project, session, question: "What is the limit?", reason: "user_request", messageId: "m1", visitorEmail: "old@example.test"})
+    const second = await createQuestion({project, session, question: "What is the limit?", reason: "user_request", messageId: "m2", visitorEmail: "new@example.test"})
+    expect(second).toBe(first)
+    expect(second.visitorEmail).toBe("new@example.test")
+    expect(second.repeatedAt).toHaveLength(1)
+    expect(db.questions).toHaveLength(1)
+})
+
+test("a match dismissed during the comparison is not reused", async () => {
+    const db = fakeDb()
+    mockEscalation(db)
+    const first = await createQuestion({project, session, question: "What is the limit?", reason: "user_request", messageId: "m1"})
+    const collections = await db.collections()
+    const find = collections.questions.find
+    db.collections = async () => ({
+        ...collections,
+        questions: {
+            ...collections.questions,
+            // Support dismisses the match after it was read
+            find: (filter: any) => {
+                const result = find(filter)
+                return {toArray: async () => result.toArray().finally(() => (first.status = "dismissed"))}
+            }
+        }
+    })
+    Object.assign(globalThis, {useCollections: db.collections})
+    const second = await createQuestion({project, session, question: "What is the limit?", reason: "user_request", messageId: "m2"})
+    expect(second._id).not.toBe(first._id)
+    expect(db.questions).toHaveLength(2)
+})
+
+test("identical questions from another conversation or already answered are not reused", async () => {
+    const db = fakeDb()
+    const question = "What is the limit?"
+    db.questions.push({_id: "other-chat", sessionId: "another-session", messageId: "m1", status: "open", question}, {_id: "answered", sessionId: session._id, messageId: "m2", status: "answered", question})
+    mockEscalation(db)
+    const result = await createQuestion({project, session, question, reason: "low_confidence", messageId: "m3"})
+    expect(result._id).toBe("id1")
+    expect(db.questions).toHaveLength(3)
+})
+
+test.each([
+    [undefined, "English", "How do I reset my password?"],
+    [false, "the visitor's language", "Come reimposto la password?"]
+] as const)("question extraction follows project auto-translate=%p", async (autoTranslate, expectedLanguage, extracted) => {
+    const userMessage = {_id: "m1", sessionId: "session", role: "user", content: "Come reimposto la password?"} as any
+    Object.assign(globalThis, {
+        hasAiProvider: async () => true,
+        getAppSettings: async () => ({autoTranslate: true, defaultLanguage: "fr"}),
+        projectModel: async () => "test",
+        chatCompletion: async ({messages}: any) => {
+            expect(messages[0].content).toContain(`question in ${expectedLanguage}.`)
+            expect(messages[1].content).toContain(userMessage.content)
+            return {content: extracted}
+        }
+    })
+    expect(await extractEscalatedQuestion({...project, autoTranslate, defaultLanguage: "en"}, [userMessage], userMessage, false)).toBe(extracted)
+})
+
+test.each(["no provider", "empty", "error"])("question extraction preserves the original handoff fallback with %s", async (outcome) => {
+    const prior = {_id: "m1", sessionId: "session", role: "user", content: "Come reimposto la password?"} as any
+    const handoff = {...prior, _id: "m2", content: "Vorrei parlare con una persona."}
+    Object.assign(globalThis, {
+        hasAiProvider: async () => outcome !== "no provider",
+        getAppSettings: async () => ({autoTranslate: true, defaultLanguage: "en"}),
+        projectModel: async () => "test",
+        chatCompletion: async () => {
+            if (outcome === "error") throw new Error("Unavailable")
+            return {content: ""}
+        }
+    })
+    expect(await extractEscalatedQuestion(project, [prior, handoff], handoff, true)).toBe(prior.content)
 })
 
 test("the Default template keeps the existing project instructions", () => {
@@ -409,6 +551,7 @@ describe("user-specific questions", () => {
                 faqs: {insertOne: async (doc: any) => faqs.push(doc)}
             }),
             newId: () => "faq",
+            getAppSettings: async () => ({}),
             sessionEnded: async () => false,
             cleanFaqText,
             indexFaq: async () => {}
@@ -416,6 +559,28 @@ describe("user-specific questions", () => {
         return faqs
     }
     const author = {name: "Support", via: "admin"} as const
+
+    test.each(["translated", "empty", "error"])("FAQ localization handles %s translations without changing the support reply", async (outcome) => {
+        const question = "Come reimposto la password?"
+        const answer = "Usa il link di reimpostazione."
+        const faqs = mockReply({_id: "q1", projectId: "project", sessionId: "session", question, status: "open", userSpecific: false, createdAt: new Date()})
+        const calls: string[] = []
+        Object.assign(globalThis, {
+            hasAiProvider: async () => true,
+            getAppSettings: async () => ({autoTranslate: true, defaultLanguage: "en", translationModel: "translation"}),
+            chatCompletion: async ({messages}: any) => {
+                expect(messages[0].content).toContain("into English (en)")
+                calls.push(messages[1].content)
+                if (outcome === "error") throw new Error("Unavailable")
+                if (outcome === "empty") return {content: ""}
+                return {content: messages[1].content === question ? "How do I reset my password?" : "Use the reset link."}
+            }
+        })
+        const result = await replyToQuestion({questionId: "q1", answer, author, notifyVisitor: false})
+        expect(calls).toEqual([question, answer])
+        expect(result.question.answer).toBe(answer)
+        expect(faqs).toEqual([expect.objectContaining({question: outcome === "translated" ? "How do I reset my password?" : question, answer: outcome === "translated" ? "Use the reset link." : answer})])
+    })
 
     test.each([
         ["open", true],
@@ -516,5 +681,82 @@ describe("user-specific questions", () => {
         const result = await replyToQuestion({questionId: "q1", answer: "Use the reset link.", author, notifyVisitor: false})
         expect(faqs.length).toBe(1)
         expect(result.faq).toBeDefined()
+    })
+})
+
+test("answer drafts follow a repeated question back after an intervening one", async () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute))
+    const a = {_id: "a", sessionId: "s", messageId: "ma", question: "Export invoices?", createdAt: at(1), repeatedAt: [at(5)]}
+    const b = {_id: "b", sessionId: "s", messageId: "mb", question: "Change plan?", createdAt: at(3)}
+    const messages = [
+        {_id: "ma", role: "user", content: "Export invoices?", createdAt: at(0)},
+        {_id: "r1", role: "agent", content: "Billing → Export", createdAt: at(2)},
+        {_id: "mb", role: "user", content: "Change plan?", createdAt: at(3)},
+        {_id: "r2", role: "agent", content: "Settings → Plan", createdAt: at(4)},
+        {_id: "r3", role: "agent", content: "Pick CSV in Export", createdAt: at(6)}
+    ]
+    Object.assign(globalThis, {
+        hasAiProvider: async () => false,
+        useCollections: async () => ({
+            messages: {
+                findOne: async (filter: any) => messages.find((m) => m._id === filter._id) ?? null,
+                find: (filter: any) => ({
+                    sort: () => ({
+                        limit: (limit: number) => ({
+                            toArray: async () =>
+                                messages
+                                    .filter((m) => m.createdAt >= filter.createdAt.$gte && (!filter.createdAt.$lt || m.createdAt < filter.createdAt.$lt))
+                                    .reverse()
+                                    .slice(0, limit)
+                        })
+                    })
+                })
+            },
+            questions: {find: (filter: any) => ({toArray: async () => [a, b].filter((q) => q._id !== filter._id.$ne)})}
+        })
+    })
+    expect(await draftAnswerFromChat(a as any, project)).toEqual({humanReplies: 2, draft: "Billing → Export\n\nPick CSV in Export"})
+    expect(await draftAnswerFromChat(b as any, project)).toEqual({humanReplies: 1, draft: "Settings → Plan"})
+})
+
+test("answer drafts cap the query before a different question takes over and keep the latest owned messages in order", async () => {
+    const question = {_id: "a", sessionId: "s", question: "Export invoices?", createdAt: new Date(0)}
+    const takeover = new Date(251)
+    const messages = Array.from({length: 500}, (_, i) => ({role: "agent", content: `Reply ${i + 1}`, createdAt: new Date(i + 1)}))
+    Object.assign(globalThis, {
+        hasAiProvider: async () => false,
+        useCollections: async () => ({
+            messages: {
+                find: (filter: any, options: any) => {
+                    expect(filter).toEqual({sessionId: "s", createdAt: {$gte: question.createdAt, $lt: takeover}})
+                    expect(options.projection).toEqual({_id: 0, createdAt: 1, role: 1, questionId: 1, content: 1})
+                    return {
+                        sort: (order: unknown) => {
+                            expect(order).toEqual({createdAt: -1})
+                            return {
+                                limit: (limit: number) => {
+                                    expect(limit).toBe(200)
+                                    return {
+                                        toArray: async () =>
+                                            messages
+                                                .filter((m) => m.createdAt >= filter.createdAt.$gte && m.createdAt < filter.createdAt.$lt)
+                                                .reverse()
+                                                .slice(0, limit)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            questions: {find: () => ({toArray: async () => [{createdAt: takeover}]})}
+        })
+    })
+    expect(await draftAnswerFromChat(question as any, project)).toEqual({
+        humanReplies: 100,
+        draft: messages
+            .slice(150, 250)
+            .map((m) => m.content)
+            .join("\n\n")
     })
 })

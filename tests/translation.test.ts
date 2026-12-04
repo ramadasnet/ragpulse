@@ -9,7 +9,7 @@ mock.module("#shared/utils/instructions", () => import("../shared/utils/instruct
 mock.module("#shared/utils/uploads", () => import("../shared/utils/uploads.ts"))
 mock.module("#shared/utils/webhook", () => import("../shared/utils/webhook.ts"))
 
-const {publicChatConfig, publicChatMessage, publicChatSession} = await import("../server/utils/chat-public")
+const {CHAT_MAX_MESSAGE_CHARS, publicChatConfig, publicChatMessage, publicChatSession} = await import("../server/utils/chat-public")
 const {buildProject, buildProjectUpdate, projectUpdateSchema} = await import("../server/utils/projects")
 const {settingsPatchSchema} = await import("../server/utils/settings")
 const {detectAndActivateSessionLanguage, detectLanguage, MAX_LANGUAGE_DETECT_ATTEMPTS, parseDetectedLanguage, resolveAutoTranslate, sessionVisitorTargetLanguage, translateMessageForTarget, translateMessageInBackground, translateText} =
@@ -23,6 +23,57 @@ afterEach(() => {
         const descriptor = savedGlobals.get(name)
         if (descriptor) Object.defineProperty(globalThis, name, descriptor)
         else delete (globalThis as any)[name]
+    }
+})
+
+test("direct escalations translate the recorded question without changing the visitor message", async () => {
+    const session = {_id: "s1", limitReached: true}
+    let question: string | undefined
+    let translated: string | null = "How do I reset my password?"
+    let enabled = true
+    const text = "Come reimposto la password?"
+    const overrides = {
+        defineEventHandler: (handler: unknown) => handler,
+        CHAT_MAX_MESSAGE_CHARS,
+        requireChatProject: async () => ({_id: "p1"}),
+        requireChatSession: async () => session,
+        enforceRateLimit: () => {},
+        readLimitedJson: async () => ({question: text}),
+        useCollections: async () => ({sessions: {updateOne: async () => {}}, messages: {insertOne: async () => {}}}),
+        resolveAutoTranslate: async () => ({enabled, defaultLanguage: "en"}),
+        detectAndActivateSessionLanguage: async () => {},
+        translateText: async ({text, targetLanguage}: {text: string; targetLanguage: string}) => {
+            expect(text).toBe("Come reimposto la password?")
+            expect(targetLanguage).toBe("en")
+            return translated
+        },
+        createQuestion: async (params: {question: string}) => {
+            question = params.question
+            return {_id: "q1"}
+        },
+        publicChatMessage: (message: ChatMessage) => message,
+        publicChatSession: () => session,
+        newId: () => "m1"
+    }
+    const original = Object.keys(overrides).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+    try {
+        Object.assign(globalThis, overrides)
+        const {default: escalate} = await import("../server/api/chat/[projectId]/sessions/[sid]/escalate.post")
+        const post = () => escalate({} as Parameters<typeof escalate>[0])
+        expect((await post()).message?.content).toBe(text)
+        expect(question).toBe(translated)
+        translated = null
+        await post()
+        expect(question).toBe(text)
+        enabled = false
+        translated = "This must not be used"
+        await post()
+        expect(question).toBe(text)
+    } finally {
+        for (const [name, descriptor] of original) {
+            if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+            else delete (globalThis as any)[name]
+        }
     }
 })
 

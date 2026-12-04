@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {AlertTriangle, ArrowLeft, Bot, Check, CircleCheck, FileText, Headset, Languages, LogOut, Paperclip, Send, ShieldAlert, UserRound} from "@lucide/vue"
+import {AlertTriangle, ArrowLeft, Bot, Check, CircleCheck, FileText, Headset, Languages, LogOut, Mail, Paperclip, Send, ShieldAlert, UserRound} from "@lucide/vue"
 import type {ChatMessage, ChatSession, MessageAttachment, Question} from "#shared/types"
 import {UPLOAD_THREAT_LABELS} from "#shared/types"
 import {CHAT_LANGUAGES, languageLabel, languageName} from "#shared/utils/languages"
@@ -33,6 +33,11 @@ const {data, error, status, refresh} = useFetch<Detail>(() => `/api/projects/${p
 useHead({title: () => `${data.value?.session.visitorName || "Conversation"} · RAGPulse`})
 
 const reply = ref("")
+const visitorEmailExpanded = ref(false)
+watch(
+    () => data.value?.session.visitorEmail,
+    () => (visitorEmailExpanded.value = false)
+)
 const {run, pending} = useAction()
 const {run: runGiveBack, pending: giveBackPending} = useAction()
 const {run: runLang, pending: langPending} = useAction()
@@ -364,7 +369,19 @@ function dayLabel(i: number): string | null {
                             <dd>{{ data.session.visitorName || "—" }}</dd>
                             <dt>Email</dt>
                             <dd>
-                                <a v-if="data.session.visitorEmail" :href="`mailto:${data.session.visitorEmail}`" class="link">{{ data.session.visitorEmail }}</a>
+                                <div v-if="data.session.visitorEmail" class="visitor-email-row">
+                                    <button
+                                        type="button"
+                                        class="link visitor-email"
+                                        :class="{truncate: !visitorEmailExpanded}"
+                                        :title="data.session.visitorEmail"
+                                        :aria-expanded="visitorEmailExpanded"
+                                        @click="visitorEmailExpanded = !visitorEmailExpanded"
+                                    >
+                                        {{ data.session.visitorEmail }}
+                                    </button>
+                                    <a :href="`mailto:${data.session.visitorEmail}`" class="link visitor-email-mailto" title="Email visitor" aria-label="Email visitor"><Mail :size="14" /></a>
+                                </div>
                                 <span v-else class="dim">Not provided</span>
                             </dd>
                             <dt>Origin</dt>
@@ -467,10 +484,10 @@ function dayLabel(i: number): string | null {
                 </div>
             </div>
             <template #footer>
-                <UiButton variant="ghost" :disabled="answersPending" @click="giveBackOnly">No, just give back</UiButton>
-                <UiButton variant="primary" :loading="answersPending" :disabled="draftsLoading || !drafts.some((d) => !d.saved && d.answer.trim())" @click="saveAnswersAndGiveBack">
-                    <Check :size="14" /> {{ drafts.length === 1 ? "Save answer" : "Save answers" }} and give back
-                </UiButton>
+                <div class="give-back-actions">
+                    <UiButton variant="ghost" :disabled="answersPending" @click="giveBackOnly">No, just give back</UiButton>
+                    <UiButton variant="primary" :loading="answersPending" :disabled="draftsLoading || !drafts.some((d) => !d.saved && d.answer.trim())" @click="saveAnswersAndGiveBack"> <Check :size="14" /> Save and give back </UiButton>
+                </div>
             </template>
         </UiModal>
 
@@ -689,6 +706,17 @@ button.chip:hover {
     border-left: 3px solid var(--warning);
     background: var(--surface-2);
     border-radius: 0 var(--radius) var(--radius) 0;
+    overflow-wrap: anywhere;
+}
+.give-back-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    min-width: 0;
+}
+.give-back-actions button {
+    white-space: normal;
 }
 .draft-saved {
     color: var(--success);
@@ -712,6 +740,28 @@ button.chip:hover {
 }
 .link {
     color: var(--accent);
+}
+.visitor-email-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 0;
+}
+.visitor-email-mailto {
+    display: inline-flex;
+    flex-shrink: 0;
+    padding-top: 2px;
+}
+.visitor-email {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+.visitor-email:hover {
+    text-decoration: underline;
 }
 .qlist {
     list-style: none;

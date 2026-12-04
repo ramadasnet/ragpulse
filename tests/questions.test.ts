@@ -700,11 +700,63 @@ test("answer drafts follow a repeated question back after an intervening one", a
         useCollections: async () => ({
             messages: {
                 findOne: async (filter: any) => messages.find((m) => m._id === filter._id) ?? null,
-                find: (filter: any) => ({sort: () => ({limit: () => ({toArray: async () => messages.filter((m) => m.createdAt >= filter.createdAt.$gte)})})})
+                find: (filter: any) => ({
+                    sort: () => ({
+                        limit: (limit: number) => ({
+                            toArray: async () =>
+                                messages
+                                    .filter((m) => m.createdAt >= filter.createdAt.$gte && (!filter.createdAt.$lt || m.createdAt < filter.createdAt.$lt))
+                                    .reverse()
+                                    .slice(0, limit)
+                        })
+                    })
+                })
             },
             questions: {find: (filter: any) => ({toArray: async () => [a, b].filter((q) => q._id !== filter._id.$ne)})}
         })
     })
     expect(await draftAnswerFromChat(a as any, project)).toEqual({humanReplies: 2, draft: "Billing → Export\n\nPick CSV in Export"})
     expect(await draftAnswerFromChat(b as any, project)).toEqual({humanReplies: 1, draft: "Settings → Plan"})
+})
+
+test("answer drafts cap the query before a different question takes over and keep the latest owned messages in order", async () => {
+    const question = {_id: "a", sessionId: "s", question: "Export invoices?", createdAt: new Date(0)}
+    const takeover = new Date(251)
+    const messages = Array.from({length: 500}, (_, i) => ({role: "agent", content: `Reply ${i + 1}`, createdAt: new Date(i + 1)}))
+    Object.assign(globalThis, {
+        hasAiProvider: async () => false,
+        useCollections: async () => ({
+            messages: {
+                find: (filter: any, options: any) => {
+                    expect(filter).toEqual({sessionId: "s", createdAt: {$gte: question.createdAt, $lt: takeover}})
+                    expect(options.projection).toEqual({_id: 0, createdAt: 1, role: 1, questionId: 1, content: 1})
+                    return {
+                        sort: (order: unknown) => {
+                            expect(order).toEqual({createdAt: -1})
+                            return {
+                                limit: (limit: number) => {
+                                    expect(limit).toBe(200)
+                                    return {
+                                        toArray: async () =>
+                                            messages
+                                                .filter((m) => m.createdAt >= filter.createdAt.$gte && m.createdAt < filter.createdAt.$lt)
+                                                .reverse()
+                                                .slice(0, limit)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            questions: {find: () => ({toArray: async () => [{createdAt: takeover}]})}
+        })
+    })
+    expect(await draftAnswerFromChat(question as any, project)).toEqual({
+        humanReplies: 100,
+        draft: messages
+            .slice(150, 250)
+            .map((m) => m.content)
+            .join("\n\n")
+    })
 })

@@ -703,15 +703,18 @@ export async function draftAnswerFromChat(question: Question, project: Project):
         }
         return own
     }
+    const last = marks.at(-1)
+    const createdAt = {$gte: since, ...(last && !last.own ? {$lt: new Date(last.at)} : {})}
     const list = (
         await messages
-            .find({sessionId: question.sessionId, createdAt: {$gte: since}})
-            .sort({createdAt: 1})
-            .limit(500)
+            .find({sessionId: question.sessionId, createdAt}, {projection: {_id: 0, createdAt: 1, role: 1, questionId: 1, content: 1}})
+            .sort({createdAt: -1})
+            .limit(200)
             .toArray()
     )
+        .reverse()
         .filter((m) => ownsAt(m.createdAt))
-        .slice(0, 100)
+        .slice(-100)
     const replies = list.filter((m) => m.role === "agent" && !m.questionId && m.content.trim())
     if (!replies.length) return {humanReplies: 0, draft: ""}
 

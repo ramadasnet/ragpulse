@@ -3,6 +3,11 @@ on:
     push:
         branches:
             - master
+        # Skip pushes that only touch docs, agent instructions or CI config (run manually via workflow_dispatch if needed)
+        paths-ignore:
+            - "**.md"
+            - ".agents/**"
+            - ".github/**"
     workflow_dispatch:
 concurrency:
     group: landing-${{ github.ref }}

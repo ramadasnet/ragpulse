@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {AlertTriangle, ArrowLeft, Bot, Check, CircleCheck, FileText, Headset, Languages, LogOut, Paperclip, Send, ShieldAlert, UserRound} from "@lucide/vue"
+import {AlertTriangle, ArrowLeft, Bot, Check, CircleCheck, FileText, Headset, Languages, LogOut, Mail, Paperclip, Send, ShieldAlert, UserRound} from "@lucide/vue"
 import type {ChatMessage, ChatSession, MessageAttachment, Question} from "#shared/types"
 import {UPLOAD_THREAT_LABELS} from "#shared/types"
 import {CHAT_LANGUAGES, languageLabel, languageName} from "#shared/utils/languages"
@@ -369,17 +369,19 @@ function dayLabel(i: number): string | null {
                             <dd>{{ data.session.visitorName || "—" }}</dd>
                             <dt>Email</dt>
                             <dd>
-                                <button
-                                    v-if="data.session.visitorEmail"
-                                    type="button"
-                                    class="link visitor-email"
-                                    :class="{truncate: !visitorEmailExpanded}"
-                                    :title="data.session.visitorEmail"
-                                    :aria-expanded="visitorEmailExpanded"
-                                    @click="visitorEmailExpanded = !visitorEmailExpanded"
-                                >
-                                    {{ data.session.visitorEmail }}
-                                </button>
+                                <div v-if="data.session.visitorEmail" class="visitor-email-row">
+                                    <button
+                                        type="button"
+                                        class="link visitor-email"
+                                        :class="{truncate: !visitorEmailExpanded}"
+                                        :title="data.session.visitorEmail"
+                                        :aria-expanded="visitorEmailExpanded"
+                                        @click="visitorEmailExpanded = !visitorEmailExpanded"
+                                    >
+                                        {{ data.session.visitorEmail }}
+                                    </button>
+                                    <a :href="`mailto:${data.session.visitorEmail}`" class="link visitor-email-mailto" title="Email visitor" aria-label="Email visitor"><Mail :size="14" /></a>
+                                </div>
                                 <span v-else class="dim">Not provided</span>
                             </dd>
                             <dt>Origin</dt>
@@ -739,9 +741,19 @@ button.chip:hover {
 .link {
     color: var(--accent);
 }
+.visitor-email-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 0;
+}
+.visitor-email-mailto {
+    display: inline-flex;
+    flex-shrink: 0;
+    padding-top: 2px;
+}
 .visitor-email {
-    display: block;
-    max-width: 100%;
+    min-width: 0;
     padding: 0;
     border: 0;
     background: none;

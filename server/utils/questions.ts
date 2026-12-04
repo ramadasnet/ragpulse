@@ -142,13 +142,15 @@ async function findDuplicateQuestion(project: Project, sessionId: string, text: 
         if (!(await hasAiProvider())) return
         const chatModel = await projectModel(project)
         const model = (await getAppSettings()).decisionModel || chatModel
+        // One 5 s budget for the whole comparison, fallback included: the escalation waits for it
+        const signal = AbortSignal.timeout(5_000)
         const compare = (id: string) =>
             chatCompletion({
                 model: id,
                 temperature: 0,
                 maxTokens: 128,
                 noReasoning: true,
-                signal: AbortSignal.timeout(5_000),
+                signal,
                 log: {action: "Questions.dedupe", context: [`Session ${sessionId}`, `Project ${project._id}`]},
                 messages: [
                     {

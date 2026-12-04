@@ -359,6 +359,8 @@ export interface Question {
     userSpecific?: boolean
     /** Set while the user-specific classification runs (cleared when it ends), so a reply on any server waits for its decision */
     classifyingAt?: Date
+    /** When the visitor escalated the same question again (deduplicated into this one), so answer drafts attribute later replies to it */
+    repeatedAt?: Date[]
     createdAt: Date
     updatedAt: Date
 }

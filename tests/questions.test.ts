@@ -1,7 +1,7 @@
 import {afterEach, describe, expect, test} from "bun:test"
 import type {ChatSession} from "../shared/types"
 import {escapeHtml, type MailOptions} from "../server/utils/mail"
-import {claimHumanHandling, classifyUserSpecific, createQuestion, extractEscalatedQuestion, replyToQuestion, sendDueAnswerEmails} from "../server/utils/questions"
+import {claimHumanHandling, classifyUserSpecific, createQuestion, draftAnswerFromChat, extractEscalatedQuestion, replyToQuestion, sendDueAnswerEmails} from "../server/utils/questions"
 import {cleanFaqText} from "../server/utils/session-learning"
 import {ESCALATE_TOKEN, generateAnswer, HUMAN_TOKEN, toLlmHistory} from "../server/utils/rag"
 import {defaultSystemInstructions, systemInstructionTemplate} from "../shared/utils/instructions"
@@ -122,6 +122,13 @@ function fakeDb(messages: any[] = []) {
             questions: {
                 findOne: async (filter: any) => questions.find((q) => q.messageId === filter.messageId && q.status === filter.status) ?? null,
                 find: (filter: any) => ({toArray: async () => questions.filter((q) => q.sessionId === filter.sessionId && q.status === filter.status)}),
+                findOneAndUpdate: async (filter: any, update: any) => {
+                    const q = questions.find((item) => item._id === filter._id && item.status === filter.status)
+                    if (!q) return null
+                    Object.assign(q, update.$set)
+                    for (const [key, value] of Object.entries(update.$push ?? {})) q[key] = [...(q[key] ?? []), value]
+                    return q
+                },
                 insertOne: async (doc: any) => {
                     questions.push(doc)
                 },
@@ -149,6 +156,7 @@ function mockEscalation(db: ReturnType<typeof fakeDb>, extra: Record<string, unk
         sendMail: async () => false,
         sendEscalationWebhook: async () => {},
         hasAiProvider: async () => false,
+        projectModel: async () => "project-model",
         ...extra
     })
 }
@@ -313,7 +321,42 @@ test.each(["no provider", "error", "empty", "no match"])("reuses normalized matc
     expect(await ask("  WHAT  is the limit?  ", "m2")).toBe(first)
     expect(await ask("How do I change my plan?", "m3")).not.toBe(first)
     expect(db.questions).toHaveLength(2)
-    expect(comparisons).toBe(outcome === "no provider" ? 0 : 1)
+    // An unavailable decision model is retried with the project's model
+    expect(comparisons).toBe(outcome === "no provider" ? 0 : outcome === "error" ? 2 : 1)
+})
+
+test("a repeated escalation records the repeat and the newly entered email on the reused question", async () => {
+    const db = fakeDb()
+    mockEscalation(db)
+    const first = await createQuestion({project, session, question: "What is the limit?", reason: "user_request", messageId: "m1", visitorEmail: "old@example.test"})
+    const second = await createQuestion({project, session, question: "What is the limit?", reason: "user_request", messageId: "m2", visitorEmail: "new@example.test"})
+    expect(second).toBe(first)
+    expect(second.visitorEmail).toBe("new@example.test")
+    expect(second.repeatedAt).toHaveLength(1)
+    expect(db.questions).toHaveLength(1)
+})
+
+test("a match dismissed during the comparison is not reused", async () => {
+    const db = fakeDb()
+    mockEscalation(db)
+    const first = await createQuestion({project, session, question: "What is the limit?", reason: "user_request", messageId: "m1"})
+    const collections = await db.collections()
+    const find = collections.questions.find
+    db.collections = async () => ({
+        ...collections,
+        questions: {
+            ...collections.questions,
+            // Support dismisses the match after it was read
+            find: (filter: any) => {
+                const result = find(filter)
+                return {toArray: async () => result.toArray().finally(() => (first.status = "dismissed"))}
+            }
+        }
+    })
+    Object.assign(globalThis, {useCollections: db.collections})
+    const second = await createQuestion({project, session, question: "What is the limit?", reason: "user_request", messageId: "m2"})
+    expect(second._id).not.toBe(first._id)
+    expect(db.questions).toHaveLength(2)
 })
 
 test("identical questions from another conversation or already answered are not reused", async () => {
@@ -639,4 +682,29 @@ describe("user-specific questions", () => {
         expect(faqs.length).toBe(1)
         expect(result.faq).toBeDefined()
     })
+})
+
+test("answer drafts follow a repeated question back after an intervening one", async () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute))
+    const a = {_id: "a", sessionId: "s", messageId: "ma", question: "Export invoices?", createdAt: at(1), repeatedAt: [at(5)]}
+    const b = {_id: "b", sessionId: "s", messageId: "mb", question: "Change plan?", createdAt: at(3)}
+    const messages = [
+        {_id: "ma", role: "user", content: "Export invoices?", createdAt: at(0)},
+        {_id: "r1", role: "agent", content: "Billing → Export", createdAt: at(2)},
+        {_id: "mb", role: "user", content: "Change plan?", createdAt: at(3)},
+        {_id: "r2", role: "agent", content: "Settings → Plan", createdAt: at(4)},
+        {_id: "r3", role: "agent", content: "Pick CSV in Export", createdAt: at(6)}
+    ]
+    Object.assign(globalThis, {
+        hasAiProvider: async () => false,
+        useCollections: async () => ({
+            messages: {
+                findOne: async (filter: any) => messages.find((m) => m._id === filter._id) ?? null,
+                find: (filter: any) => ({sort: () => ({limit: () => ({toArray: async () => messages.filter((m) => m.createdAt >= filter.createdAt.$gte)})})})
+            },
+            questions: {find: (filter: any) => ({toArray: async () => [a, b].filter((q) => q._id !== filter._id.$ne)})}
+        })
+    })
+    expect(await draftAnswerFromChat(a as any, project)).toEqual({humanReplies: 2, draft: "Billing → Export\n\nPick CSV in Export"})
+    expect(await draftAnswerFromChat(b as any, project)).toEqual({humanReplies: 1, draft: "Settings → Plan"})
 })

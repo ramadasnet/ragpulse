@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {AlertTriangle, Send} from "@lucide/vue"
+import {AlertTriangle, Bell, Send} from "@lucide/vue"
 import type {PushEvent} from "#shared/types"
 import {PUSH_EVENT_INFO, PUSH_EVENTS} from "#shared/types"
 
@@ -86,6 +86,7 @@ async function sendTest() {
         </header>
 
         <UiCard title="This device">
+            <template #icon><Bell :size="18" /></template>
             <div class="stack" style="--gap: 16px">
                 <div v-if="!supported" class="notice" role="status">
                     <AlertTriangle :size="16" class="warn-icon" />

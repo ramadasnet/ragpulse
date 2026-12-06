@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ArrowUpRight, ExternalLink, Inbox, MessagesSquare} from "@lucide/vue"
+import {Activity, ArrowUpRight, BookOpen, ExternalLink, Inbox, MessagesSquare} from "@lucide/vue"
 import type {Question} from "#shared/types"
 
 interface Analytics {
@@ -99,13 +99,15 @@ const reasonLabel: Record<string, string> = {low_confidence: "Low confidence", r
                 </template>
             </div>
 
-            <UiCard title="Activity" :description="`Daily conversations, messages and escalations (UTC)`" class="chart-card">
+            <UiCard title="Activity" class="chart-card">
+                <template #icon><Activity :size="18" /></template>
                 <div v-if="status === 'pending' && !data" class="skeleton" style="height: 250px" />
                 <AdminActivityChart v-else-if="data" :data="data.daily" />
             </UiCard>
 
             <div class="grid-2">
-                <UiCard title="Top sources" description="Knowledge most often cited in answers">
+                <UiCard title="Top sources">
+                    <template #icon><BookOpen :size="18" /></template>
                     <div v-if="!data" class="stack"><div v-for="i in 4" :key="i" class="skeleton" style="height: 18px" /></div>
                     <p v-else-if="!data.topSources.length" class="muted small">No cited sources yet in this period.</p>
                     <ol v-else class="sources">
@@ -120,7 +122,8 @@ const reasonLabel: Record<string, string> = {low_confidence: "Low confidence", r
                     </ol>
                 </UiCard>
 
-                <UiCard title="Escalated questions" description="Latest open questions from visitors">
+                <UiCard title="Escalated questions">
+                    <template #icon><Inbox :size="18" /></template>
                     <template v-if="canReply" #actions>
                         <UiButton size="sm" variant="ghost" :to="`/admin/projects/${projectId}/questions`">Inbox <ArrowUpRight :size="14" /></UiButton>
                     </template>

@@ -71,6 +71,7 @@ function onMove(e: PointerEvent) {
             <span><i class="sw msg" /> Messages</span>
             <span><i class="sw ses" /> Conversations</span>
             <span><i class="sw esc" /> Escalations</span>
+            <span class="tz dim" title="Days are grouped by UTC date">Daily · UTC</span>
         </div>
         <div class="plot" @pointermove="onMove" @pointerleave="hover = null">
             <span class="y-max tiny dim">{{ formatNumber(max) }}</span>
@@ -92,7 +93,7 @@ function onMove(e: PointerEvent) {
                 </g>
             </svg>
             <div v-if="hovered" class="tip panel" :style="{left: `${tooltipLeft}%`}" :class="{flip: tooltipLeft > 70, start: tooltipLeft < 30}">
-                <p class="tiny dim">{{ shortDate(hovered.date) }}</p>
+                <p class="tiny dim">{{ shortDate(hovered.date) }} (UTC)</p>
                 <p class="tip-row">
                     <i class="sw msg" /> <span class="grow">Messages</span> <b>{{ hovered.messages }}</b>
                 </p>
@@ -120,6 +121,9 @@ function onMove(e: PointerEvent) {
     display: flex;
     gap: 16px;
     flex-wrap: wrap;
+}
+.legend .tz {
+    margin-left: auto;
 }
 .legend span,
 .tip-row {

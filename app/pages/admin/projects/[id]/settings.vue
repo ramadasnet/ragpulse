@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {AlertTriangle, Globe, ImageUp, RotateCcw, Send, Trash2} from "@lucide/vue"
+import {AlertTriangle, BookOpen, Bot, Globe, Headphones, ImageUp, RotateCcw, Send, Settings, Trash2, Webhook} from "@lucide/vue"
 import type {IngestDetail, Project, ProjectPermission} from "#shared/types"
 import {DEFAULT_RATE_LIMIT, DEFAULT_SUPPORT_DISPLAY_NAME, INGEST_DETAIL_INFO, INGEST_DETAILS, MANUAL_REFRESH, MAX_RATE_LIMIT, projectIngestDetail, REFRESH_PRESETS} from "#shared/types"
 import {SYSTEM_INSTRUCTION_TEMPLATES, systemInstructionTemplate} from "#shared/utils/instructions"
@@ -368,6 +368,7 @@ async function deleteProject() {
 
         <form v-else class="stack section-stack sections" novalidate @submit.prevent="save">
             <UiCard title="General">
+                <template #icon><Settings :size="18" /></template>
                 <div class="stack" style="--gap: 16px">
                     <div class="grid-2">
                         <UiInput v-model="form.title" label="Project name" maxlength="120" :error="errors.title" />
@@ -395,7 +396,8 @@ async function deleteProject() {
                 </div>
             </UiCard>
 
-            <UiCard title="AI" description="Model and behaviour of the assistant.">
+            <UiCard title="AI">
+                <template #icon><Bot :size="18" /></template>
                 <div class="stack" style="--gap: 18px">
                     <AdminModelPicker v-model="form.model" label="Model" :default-model="defaultModel" hint="Pick the default model to follow the Global Settings." />
 
@@ -430,7 +432,8 @@ async function deleteProject() {
                 </div>
             </UiCard>
 
-            <UiCard title="Limits & support" description="Protect your budget and route hard questions to humans.">
+            <UiCard title="Limits & support">
+                <template #icon><Headphones :size="18" /></template>
                 <div class="stack" style="--gap: 18px">
                     <div class="grid-2">
                         <UiInput
@@ -462,7 +465,8 @@ async function deleteProject() {
                 </div>
             </UiCard>
 
-            <UiCard title="Escalation webhook" description="POST a JSON event to your endpoint whenever a question is escalated. Leave the URL empty to disable it.">
+            <UiCard title="Escalation webhook">
+                <template #icon><Webhook :size="18" /></template>
                 <div class="stack" style="--gap: 18px">
                     <UiInput
                         v-model="form.webhookUrl"
@@ -471,7 +475,7 @@ async function deleteProject() {
                         inputmode="url"
                         :placeholder="webhookUrlPlaceholder"
                         :error="errors.webhookUrl"
-                        hint="Public http(s) endpoint by default; private URLs need RAG_network_allowPrivateUrls=true."
+                        hint="Receives a JSON POST when a question is escalated. Leave empty to disable. Private URLs need RAG_network_allowPrivateUrls=true."
                     />
                     <UiTextarea
                         v-model="form.webhookHeaders"
@@ -498,7 +502,8 @@ async function deleteProject() {
                 </template>
             </UiCard>
 
-            <UiCard title="Knowledge" description="How much of your sources is indexed, and how often they are re-synced.">
+            <UiCard title="Knowledge">
+                <template #icon><BookOpen :size="18" /></template>
                 <div class="stack" style="--gap: 18px">
                     <UiField
                         label="Index detail"
@@ -529,13 +534,8 @@ async function deleteProject() {
                 </div>
             </UiCard>
 
-            <UiCard v-if="isAdmin" class="danger-card">
-                <template #header>
-                    <div class="row" style="--gap: 8px">
-                        <AlertTriangle :size="16" class="danger-text" />
-                        <h2 class="card-title">Danger zone</h2>
-                    </div>
-                </template>
+            <UiCard v-if="isAdmin" title="Danger zone" class="danger-card">
+                <template #icon><AlertTriangle :size="18" /></template>
                 <div class="row between wrap" style="--gap: 16px">
                     <div>
                         <p class="strong">Delete this project</p>
@@ -573,9 +573,6 @@ async function deleteProject() {
 <style scoped>
 .sections {
     padding-bottom: 72px;
-}
-.card-title {
-    font-size: 15px;
 }
 .icon-row {
     display: flex;

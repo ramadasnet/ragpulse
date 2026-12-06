@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {AlertTriangle, ArrowLeft, Bot, Check, CircleCheck, FileText, Headset, Languages, LogOut, Mail, Paperclip, Send, ShieldAlert, UserRound} from "@lucide/vue"
+import {AlertTriangle, ArrowLeft, Bot, Check, CircleCheck, FileText, Headset, Inbox, Languages, LogOut, Mail, Paperclip, Send, ShieldAlert, UserRound} from "@lucide/vue"
 import type {ChatMessage, ChatSession, MessageAttachment, Question} from "#shared/types"
 import {UPLOAD_THREAT_LABELS} from "#shared/types"
 import {CHAT_LANGUAGES, languageLabel, languageName} from "#shared/utils/languages"
@@ -367,6 +367,7 @@ function dayLabel(i: number): string | null {
 
                 <aside class="side stack" style="--gap: 16px">
                     <UiCard title="Visitor">
+                        <template #icon><UserRound :size="18" /></template>
                         <dl class="facts">
                             <dt>Name</dt>
                             <dd>{{ data.session.visitorName || "—" }}</dd>
@@ -424,11 +425,8 @@ function dayLabel(i: number): string | null {
                         </dl>
                     </UiCard>
 
-                    <UiCard
-                        v-if="data.autoTranslate"
-                        title="Auto-translation"
-                        description="Activated automatically when a visitor writes in a non-default language. Translates visitor and AI messages for admins, and reverse-translates your replies to the visitor's language."
-                    >
+                    <UiCard v-if="data.autoTranslate" title="Auto-translation">
+                        <template #icon><Languages :size="18" /></template>
                         <UiSelect
                             :model-value="data.session.adminLanguage || ''"
                             label="Translate conversation to"
@@ -438,7 +436,8 @@ function dayLabel(i: number): string | null {
                         />
                     </UiCard>
 
-                    <UiCard title="Questions" :description="data.questions.length ? 'Escalated from this conversation' : undefined">
+                    <UiCard title="Questions">
+                        <template #icon><Inbox :size="18" /></template>
                         <p v-if="!data.questions.length" class="muted small">No questions were escalated.</p>
                         <ul v-else class="qlist">
                             <li v-for="q in data.questions" :key="q._id">

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {Activity, Cpu, Database, RefreshCw, Settings2, Sparkles} from "@lucide/vue"
+import {Activity, Cpu, Database, FolderKanban, RefreshCw, Settings2, Sparkles} from "@lucide/vue"
 import {aiProviderInfo, EMBEDDING_PROVIDER_NAMES, splitModelId, type AiProviderId} from "#shared/utils/ai-providers"
 
 interface EnabledProvider {
@@ -136,13 +136,8 @@ const vector = computed(() => {
             </div>
 
             <div class="grid-2 section-stack">
-                <UiCard>
-                    <template #header>
-                        <div class="row" style="--gap: 8px">
-                            <Cpu :size="16" class="dim" />
-                            <h2 class="card-title">Vector search</h2>
-                        </div>
-                    </template>
+                <UiCard title="Vector search">
+                    <template #icon><Cpu :size="18" /></template>
                     <div class="stack" style="--gap: 12px">
                         <div class="row" style="--gap: 8px">
                             <UiBadge :tone="vector.tone">{{ vector.label }}</UiBadge>
@@ -156,13 +151,8 @@ const vector = computed(() => {
                     </div>
                 </UiCard>
 
-                <UiCard>
-                    <template #header>
-                        <div class="row" style="--gap: 8px">
-                            <Activity :size="16" class="dim" />
-                            <h2 class="card-title">Sync scheduler</h2>
-                        </div>
-                    </template>
+                <UiCard title="Sync scheduler">
+                    <template #icon><Activity :size="18" /></template>
                     <div class="sched">
                         <div>
                             <span class="dot" :class="data.scheduler.queued ? 'warn' : 'ok'" /><b>{{ data.scheduler.queued }}</b
@@ -184,17 +174,9 @@ const vector = computed(() => {
                 </UiCard>
             </div>
 
-            <UiCard :pad="false">
-                <template #header>
-                    <div class="stack" style="--gap: 2px">
-                        <div class="row" style="--gap: 8px">
-                            <Sparkles :size="16" class="dim" />
-                            <h2 id="usage-by-model-title" class="card-title">Usage by model</h2>
-                        </div>
-                        <p class="muted small">Chat answers, token totals and cost for models with recorded usage</p>
-                    </div>
-                </template>
-                <p v-if="!data.usageByModel.length" class="muted small" style="padding: 20px">No model usage yet.</p>
+            <UiCard title="Usage by model" title-id="usage-by-model-title" :pad="false">
+                <template #icon><Sparkles :size="18" /></template>
+                <p v-if="!data.usageByModel.length" class="usage-empty muted small">No model usage yet.</p>
                 <div v-else tabindex="0" role="region" aria-labelledby="usage-by-model-title" class="usage-wrap">
                     <table class="table usage-table">
                         <thead>
@@ -226,8 +208,9 @@ const vector = computed(() => {
                 </div>
             </UiCard>
 
-            <UiCard title="Usage by project" description="Estimated from document counts and average document sizes" :pad="false">
-                <p v-if="!data.perProject.length" class="muted small" style="padding: 20px">No projects yet.</p>
+            <UiCard title="Usage by project" :pad="false">
+                <template #icon><FolderKanban :size="18" /></template>
+                <p v-if="!data.perProject.length" class="usage-empty muted small">No projects yet.</p>
                 <ul v-else class="projects">
                     <li v-for="p in data.perProject" :key="p.projectId">
                         <div class="row between" style="--gap: 12px">
@@ -240,13 +223,8 @@ const vector = computed(() => {
                 </ul>
             </UiCard>
 
-            <UiCard :pad="false">
-                <template #header>
-                    <div class="row" style="--gap: 8px">
-                        <Database :size="16" class="dim" />
-                        <h2 class="card-title">Collections</h2>
-                    </div>
-                </template>
+            <UiCard title="Collections" :pad="false">
+                <template #icon><Database :size="18" /></template>
                 <div class="coll-wrap">
                     <table class="table">
                         <thead>
@@ -275,13 +253,8 @@ const vector = computed(() => {
                 </div>
             </UiCard>
 
-            <UiCard>
-                <template #header>
-                    <div class="row" style="--gap: 8px">
-                        <Settings2 :size="16" class="dim" />
-                        <h2 class="card-title">Configuration health</h2>
-                    </div>
-                </template>
+            <UiCard title="Configuration health">
+                <template #icon><Settings2 :size="18" /></template>
                 <ul class="checks">
                     <li v-for="c in checks" :key="c.label">
                         <span class="dot" :class="c.level" />
@@ -303,9 +276,6 @@ const vector = computed(() => {
 </template>
 
 <style scoped>
-.card-title {
-    font-size: 15px;
-}
 .stat-skel {
     padding: 16px 18px;
     display: flex;
@@ -363,6 +333,9 @@ const vector = computed(() => {
     flex-wrap: wrap;
     gap: 6px;
     margin-top: 6px;
+}
+.usage-empty {
+    padding: 20px var(--card-inset);
 }
 .usage-wrap {
     overflow: auto;
@@ -430,7 +403,7 @@ const vector = computed(() => {
         inset-block-start: 0;
         z-index: 2;
         background: var(--bg-elev);
-        padding: 10px 16px;
+        padding: 10px var(--card-inset);
         border-bottom: 1px solid var(--border);
         white-space: normal;
     }
@@ -445,7 +418,7 @@ const vector = computed(() => {
         align-items: center;
         justify-content: space-between;
         gap: 12px;
-        padding: 8px 16px;
+        padding: 8px var(--card-inset);
         border-bottom: 0;
         text-align: right;
     }
@@ -479,7 +452,7 @@ const vector = computed(() => {
     padding: 0;
 }
 .projects li {
-    padding: 14px 20px;
+    padding: 14px var(--card-inset);
     display: flex;
     flex-direction: column;
     gap: 6px;

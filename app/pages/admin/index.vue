@@ -64,16 +64,8 @@ const syncStatus = {
             />
             <UiEmpty v-else-if="!data.questions && !data.conversations && !data.syncs" :icon="Activity" title="No activity feeds available" description="You can only see activity you have permission to access." />
             <div v-else class="activity-grid">
-                <UiCard v-if="data.questions" class="feed questions" :pad="false">
-                    <template #header>
-                        <div class="feed-head">
-                            <span class="feed-icon"><Inbox :size="18" /></span>
-                            <div>
-                                <h2>Open questions</h2>
-                                <p class="dim small">Latest unresolved escalations</p>
-                            </div>
-                        </div>
-                    </template>
+                <UiCard v-if="data.questions" class="questions" title="Open questions" :pad="false">
+                    <template #icon><Inbox :size="18" /></template>
                     <p v-if="!data.questions.items.length" class="feed-empty muted small">No open questions. You're all caught up.</p>
                     <ul v-else class="divider-list activity-list">
                         <li v-for="item in data.questions.items" :key="item._id">
@@ -91,16 +83,8 @@ const syncStatus = {
                     </ul>
                 </UiCard>
 
-                <UiCard v-if="data.conversations" class="feed conversations" :pad="false">
-                    <template #header>
-                        <div class="feed-head">
-                            <span class="feed-icon"><MessagesSquare :size="18" /></span>
-                            <div>
-                                <h2>Recent conversations</h2>
-                                <p class="dim small">By latest message</p>
-                            </div>
-                        </div>
-                    </template>
+                <UiCard v-if="data.conversations" class="conversations" title="Recent conversations" :pad="false">
+                    <template #icon><MessagesSquare :size="18" /></template>
                     <p v-if="!data.conversations.items.length" class="feed-empty muted small">No conversations yet.</p>
                     <ul v-else class="divider-list activity-list">
                         <li v-for="item in data.conversations.items" :key="item._id">
@@ -121,16 +105,8 @@ const syncStatus = {
                     </ul>
                 </UiCard>
 
-                <UiCard v-if="data.syncs" class="feed syncs" :pad="false">
-                    <template #header>
-                        <div class="feed-head">
-                            <span class="feed-icon"><RefreshCw :size="18" /></span>
-                            <div>
-                                <h2>Recent syncs</h2>
-                                <p class="dim small">Latest completed knowledge runs</p>
-                            </div>
-                        </div>
-                    </template>
+                <UiCard v-if="data.syncs" class="syncs" title="Recent syncs" :pad="false">
+                    <template #icon><RefreshCw :size="18" /></template>
                     <p v-if="!data.syncs.items.length" class="feed-empty muted small">No knowledge syncs yet.</p>
                     <ul v-else class="divider-list activity-list">
                         <li v-for="item in data.syncs.items" :key="item._id">
@@ -205,18 +181,15 @@ const syncStatus = {
 }
 .questions {
     --lane: var(--warning);
-    --lane-soft: var(--warning-soft);
 }
 .conversations {
     --lane: var(--info);
-    --lane-soft: var(--info-soft);
 }
 .human {
     --lane: var(--violet);
 }
 .syncs {
     --lane: var(--accent);
-    --lane-soft: var(--accent-soft);
 }
 .metric.syncs {
     --lane: var(--danger);
@@ -227,26 +200,8 @@ const syncStatus = {
     align-items: start;
     gap: 14px;
 }
-.feed-head {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-.feed-head h2 {
-    font-size: 15px;
-}
-.feed-icon {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 34px;
-    height: 34px;
-    border-radius: 9px;
-    color: var(--lane);
-    background: var(--lane-soft);
-}
 .feed-empty {
-    padding: 18px 20px;
+    padding: 18px var(--card-inset);
 }
 .activity-list {
     list-style: none;
@@ -258,7 +213,7 @@ const syncStatus = {
     align-items: center;
     gap: 8px;
     min-height: 61px;
-    padding: 10px 14px;
+    padding: 10px var(--card-inset);
 }
 .activity-link:hover,
 .activity-link:focus-visible,

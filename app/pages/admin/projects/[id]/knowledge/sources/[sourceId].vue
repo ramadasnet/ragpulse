@@ -53,16 +53,8 @@ async function onSaved() {
             <div v-for="i in 3" :key="i" class="skeleton" style="height: 38px" />
         </div>
 
-        <UiCard v-else>
-            <template #header>
-                <div class="row type-row" style="--gap: 12px">
-                    <span class="type-icon" :class="`type-${source.type}`"><component :is="typeInfo.icon" :size="16" /></span>
-                    <div class="stack" style="--gap: 2px">
-                        <h2 class="card-title">{{ typeInfo.label }}</h2>
-                        <p class="muted small">The type of a source can't be changed. To index other content, add a new source.</p>
-                    </div>
-                </div>
-            </template>
+        <UiCard v-else :title="typeInfo.label">
+            <template #icon><component :is="typeInfo.icon" :size="18" /></template>
 
             <KnowledgeSourceForm id="source-edit-form" ref="form" :project-id="projectId!" :type="source.type" :source="source" :project-hours="projectHours" @saved="onSaved" />
 
@@ -83,26 +75,5 @@ async function onSaved() {
 }
 .back:hover {
     color: var(--text);
-}
-.card-title {
-    font-size: 15px;
-}
-.type-icon {
-    width: 34px;
-    height: 34px;
-    border-radius: 9px;
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-    background: var(--accent-soft);
-    color: var(--accent);
-}
-.type-icon.type-git {
-    background: var(--violet-soft);
-    color: var(--violet);
-}
-.type-icon.type-drive {
-    background: var(--info-soft);
-    color: var(--info);
 }
 </style>

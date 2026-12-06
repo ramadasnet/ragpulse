@@ -231,7 +231,7 @@ const tools: Array<{name: string; description: string; permission?: ProjectPermi
                     <UiButton size="sm" @click="openCreate"> <Plus :size="14" aria-hidden="true" /> New </UiButton>
                 </template>
 
-                <div v-if="loading && !tokens?.length" class="stack token-skeleton" style="--gap: 10px">
+                <div v-if="loading && !tokens?.length" class="stack card-pad" style="--gap: 10px">
                     <div v-for="i in 3" :key="i" class="skeleton" style="height: 18px" />
                 </div>
                 <div v-else-if="loadError" class="card-pad danger-text small">{{ errorMessage(loadError) }}</div>
@@ -446,10 +446,7 @@ const tools: Array<{name: string; description: string; permission?: ProjectPermi
 }
 
 .card-pad {
-    padding: 20px;
-}
-.token-skeleton {
-    padding: 20px;
+    padding: 20px var(--card-inset);
 }
 .table-scroll {
     position: relative;
@@ -549,7 +546,7 @@ const tools: Array<{name: string; description: string; permission?: ProjectPermi
     display: flex;
     align-items: center;
     gap: 16px;
-    padding: 12px 20px;
+    padding: 12px var(--card-inset);
 }
 .tool-name {
     color: var(--accent);

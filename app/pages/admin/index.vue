@@ -201,7 +201,7 @@ const syncStatus = {
     gap: 14px;
 }
 .feed-empty {
-    padding: 18px 20px;
+    padding: 18px var(--card-inset);
 }
 .activity-list {
     list-style: none;
@@ -213,7 +213,7 @@ const syncStatus = {
     align-items: center;
     gap: 8px;
     min-height: 61px;
-    padding: 10px 14px;
+    padding: 10px var(--card-inset);
 }
 .activity-link:hover,
 .activity-link:focus-visible,

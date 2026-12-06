@@ -11,7 +11,7 @@ withDefaults(defineProps<{title: string; titleId?: string; pad?: boolean}>(), {p
             </h2>
             <div v-if="$slots.actions" class="card-actions row"><slot name="actions" /></div>
         </header>
-        <div :class="{'card-body': pad}"><slot /></div>
+        <div :class="pad ? 'card-body' : 'card-body-flush'"><slot /></div>
         <footer v-if="$slots.footer" class="card-foot"><slot name="footer" /></footer>
     </section>
 </template>
@@ -43,6 +43,12 @@ withDefaults(defineProps<{title: string; titleId?: string; pad?: boolean}>(), {p
 }
 .card-body {
     padding: calc(var(--card-inset) + 4px) var(--card-inset);
+}
+.card-body-flush :deep(.table tr > :first-child) {
+    padding-inline-start: var(--card-inset);
+}
+.card-body-flush :deep(.table tr > :last-child) {
+    padding-inline-end: var(--card-inset);
 }
 .card-foot {
     padding: 12px var(--card-inset);

@@ -176,7 +176,7 @@ const vector = computed(() => {
 
             <UiCard title="Usage by model" title-id="usage-by-model-title" :pad="false">
                 <template #icon><Sparkles :size="18" /></template>
-                <p v-if="!data.usageByModel.length" class="muted small" style="padding: 20px">No model usage yet.</p>
+                <p v-if="!data.usageByModel.length" class="usage-empty muted small">No model usage yet.</p>
                 <div v-else tabindex="0" role="region" aria-labelledby="usage-by-model-title" class="usage-wrap">
                     <table class="table usage-table">
                         <thead>
@@ -210,7 +210,7 @@ const vector = computed(() => {
 
             <UiCard title="Usage by project" :pad="false">
                 <template #icon><FolderKanban :size="18" /></template>
-                <p v-if="!data.perProject.length" class="muted small" style="padding: 20px">No projects yet.</p>
+                <p v-if="!data.perProject.length" class="usage-empty muted small">No projects yet.</p>
                 <ul v-else class="projects">
                     <li v-for="p in data.perProject" :key="p.projectId">
                         <div class="row between" style="--gap: 12px">
@@ -334,6 +334,9 @@ const vector = computed(() => {
     gap: 6px;
     margin-top: 6px;
 }
+.usage-empty {
+    padding: 20px var(--card-inset);
+}
 .usage-wrap {
     overflow: auto;
     max-inline-size: 100%;
@@ -400,7 +403,7 @@ const vector = computed(() => {
         inset-block-start: 0;
         z-index: 2;
         background: var(--bg-elev);
-        padding: 10px 16px;
+        padding: 10px var(--card-inset);
         border-bottom: 1px solid var(--border);
         white-space: normal;
     }
@@ -415,7 +418,7 @@ const vector = computed(() => {
         align-items: center;
         justify-content: space-between;
         gap: 12px;
-        padding: 8px 16px;
+        padding: 8px var(--card-inset);
         border-bottom: 0;
         text-align: right;
     }
@@ -449,7 +452,7 @@ const vector = computed(() => {
     padding: 0;
 }
 .projects li {
-    padding: 14px 20px;
+    padding: 14px var(--card-inset);
     display: flex;
     flex-direction: column;
     gap: 6px;

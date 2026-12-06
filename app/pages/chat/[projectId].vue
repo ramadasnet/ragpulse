@@ -712,7 +712,8 @@ function onEmbedMessage(e: MessageEvent) {
     if (parentParam && e.origin !== urlOrigin(parentParam)) return
     const wasOpen = panelOpen.value
     panelOpen.value = !!e.data.open
-    if (panelOpen.value && phase.value === "chat") loadSession(true)
+    if (panelOpen.value && phase.value === "offline") checkOfflineChat()
+    else if (panelOpen.value && phase.value === "chat") loadSession(true)
     else if (wasOpen && !panelOpen.value && phase.value === "chat") reportClosed()
 }
 
@@ -745,7 +746,48 @@ function scheduleViewportFit() {
 }
 
 function onVisible() {
-    if (document.visibilityState === "visible" && phase.value === "chat" && Date.now() - lastPoll > 3000) loadSession(true)
+    if (document.visibilityState !== "visible") return
+    if (phase.value === "offline" && panelOpen.value) checkOfflineChat()
+    else if (phase.value === "chat" && Date.now() - lastPoll > 3000) loadSession(true)
+}
+
+function reopenFromLink() {
+    const resume = $chatResume.value
+    if (!resume || resume.projectId !== projectId || streaming.value || phase.value === "offline") return false
+    $chatResume.value = undefined
+    const current = stored.value
+    if (current && current.sessionId === resume.sessionId && !current.token.startsWith("resume_")) loadSession()
+    else loadSession(false, {sessionId: resume.sessionId, token: resume.token})
+    return true
+}
+
+function startChat() {
+    phase.value = "loading"
+    stored.value = readStored()
+    if (reopenFromLink()) return
+    if (stored.value) loadSession()
+    else {
+        phase.value = "chat"
+        // Avoid popping the keyboard on mobile
+        if (window.matchMedia("(min-width: 640px)").matches) nextTick(() => composer.value?.focus())
+    }
+}
+
+let offlineCheck: AbortController | undefined
+/** Refreshes a loaded offline frame without discarding its saved conversation. */
+async function checkOfflineChat() {
+    if (offlineCheck) return
+    offlineCheck = new AbortController()
+    try {
+        const latest = await $fetch<ChatConfig>(`${api}/config`, {cache: "no-store", signal: offlineCheck.signal})
+        if (!latest.enabled || offlineCheck?.signal.aborted) return
+        config.value = latest
+        startChat()
+    } catch {
+        // Keep the offline view until a check succeeds.
+    } finally {
+        offlineCheck = undefined
+    }
 }
 
 let pollTimer: ReturnType<typeof setInterval> | undefined
@@ -783,35 +825,20 @@ onMounted(() => {
         if (window.parent !== window) window.parent.postMessage({type: "ragpulse:ready"}, adminOrigin)
         return
     }
-    if (phase.value === "offline") return
     if (embed) window.addEventListener("message", onEmbedMessage)
-    stored.value = readStored()
-    const reopenFromLink = () => {
-        const resume = $chatResume.value
-        if (!resume || resume.projectId !== projectId || streaming.value) return false
-        $chatResume.value = undefined
-        const current = stored.value
-        if (current && current.sessionId === resume.sessionId && !current.token.startsWith("resume_")) loadSession()
-        else loadSession(false, {sessionId: resume.sessionId, token: resume.token})
-        return true
-    }
     watch([$chatResume, streaming], reopenFromLink)
-    if (!reopenFromLink()) {
-        if (stored.value) loadSession()
-        else {
-            phase.value = "chat"
-            // Avoid popping the keyboard on mobile
-            if (window.matchMedia("(min-width: 640px)").matches) nextTick(() => composer.value?.focus())
-        }
-    }
+    if (phase.value !== "offline") startChat()
     pollTimer = setInterval(() => {
-        if (document.visibilityState === "visible" && phase.value === "chat") loadSession(true)
+        if (document.visibilityState !== "visible") return
+        if (phase.value === "offline" && panelOpen.value) checkOfflineChat()
+        else if (phase.value === "chat") loadSession(true)
     }, POLL_MS)
     window.addEventListener("focus", onVisible)
     document.addEventListener("visibilitychange", onVisible)
 })
 
 onBeforeUnmount(() => {
+    offlineCheck?.abort()
     clearInterval(pollTimer)
     clearTimeout(bannerTimer)
     window.removeEventListener("keydown", onKeydown)

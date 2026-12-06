@@ -127,7 +127,7 @@ export default defineEventHandler(async (event) => {
         // Visitor messages while a human handles the chat don't consume the assistant budget
         const inc: Record<string, number> = {messageCount: 1}
         if (!human) inc.userMessageCount = 1
-        await sessions.updateOne({_id: session._id}, {$inc: inc, $set: {lastMessageAt: now, visitorSeenAt: now}, $unset: {finishedAt: "", finishedBy: ""}})
+        await sessions.updateOne({_id: session._id}, {$inc: inc, $set: {lastMessageAt: now, visitorSeenAt: now}, $unset: {finishedAt: "", finishedBy: "", visitorAway: ""}})
         if (!human) session.userMessageCount++
         logger.info("Chat.messages", `Session ${session._id}`, `Project ${project._id}`, `Visitor message ${human ? "(human handling)" : `#${session.userMessageCount}`}`)
         // The first visitor message starts the conversation (sessions are created when the chat opens)

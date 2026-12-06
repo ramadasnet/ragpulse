@@ -177,7 +177,8 @@ Admins can change these workspace-wide settings on **Global Settings**; saved va
   questions or learned from conversations are never deleted by this cleanup.
 - **Escalation & emails**: how many minutes an escalated chat waits for a team member to take over before telling the
   visitor the answer comes by email (default 5, `0` = right away), and how many minutes to wait before emailing an answer
-  to a visitor who isn't looking at the chat (default 10, `0` = right away).
+  or a batch of admin replies to a visitor who isn't looking at the chat (default 10; admin replies still wait at least
+  40 seconds to check presence and batch messages). The **Admin reply email cooldown** defaults to 6 hours per conversation.
 
 ### Email
 
@@ -285,6 +286,11 @@ delete the entry). On escalation the decision model (**Global Settings**) also d
 data): those are tagged **User specific** in the inbox and over MCP, and their answers are not added to the FAQ. Visitors who left an email only get it by email when they don't see it in the chat: the chat reports when it's
 open and visible (the embed widget also tells it when it's closed). Visitors in the chat are never emailed; otherwise the email
 waits for the **Answer emails** delay on **Global Settings** and is cancelled if the visitor opens the chat meanwhile.
+
+Admin replies from the conversation page can also be emailed to visitors who left an email, even without an escalation.
+Unread replies are batched, with at most one chat reply email per conversation during the configured cooldown.
+Reply emails link back to the conversation. To send visitors to your site instead of the standalone RAGPulse chat page, set
+**Settings → Chat URL** to a page that loads this project's chat widget. The widget opens the linked conversation automatically.
 
 Answers list their sources in two groups, **documents** and **source code**: an icon for each group sits at the bottom right of
 the answer and shows its links on hover (or tap on mobile). **Settings → AI → Show source code references** hides the source

@@ -10,7 +10,7 @@ export default defineEventHandler(async (event) => {
     if (status !== "all") filter.status = status
     const list = await questions.find(filter).sort({createdAt: -1}).limit(200).toArray()
     const now = Date.now()
-    const present = await sessions.find({_id: {$in: [...new Set(list.map((q) => q.sessionId))]}}, {projection: {visitorSeenAt: 1, endedAt: 1}}).toArray()
+    const present = await sessions.find({_id: {$in: [...new Set(list.map((q) => q.sessionId))]}}, {projection: {visitorSeenAt: 1, visitorAway: 1, endedAt: 1}}).toArray()
     const inChat = new Set(present.filter((s) => visitorInChat(s, now)).map((s) => s._id))
     return list.map((q) => ({...q, visitorInChat: inChat.has(q.sessionId)}))
 })

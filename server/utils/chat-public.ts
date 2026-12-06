@@ -1,5 +1,5 @@
 import type {H3Event} from "h3"
-import {timingSafeEqual} from "node:crypto"
+import {createHmac, timingSafeEqual} from "node:crypto"
 import type {AppSettings, ChatMessage, ChatSession, Project} from "#shared/types"
 import {DEFAULT_SUPPORT_DISPLAY_NAME, DEFAULT_THEME, projectRateLimit} from "../../shared/types"
 import {allowedUploadExtensions} from "../../shared/utils/uploads"
@@ -69,6 +69,18 @@ function safeEqualHex(a: string, b: string): boolean {
     return ba.length === bb.length && ba.length > 0 && timingSafeEqual(ba, bb)
 }
 
+/** A separate bearer token for an emailed link, bound to the session's current email address. */
+function chatResumeProof(session: Pick<ChatSession, "_id" | "tokenHash" | "visitorEmail">): string {
+    return createHmac("sha256", session.tokenHash).update(`ragpulse-chat-resume:${session._id}:${session.visitorEmail?.toLowerCase()}`).digest("hex")
+}
+
+/** Links to a hosted widget or to the standalone chat; the credential stays out of HTTP URLs. */
+export function chatEmailUrl(project: Pick<Project, "_id" | "chatUrl">, session: Pick<ChatSession, "_id" | "tokenHash" | "visitorEmail"> | null, recipient: string): string {
+    const base = project.chatUrl || publicUrl("chat", `/chat/${project._id}`)
+    if (!session?.tokenHash || session.visitorEmail?.toLowerCase() !== recipient.toLowerCase()) return base
+    return `${base}${base.includes("#") ? (base.endsWith("#") ? "" : "&") : "#"}ragpulse=${project._id}.${session._id}.${chatResumeProof(session)}`
+}
+
 /** Loads the chat session from the `sid` router param and verifies the `x-session-token` header. Ended sessions are rejected unless `allowEnded`. */
 export async function requireChatSession(event: H3Event, project: Project, opts: {allowEnded?: boolean} = {}): Promise<ChatSession> {
     const sid = getRouterParam(event, "sid") || ""
@@ -76,7 +88,9 @@ export async function requireChatSession(event: H3Event, project: Project, opts:
     if (!ID_RE.test(sid) || !token || token.length > 200) throw createError({statusCode: 401, statusMessage: "Invalid session"})
     const {sessions} = await useCollections()
     const session = await sessions.findOne({_id: sid, projectId: project._id})
-    if (!session || !safeEqualHex(sha256(token), session.tokenHash)) {
+    const resume = /^resume_([a-f0-9]{64})$/.exec(token)
+    const valid = session && (resume ? !!session.visitorEmail && safeEqualHex(resume[1]!, chatResumeProof(session)) : safeEqualHex(sha256(token), session.tokenHash))
+    if (!valid || !session) {
         throw createError({statusCode: 401, statusMessage: "Invalid session"})
     }
     if ((await sessionEnded(session)) && !opts.allowEnded) throw createError({statusCode: 401, statusMessage: "This conversation has ended"})
@@ -113,7 +127,15 @@ export async function assertSessionNotEnded(session: Pick<ChatSession, "_id" | "
 export async function commitSessionMessage(message: ChatMessage): Promise<void> {
     const {messages, sessions} = await useCollections()
     await messages.insertOne(message)
-    const res = await sessions.updateOne({_id: message.sessionId, endedAt: {$exists: false}}, {$inc: {messageCount: 1}, $set: {lastMessageAt: message.createdAt}, $unset: {finishedAt: "", finishedBy: ""}})
+    const adminReply = message.role === "agent" && message.author?.via === "admin" && !message.questionId
+    const res = await sessions.updateOne(
+        {_id: message.sessionId, endedAt: {$exists: false}},
+        {
+            $inc: {messageCount: 1},
+            $max: {lastMessageAt: message.createdAt, ...(adminReply ? {adminReplyEmailPendingAt: message.createdAt} : {})},
+            $unset: {finishedAt: "", finishedBy: ""}
+        }
+    )
     if (res.matchedCount) return
     await messages.deleteOne({_id: message._id})
     throw createError({statusCode: 409, statusMessage: "This conversation was ended by the visitor, it can't receive new messages"})

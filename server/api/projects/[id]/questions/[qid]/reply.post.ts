@@ -5,7 +5,8 @@ const schema = z.object({
     /** Default true: the answer is added to the FAQ (once per question) */
     addToFaq: z.boolean().optional(),
     /** False when the visitor already got the answer in the chat: only records it */
-    postToChat: z.boolean().optional()
+    postToChat: z.boolean().optional(),
+    answerFromChat: z.boolean().optional()
 })
 
 export default defineEventHandler(async (event) => {
@@ -20,6 +21,7 @@ export default defineEventHandler(async (event) => {
         answer: body.answer,
         author: {userId: user._id, name: user.name, via: "admin"},
         addToFaq: body.addToFaq,
-        postToChat: body.postToChat
+        postToChat: body.postToChat,
+        answerFromChat: body.answerFromChat
     })
 })

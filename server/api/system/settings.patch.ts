@@ -45,6 +45,7 @@ export default defineEventHandler(async (event) => {
     if (input.globalInstructions !== undefined) patch.globalInstructions = input.globalInstructions
     if (input.defaultRateLimit !== undefined) patch.defaultRateLimit = input.defaultRateLimit
     if (input.answerEmailDelayMinutes !== undefined) patch.answerEmailDelayMinutes = input.answerEmailDelayMinutes
+    if (input.adminReplyEmailCooldownHours !== undefined) patch.adminReplyEmailCooldownHours = input.adminReplyEmailCooldownHours
     if (input.humanTakeoverWaitMinutes !== undefined) patch.humanTakeoverWaitMinutes = input.humanTakeoverWaitMinutes
     if (input.chatAutoCloseDays !== undefined) patch.chatAutoCloseDays = input.chatAutoCloseDays
     Object.assign(patch, Object.fromEntries(UPLOAD_FIELDS.filter((key) => input[key] !== undefined).map((key) => [key, input[key]])))

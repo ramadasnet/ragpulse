@@ -1,6 +1,6 @@
 import type {AnswerEmailStatus, ChatMessage, ChatSession, Faq, Project, Question, QuestionReason} from "#shared/types"
 import {languageName} from "../../shared/utils/languages"
-import {commitSessionMessage, supportReplyName} from "./chat-public"
+import {chatEmailUrl, commitSessionMessage, supportReplyName} from "./chat-public"
 import logger from "./logger"
 import {noticeTargetLanguage, resolveAutoTranslate, sessionVisitorTargetLanguage, translateMessageInBackground, translateText} from "./translation"
 
@@ -284,40 +284,53 @@ const VISITOR_PRESENT_MS = 40_000
 const PRESENCE_WRITE_MS = 10_000
 
 /** Whether the visitor has the chat open right now: it reported being visible within `VISITOR_PRESENT_MS` and the conversation has not ended. */
-export function visitorInChat(session: Pick<ChatSession, "visitorSeenAt" | "endedAt">, now = Date.now()): boolean {
-    return !session.endedAt && !!session.visitorSeenAt && now - new Date(session.visitorSeenAt).getTime() < VISITOR_PRESENT_MS
+export function visitorInChat(session: Pick<ChatSession, "visitorSeenAt" | "visitorAway" | "endedAt">, now = Date.now()): boolean {
+    return !session.endedAt && !session.visitorAway && !!session.visitorSeenAt && now - new Date(session.visitorSeenAt).getTime() < VISITOR_PRESENT_MS
 }
 
 /** Records that the visitor has the chat open and visible. */
 export async function markVisitorSeen(sessionId: string): Promise<void> {
     const {sessions} = await useCollections()
     const now = new Date()
-    await sessions.updateOne({_id: sessionId, $or: [{visitorSeenAt: {$exists: false}}, {visitorSeenAt: {$lt: new Date(now.getTime() - PRESENCE_WRITE_MS)}}]}, {$set: {visitorSeenAt: now}})
+    await sessions.updateOne(
+        {
+            _id: sessionId,
+            $or: [{visitorAway: true}, {visitorSeenAt: {$exists: false}}, {visitorSeenAt: {$lt: new Date(now.getTime() - PRESENCE_WRITE_MS)}}, {$expr: {$gt: ["$adminReplyEmailPendingAt", "$visitorSeenAt"]}}]
+        },
+        {$set: {visitorSeenAt: now}, $unset: {visitorAway: ""}}
+    )
 }
 
-/** Clears the presence flag when the visitor closes the chat, so pending answers get emailed. */
+/** Marks the chat as closed, retaining when the visitor last saw the chat. */
 export async function markVisitorAway(sessionId: string): Promise<void> {
     const {sessions} = await useCollections()
-    await sessions.updateOne({_id: sessionId}, {$unset: {visitorSeenAt: ""}})
+    await sessions.updateOne({_id: sessionId}, {$set: {visitorAway: true}})
 }
 
-/** Emails the current answer of a question to the visitor. Returns true when the email was sent. */
-async function sendAnswerEmail(question: Pick<Question, "visitorEmail" | "visitorName" | "question" | "answer" | "answeredBy">, project: Project, finished: boolean): Promise<boolean> {
-    if (!question.visitorEmail || !question.answer) return false
-    const answer = question.answer
-    const name = supportReplyName(project, question.answeredBy)
-    const chatLink = finished ? "" : escapeHtml(publicUrl("chat", `/chat/${project._id}`))
+/** Emails an escalation answer or a batch of chat replies to the visitor. */
+async function sendAnswerEmail(
+    reply: Pick<Question, "visitorEmail" | "visitorName" | "answer" | "answeredBy"> & {question?: string},
+    project: Project,
+    session: Pick<ChatSession, "_id" | "tokenHash" | "visitorEmail"> | null,
+    finished = false
+): Promise<boolean> {
+    if (!reply.visitorEmail || !reply.answer) return false
+    const {answer, question} = reply
+    const name = supportReplyName(project, reply.answeredBy)
+    const url = finished ? "" : chatEmailUrl(project, session, reply.visitorEmail)
+    const chatLink = escapeHtml(url)
+    const prompt = "You can also continue the conversation in the chat:"
     return sendMail({
-        to: question.visitorEmail,
+        to: reply.visitorEmail,
         replyTo: project.supportEmail,
-        subject: `Re: your question to ${project.title}`,
-        text: `Hi ${question.visitorName || "there"},\n\nYou asked:\n> ${question.question}\n\n${answer}\n\n— ${name}\n${project.title}${project.website ? `\n${project.website}` : ""}`,
-        html: `<p>Hi ${escapeHtml(question.visitorName || "there")},</p>
-<p>You asked:</p>
-<blockquote style="border-left:3px solid #ccc;margin:0;padding:8px 12px;color:#555;white-space:pre-wrap">${escapeHtml(question.question)}</blockquote>
+        subject: question ? `Re: your question to ${project.title}` : `New reply from ${project.title}`,
+        text: `Hi ${reply.visitorName || "there"},\n\n${question ? `You asked:\n> ${question}\n\n` : ""}${answer}\n\n— ${name}\n${project.title}${project.website ? `\n${project.website}` : ""}${url ? `\n\n${prompt} ${url}` : ""}`,
+        html: `<p>Hi ${escapeHtml(reply.visitorName || "there")},</p>${
+            question ? `\n<p>You asked:</p>\n<blockquote style="border-left:3px solid #ccc;margin:0;padding:8px 12px;color:#555;white-space:pre-wrap">${escapeHtml(question)}</blockquote>` : ""
+        }
 <p style="white-space:pre-wrap">${escapeHtml(answer)}</p>
 <p>— ${escapeHtml(name)}<br>${escapeHtml(project.title)}${project.website ? `<br><a href="${escapeHtml(project.website)}">${escapeHtml(project.website)}</a>` : ""}</p>${
-            chatLink ? `\n<p style="color:#888;font-size:12px">You can also continue the conversation in the chat: <a href="${chatLink}">${chatLink}</a></p>` : ""
+            chatLink ? `\n<p style="color:#888;font-size:12px">${prompt} <a href="${chatLink}">${chatLink}</a></p>` : ""
         }`
     })
 }
@@ -335,6 +348,7 @@ export async function replyToQuestion(params: {
     addToFaq?: boolean
     notifyVisitor?: boolean
     postToChat?: boolean
+    answerFromChat?: boolean
     /** Rejects replying when the question is no longer open (prevents duplicate answers from automated agents) */
     onlyOpen?: boolean
 }): Promise<{question: Question; message?: ChatMessage; faq?: Faq; email: AnswerEmailStatus}> {
@@ -362,7 +376,10 @@ export async function replyToQuestion(params: {
     const claimed = question.status === "open" ? (await questions.updateOne({_id: question._id, status: "open"}, {$set: update})).modifiedCount > 0 : false
     if (params.onlyOpen && !claimed) throw createError({statusCode: 409, statusMessage: "Question was already answered or dismissed"})
 
-    const session = await sessions.findOne({_id: question.sessionId}, {projection: {visitorSeenAt: 1, learnedFaqId: 1, endedAt: 1, endReason: 1, lastMessageAt: 1, finishedAt: 1, visitorLanguage: 1, adminLanguage: 1}})
+    const session = await sessions.findOne(
+        {_id: question.sessionId},
+        {projection: {tokenHash: 1, visitorEmail: 1, learnedFaqId: 1, endedAt: 1, endReason: 1, lastMessageAt: 1, finishedAt: 1, visitorLanguage: 1, adminLanguage: 1, adminReplyEmailPendingAt: 1, lastAdminReplyEmailMessageAt: 1, visitorSeenAt: 1}}
+    )
     let ended = !!session && (await sessionEnded(session))
     let message: ChatMessage | undefined
     let counted = false
@@ -411,17 +428,21 @@ export async function replyToQuestion(params: {
 
     const $unset: Record<string, ""> = {visitorEmailDueAt: ""}
     let email: AnswerEmailStatus = "none"
-    if (params.notifyVisitor !== false && question.visitorEmail) {
+    const chatRepliesCovered =
+        (params.postToChat === false || params.answerFromChat) && session && question.visitorEmail && session.visitorEmail?.toLowerCase() === question.visitorEmail.toLowerCase()
+            ? await answerCoveredByAdminReplies(question, session).catch(() => false)
+            : false
+    if (params.notifyVisitor !== false && question.visitorEmail && !chatRepliesCovered) {
         const delayMinutes = ended ? 0 : (await getAppSettings()).answerEmailDelayMinutes
         // Read again: the visitor can leave while the reply is translated
-        const presence = ended ? null : await sessions.findOne({_id: question.sessionId}, {projection: {visitorSeenAt: 1, endedAt: 1}}).catch(() => null)
+        const presence = ended ? null : await sessions.findOne({_id: question.sessionId}, {projection: {visitorSeenAt: 1, visitorAway: 1, endedAt: 1}}).catch(() => null)
         if (presence && visitorInChat(presence)) {
             email = "seen"
         } else if (delayMinutes > 0) {
             update.visitorEmailDueAt = new Date(now.getTime() + delayMinutes * 60_000)
             delete $unset.visitorEmailDueAt
             email = "scheduled"
-        } else if (await sendAnswerEmail({...question, answer, answeredBy: params.author}, project, !message && !!session?.finishedAt)) {
+        } else if (await sendAnswerEmail({...question, answer, answeredBy: params.author}, project, session, !message && !!session?.finishedAt)) {
             update.visitorNotifiedAt = now
             email = "sent"
         } else {
@@ -487,18 +508,65 @@ export async function sendDueAnswerEmails(limit = 50): Promise<{sent: number; sk
     for (let i = 0; i < limit; i++) {
         const question = await questions.findOneAndUpdate({visitorEmailDueAt: {$lte: new Date()}}, {$unset: {visitorEmailDueAt: ""}}, {returnDocument: "before"})
         if (!question) break
-        const [session, project] = await Promise.all([sessions.findOne({_id: question.sessionId}, {projection: {visitorSeenAt: 1, finishedAt: 1}}), projects.findOne({_id: question.projectId})])
+        const [session, project] = await Promise.all([sessions.findOne({_id: question.sessionId}, {projection: {tokenHash: 1, visitorEmail: 1, visitorSeenAt: 1, finishedAt: 1}}), projects.findOne({_id: question.projectId})])
         const seen = session?.visitorSeenAt && question.answeredAt && new Date(session.visitorSeenAt) >= new Date(question.answeredAt)
         if (seen || !project || question.status !== "answered") {
             result.skipped++
             continue
         }
-        if (await sendAnswerEmail(question, project, !!session?.finishedAt)) {
+        if (await sendAnswerEmail(question, project, session, !!session?.finishedAt)) {
             await questions.updateOne({_id: question._id}, {$set: {visitorNotifiedAt: new Date()}})
             result.sent++
         } else {
             // Restore the due marker so the next run retries instead of dropping the email for good
             await questions.updateOne({_id: question._id}, {$set: {visitorEmailDueAt: question.visitorEmailDueAt}})
+            result.failed++
+        }
+    }
+    return result
+}
+
+/** Sends one batch per offline conversation, retaining the queue across restarts and cooldowns. */
+export async function sendDueAdminReplyEmails(limit = 50, now = new Date()): Promise<{sent: number; failed: number}> {
+    const {sessions, projects, messages} = await useCollections()
+    const settings = await getAppSettings()
+    const readyAt = new Date(now.getTime() - Math.max(VISITOR_PRESENT_MS, settings.answerEmailDelayMinutes * 60_000))
+    const lastAllowed = new Date(Math.max(0, now.getTime() - settings.adminReplyEmailCooldownHours * 3_600_000))
+    const due = await sessions
+        .find({adminReplyEmailPendingAt: {$lte: readyAt}, $or: [{lastAdminReplyEmailAt: {$exists: false}}, {lastAdminReplyEmailAt: {$lte: lastAllowed}}]})
+        .sort({adminReplyEmailPendingAt: 1})
+        .limit(limit)
+        .toArray()
+    const result = {sent: 0, failed: 0}
+    for (const session of due) {
+        const pending = session.adminReplyEmailPendingAt!
+        const batch = {_id: session._id, adminReplyEmailPendingAt: pending}
+        const since = new Date(Math.max(session.visitorSeenAt?.getTime() ?? 0, session.lastAdminReplyEmailMessageAt?.getTime() ?? 0))
+        const clear = () => sessions.updateOne(batch, {$unset: {adminReplyEmailPendingAt: ""}})
+        if (!session.visitorEmail || since >= pending) {
+            await clear()
+            continue
+        }
+        if (visitorInChat(session, now.getTime())) continue
+        const [project, replies] = await Promise.all([
+            projects.findOne({_id: session.projectId}),
+            messages
+                .find({sessionId: session._id, role: "agent", "author.via": "admin", questionId: {$exists: false}, createdAt: {$gt: since, $lte: pending}})
+                .sort({createdAt: 1})
+                .toArray()
+        ])
+        if (!project || !replies.length) {
+            await clear()
+            continue
+        }
+        const latest = await sessions.findOne(batch, {projection: {visitorEmail: 1, visitorSeenAt: 1, visitorAway: 1, endedAt: 1}})
+        if (!latest || latest.visitorEmail !== session.visitorEmail || (latest.visitorSeenAt && latest.visitorSeenAt > since) || visitorInChat(latest)) continue
+        const answer = replies.map((reply) => reply.content).join("\n\n")
+        if (await sendAnswerEmail({...session, answer, answeredBy: replies.at(-1)?.author}, project, session)) {
+            await sessions.updateOne({_id: session._id}, {$set: {lastAdminReplyEmailAt: new Date(), lastAdminReplyEmailMessageAt: pending}})
+            await clear()
+            result.sent++
+        } else {
             result.failed++
         }
     }
@@ -681,11 +749,9 @@ Rules:
 - Reply with the answer text only.`
 
 /**
- * Draft answer for an open question that a human already answered in the chat: a single support agent reply
- * after the question is the answer as is, several are composed into one answer with the AI.
- * Falls back to the agent messages verbatim when no model is available.
+ * Finds the messages and support agent replies that belong to this question.
  */
-export async function draftAnswerFromChat(question: Question, project: Project): Promise<{humanReplies: number; draft: string}> {
+async function chatAnswerTranscript(question: Question, includeAuthor = false) {
     const {messages, questions} = await useCollections()
     const asked = question.messageId ? await messages.findOne({_id: question.messageId}, {projection: {createdAt: 1}}) : null
     const since = new Date(asked?.createdAt ?? question.createdAt)
@@ -707,7 +773,7 @@ export async function draftAnswerFromChat(question: Question, project: Project):
     const createdAt = {$gte: since, ...(last && !last.own ? {$lt: new Date(last.at)} : {})}
     const list = (
         await messages
-            .find({sessionId: question.sessionId, createdAt}, {projection: {_id: 0, createdAt: 1, role: 1, questionId: 1, content: 1}})
+            .find({sessionId: question.sessionId, createdAt}, {projection: {_id: 0, createdAt: 1, role: 1, questionId: 1, content: 1, ...(includeAuthor ? {author: 1} : {})}})
             .sort({createdAt: -1})
             .limit(200)
             .toArray()
@@ -716,6 +782,19 @@ export async function draftAnswerFromChat(question: Question, project: Project):
         .filter((m) => ownsAt(m.createdAt))
         .slice(-100)
     const replies = list.filter((m) => m.role === "agent" && !m.questionId && m.content.trim())
+    return {list, replies}
+}
+
+/** A recap of covered replies is recorded without sending a second notification. */
+async function answerCoveredByAdminReplies(question: Question, session: ChatSession): Promise<boolean> {
+    if (!session.adminReplyEmailPendingAt && !session.lastAdminReplyEmailMessageAt && !session.visitorSeenAt) return false
+    const {replies} = await chatAnswerTranscript(question, true)
+    return replies.length > 0 && replies.every((reply) => reply.author?.via === "admin" && [session.adminReplyEmailPendingAt, session.lastAdminReplyEmailMessageAt, session.visitorSeenAt].some((at) => !!at && at >= reply.createdAt))
+}
+
+/** Drafts an answer from the support agent's replies, using AI to summarize multiple replies when available. */
+export async function draftAnswerFromChat(question: Question, project: Project): Promise<{humanReplies: number; draft: string}> {
+    const {list, replies} = await chatAnswerTranscript(question)
     if (!replies.length) return {humanReplies: 0, draft: ""}
 
     const fallback = replies

@@ -1,7 +1,8 @@
 import {afterEach, describe, expect, test} from "bun:test"
-import type {ChatSession} from "../shared/types"
+import type {ChatMessage, ChatSession} from "../shared/types"
 import {escapeHtml, type MailOptions} from "../server/utils/mail"
-import {claimHumanHandling, classifyUserSpecific, createQuestion, draftAnswerFromChat, extractEscalatedQuestion, replyToQuestion, sendDueAnswerEmails} from "../server/utils/questions"
+import {chatEmailUrl, requireChatSession} from "../server/utils/chat-public"
+import {claimHumanHandling, classifyUserSpecific, createQuestion, draftAnswerFromChat, extractEscalatedQuestion, replyToQuestion, sendDueAdminReplyEmails, sendDueAnswerEmails} from "../server/utils/questions"
 import {cleanFaqText} from "../server/utils/session-learning"
 import {ESCALATE_TOKEN, generateAnswer, HUMAN_TOKEN, toLlmHistory} from "../server/utils/rag"
 import {defaultSystemInstructions, systemInstructionTemplate} from "../shared/utils/instructions"
@@ -23,7 +24,9 @@ const names = [
     "cleanFaqText",
     "sessionEnded",
     "indexFaq",
-    "createError"
+    "createError",
+    "getRouterParam",
+    "getRequestHeader"
 ] as const
 const original = new Map(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
 // Push notifications of escalations are fire-and-forget and never throw
@@ -228,6 +231,103 @@ describe("visitor answer emails", () => {
         expect(sent[0]!.html).toContain(`— ${escapeHtml(signature)}<br>Test`)
         expect(sent[0]!.html?.includes(chatUrl)).toBe(!finished)
     })
+})
+
+test("setting an escalation answer from already queued replies does not email a second copy", async () => {
+    const now = new Date()
+    const question = {_id: "q1", projectId: project._id, sessionId: session._id, question: "Question?", visitorEmail: "visitor@example.test", status: "open", createdAt: new Date(now.getTime() - 1000)}
+    const sends: MailOptions[] = []
+    Object.assign(globalThis, {
+        useCollections: async () => ({
+            questions: {findOne: async () => question, find: () => ({toArray: async () => []}), updateOne: async () => ({modifiedCount: 1}), countDocuments: async () => 0},
+            sessions: {findOne: async () => ({...session, visitorEmail: question.visitorEmail, adminReplyEmailPendingAt: now}), updateOne: async () => ({matchedCount: 1})},
+            messages: {find: () => ({sort: () => ({limit: () => ({toArray: async () => [{role: "agent", author: {via: "admin"}, content: "Answered.", createdAt: now}]})})})},
+            projects: {findOne: async () => project}
+        }),
+        sessionEnded: async () => false,
+        sendMail: async (mail: MailOptions) => (sends.push(mail), true)
+    })
+    expect((await replyToQuestion({questionId: question._id, answer: "Answered.", author: {name: "Sam", via: "admin"}, addToFaq: false, postToChat: false})).email).toBe("none")
+    expect(sends).toHaveLength(0)
+})
+
+test("offline admin replies are collected once and deferred until the cooldown expires", async () => {
+    const now = new Date()
+    const before = (ms: number) => new Date(now.getTime() - ms)
+    const chat = {...session, projectId: "project", visitorEmail: "visitor@example.test", tokenHash: "session-token-hash", visitorSeenAt: before(100_000), visitorAway: true, adminReplyEmailPendingAt: before(50_000)} as ChatSession
+    const sent: MailOptions[] = []
+    const items = [
+        {createdAt: before(110_000), content: "already seen"},
+        {createdAt: before(90_000), content: "<first>"},
+        {createdAt: before(50_000), content: "second"}
+    ] as ChatMessage[]
+    Object.assign(globalThis, {
+        useCollections: async () => ({
+            sessions: {
+                find: (filter: any) => ({
+                    sort: () => ({
+                        limit: () => ({
+                            toArray: async () =>
+                                chat.adminReplyEmailPendingAt && chat.adminReplyEmailPendingAt <= filter.adminReplyEmailPendingAt.$lte && (!chat.lastAdminReplyEmailAt || chat.lastAdminReplyEmailAt <= filter.$or[1].lastAdminReplyEmailAt.$lte)
+                                    ? [{...chat}]
+                                    : []
+                        })
+                    })
+                }),
+                findOne: async () => chat,
+                updateOne: async (_: unknown, update: any) => {
+                    Object.assign(chat, update.$set)
+                    if (update.$unset) delete chat.adminReplyEmailPendingAt
+                }
+            },
+            projects: {findOne: async () => ({...project, chatUrl: "https://site.example.test/support?locale=en#help"})},
+            messages: {
+                find: (filter: any) => ({
+                    sort: () => ({toArray: async () => items.filter((m) => m.createdAt > filter.createdAt.$gt && m.createdAt <= filter.createdAt.$lte)})
+                })
+            }
+        }),
+        getAppSettings: async () => ({answerEmailDelayMinutes: 0, adminReplyEmailCooldownHours: 6}),
+        escapeHtml,
+        sendMail: async (mail: MailOptions) => (sent.push(mail), true)
+    })
+    expect(await sendDueAdminReplyEmails(50, before(20_000))).toEqual({sent: 0, failed: 0})
+    expect(await sendDueAdminReplyEmails(50, now)).toEqual({sent: 1, failed: 0})
+    expect(sent[0]!.text).toContain("<first>\n\nsecond")
+    expect(sent[0]!.text).not.toContain("already seen")
+    expect(sent[0]!.html).toContain("&lt;first&gt;")
+    expect(sent[0]!.text).toMatch(/https:\/\/site\.example\.test\/support\?locale=en#help&ragpulse=project\.session\.[a-f0-9]{64}/)
+    const nextReplyAt = new Date(now.getTime() + 60_000)
+    chat.adminReplyEmailPendingAt = nextReplyAt
+    items.push({createdAt: nextReplyAt, content: "next batch"} as ChatMessage)
+    expect(await sendDueAdminReplyEmails(50, new Date(now.getTime() + 120_000))).toEqual({sent: 0, failed: 0})
+    expect(await sendDueAdminReplyEmails(50, new Date(now.getTime() + 7 * 3_600_000))).toEqual({sent: 1, failed: 0})
+    expect(sent[1]!.text).toContain("next batch")
+    expect(sent[1]!.text).not.toContain("second")
+    const seenReplyAt = new Date(now.getTime() + 8 * 3_600_000)
+    chat.adminReplyEmailPendingAt = seenReplyAt
+    chat.visitorSeenAt = seenReplyAt
+    expect(await sendDueAdminReplyEmails(50, new Date(now.getTime() + 9 * 3_600_000))).toEqual({sent: 0, failed: 0})
+    expect(sent).toHaveLength(2)
+})
+
+test("a reply link authenticates only against the conversation and email address it was issued for", async () => {
+    const chat = {...session, visitorEmail: "visitor@example.test", tokenHash: "session-token-hash"} as ChatSession
+    const base = "https://chat.example.test/chat/project"
+    Object.assign(globalThis, {
+        publicUrl: () => base,
+        getRouterParam: () => chat._id,
+        getRequestHeader: () => `resume_${new URL(url).hash.split(".").at(-1)}`,
+        useCollections: async () => ({sessions: {findOne: async () => chat}}),
+        getAppSettings: async () => ({chatAutoCloseDays: 0}),
+        createError: ({statusMessage}: {statusMessage: string}) => new Error(statusMessage)
+    })
+    const url = chatEmailUrl(project, chat, chat.visitorEmail!)
+    expect(url).toStartWith(`${base}#ragpulse=project.session.`)
+    expect(chatEmailUrl(project, chat, "other@example.test")).toBe(base)
+    expect(await requireChatSession({} as any, project)).toBe(chat)
+    chat.visitorEmail = "other@example.test"
+    await expect(requireChatSession({} as any, project)).rejects.toThrow("Invalid session")
 })
 
 test.each([

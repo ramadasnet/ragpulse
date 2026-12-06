@@ -18,6 +18,16 @@ const {detectAndActivateSessionLanguage, detectLanguage, MAX_LANGUAGE_DETECT_ATT
 const globals = ["newId", "allowedHostPatterns", "hasAiProvider", "getAppSettings", "chatCompletion", "useCollections", "searchKnowledge", "streamChatCompletion"] as const
 const savedGlobals = new Map(globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
 
+test("validates the admin reply cooldown and optional project chat URL", () => {
+    expect(settingsPatchSchema.parse({adminReplyEmailCooldownHours: 6})).toEqual({adminReplyEmailCooldownHours: 6})
+    expect(settingsPatchSchema.safeParse({adminReplyEmailCooldownHours: 0}).success).toBe(false)
+    expect(projectUpdateSchema.safeParse({chatUrl: "javascript:alert(1)"}).success).toBe(false)
+    const project = {_id: "chat"} as Project
+    const url = "https://example.test/support"
+    expect(buildProjectUpdate(project, projectUpdateSchema.parse({chatUrl: ` ${url} `})).$set.chatUrl).toBe(url)
+    expect(buildProjectUpdate(project, projectUpdateSchema.parse({chatUrl: ""})).$unset.chatUrl).toBe("")
+})
+
 afterEach(() => {
     for (const name of globals) {
         const descriptor = savedGlobals.get(name)

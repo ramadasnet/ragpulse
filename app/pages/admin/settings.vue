@@ -51,6 +51,7 @@ interface Form {
     globalInstructions: string
     defaultRateLimit: number | string
     answerEmailDelayMinutes: number | string
+    adminReplyEmailCooldownHours: number | string
     humanTakeoverWaitMinutes: number | string
     chatAutoCloseDays: number | string
     uploadsEnabled: boolean
@@ -89,6 +90,7 @@ function toForm(s: AppSettingsView): Form {
         globalInstructions: s.globalInstructions,
         defaultRateLimit: s.defaultRateLimit,
         answerEmailDelayMinutes: s.answerEmailDelayMinutes,
+        adminReplyEmailCooldownHours: s.adminReplyEmailCooldownHours,
         humanTakeoverWaitMinutes: s.humanTakeoverWaitMinutes,
         chatAutoCloseDays: s.chatAutoCloseDays,
         uploadsEnabled: s.uploadsEnabled,
@@ -170,6 +172,8 @@ const errors = computed(() => {
     if (f.defaultRateLimit === "" || !Number.isInteger(rateLimit) || rateLimit < 0 || rateLimit > MAX_RATE_LIMIT) e.defaultRateLimit = `Between 0 and ${MAX_RATE_LIMIT}`
     const delay = Number(f.answerEmailDelayMinutes)
     if (!Number.isInteger(delay) || delay < 0 || delay > ANSWER_EMAIL_MAX_DELAY_MINUTES) e.answerEmailDelayMinutes = `Between 0 and ${ANSWER_EMAIL_MAX_DELAY_MINUTES} minutes`
+    const cooldownHours = Number(f.adminReplyEmailCooldownHours)
+    if (!Number.isSafeInteger(cooldownHours) || cooldownHours < 1) e.adminReplyEmailCooldownHours = "Enter a whole number of hours (at least 1)"
     const wait = Number(f.humanTakeoverWaitMinutes)
     if (!Number.isInteger(wait) || wait < 0 || wait > HUMAN_TAKEOVER_MAX_WAIT_MINUTES) e.humanTakeoverWaitMinutes = `Between 0 and ${HUMAN_TAKEOVER_MAX_WAIT_MINUTES} minutes`
     const closeDays = Number(f.chatAutoCloseDays)
@@ -346,6 +350,7 @@ async function save() {
                     globalInstructions: f.globalInstructions.trim(),
                     defaultRateLimit: Number(f.defaultRateLimit),
                     answerEmailDelayMinutes: Number(f.answerEmailDelayMinutes),
+                    adminReplyEmailCooldownHours: Number(f.adminReplyEmailCooldownHours),
                     humanTakeoverWaitMinutes: Number(f.humanTakeoverWaitMinutes),
                     chatAutoCloseDays: Number(f.chatAutoCloseDays),
                     uploadsEnabled: f.uploadsEnabled,
@@ -653,7 +658,15 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                         :max="ANSWER_EMAIL_MAX_DELAY_MINUTES"
                         label="Email delay (minutes)"
                         :error="errors.answerEmailDelayMinutes"
-                        hint="When the team answers a question and the visitor isn't looking at the chat, the answer is emailed after this delay, unless they open the chat meanwhile. Visitors who are in the chat are never emailed. 0 = email right away."
+                        hint="Wait this long before emailing an escalation answer or a batch of admin replies to a visitor who isn't looking at the chat. Admin replies wait at least as long as the chat's presence timeout."
+                    />
+                    <UiInput
+                        v-model.number="form.adminReplyEmailCooldownHours"
+                        type="number"
+                        :min="1"
+                        label="Admin reply email cooldown (hours)"
+                        :error="errors.adminReplyEmailCooldownHours"
+                        hint="The minimum time between admin reply emails for the same conversation. Any unread replies can be batched into the next email."
                     />
                 </div>
             </UiCard>

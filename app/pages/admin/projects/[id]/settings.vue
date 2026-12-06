@@ -25,6 +25,7 @@ const {data: project, error} = useFetch<ProjectWithPerms>(() => `/api/projects/$
 interface Form {
     title: string
     website: string
+    chatUrl: string
     enabled: boolean
     model: string
     temperature: number
@@ -46,6 +47,7 @@ function toForm(p: Project): Form {
     return {
         title: p.title,
         website: p.website,
+        chatUrl: p.chatUrl || "",
         enabled: p.enabled,
         model: p.model,
         temperature: p.temperature,
@@ -106,6 +108,13 @@ const errors = computed(() => {
         e.website = "Enter a valid URL, e.g. https://example.com"
     }
     if (f.supportEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.supportEmail.trim())) e.supportEmail = "Enter a valid email"
+    if (f.chatUrl.trim()) {
+        try {
+            if (!/^https?:$/.test(new URL(f.chatUrl).protocol)) e.chatUrl = "Must be an http(s) URL"
+        } catch {
+            e.chatUrl = "Enter a valid URL, e.g. https://example.com/support"
+        }
+    }
     if (f.rateLimit !== "" && (!Number.isInteger(f.rateLimit) || f.rateLimit < 0 || f.rateLimit > MAX_RATE_LIMIT)) e.rateLimit = `Between 0 and ${MAX_RATE_LIMIT}`
     if (f.webhookUrl.trim()) {
         try {
@@ -175,6 +184,7 @@ async function save() {
                 body: {
                     title: f.title.trim(),
                     website: f.website.trim(),
+                    chatUrl: f.chatUrl.trim(),
                     enabled: f.enabled,
                     model: f.model.trim(),
                     temperature: Math.round(Number(f.temperature) * 100) / 100,
@@ -362,6 +372,14 @@ async function deleteProject() {
                     <div class="grid-2">
                         <UiInput v-model="form.title" label="Project name" maxlength="120" :error="errors.title" />
                         <UiInput v-model="form.website" label="Website" inputmode="url" :error="errors.website" hint="This domain can always embed the chat." />
+                        <UiInput
+                            v-model="form.chatUrl"
+                            label="Chat URL"
+                            inputmode="url"
+                            optional
+                            :error="errors.chatUrl"
+                            hint="Link visitors to this page in reply emails. Use a page with this project's chat widget, or leave blank to use the RAGPulse chat page."
+                        />
                     </div>
                     <UiField label="Icon" hint="Shown in the sidebar and project list. The website favicon is used by default.">
                         <div class="icon-row">

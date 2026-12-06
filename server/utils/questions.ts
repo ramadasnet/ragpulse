@@ -1,6 +1,6 @@
 import type {AnswerEmailStatus, ChatMessage, ChatSession, Faq, Project, Question, QuestionReason} from "#shared/types"
 import {languageName} from "../../shared/utils/languages"
-import {chatEmailUrl, commitSessionMessage, supportReplyName} from "./chat-public"
+import {chatEmailUrl, commitSessionMessage, publicChatMessage, supportReplyName} from "./chat-public"
 import logger from "./logger"
 import {noticeTargetLanguage, resolveAutoTranslate, sessionVisitorTargetLanguage, translateMessageInBackground, translateText} from "./translation"
 
@@ -559,7 +559,12 @@ export async function sendDueAdminReplyEmails(limit = 50, now = new Date()): Pro
         }
         const latest = await sessions.findOne(batch, {projection: {visitorEmail: 1, visitorSeenAt: 1, visitorAway: 1, finishedAt: 1, endedAt: 1}})
         if (!latest || latest.visitorEmail !== session.visitorEmail || (latest.visitorSeenAt && latest.visitorSeenAt > since) || visitorInChat(latest)) continue
-        const answer = replies.map((reply) => reply.content).join("\n\n")
+        const answer = replies
+            .map((reply) => {
+                const message = publicChatMessage(reply, project, undefined, session.visitorLanguage, project.autoTranslate ?? !!settings.autoTranslate)
+                return message.translation || message.content
+            })
+            .join("\n\n")
         if (await sendAnswerEmail({...session, answer, answeredBy: replies.at(-1)?.author}, project, session, !!(latest.finishedAt || latest.endedAt))) {
             const sentAt = new Date()
             await sessions.updateOne({_id: session._id}, {$set: {lastAdminReplyEmailAt: sentAt}})

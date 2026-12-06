@@ -271,6 +271,7 @@ test("offline admin replies are collected once and deferred until the cooldown e
         visitorEmail: "visitor@example.test",
         tokenHash: "session-token-hash",
         visitorSeenAt: before(100_000),
+        visitorLanguage: "pt",
         visitorAway: true,
         adminReplyEmailPendingAt: before(50_000),
         adminReplyEmailPendingId: "second"
@@ -280,7 +281,7 @@ test("offline admin replies are collected once and deferred until the cooldown e
     const items = [
         {_id: "seen", createdAt: before(110_000), content: "already seen"},
         {_id: "first", createdAt: before(90_000), content: "<first>"},
-        {_id: "second", createdAt: before(50_000), content: "second"}
+        {_id: "second", createdAt: before(50_000), content: "original", translations: {pt: "second"}}
     ] as ChatMessage[]
     Object.assign(globalThis, {
         useCollections: async () => ({
@@ -318,7 +319,7 @@ test("offline admin replies are collected once and deferred until the cooldown e
                 }
             }
         }),
-        getAppSettings: async () => ({answerEmailDelayMinutes: 0, adminReplyEmailCooldownHours: 6}),
+        getAppSettings: async () => ({answerEmailDelayMinutes: 0, adminReplyEmailCooldownHours: 6, autoTranslate: true}),
         escapeHtml,
         sendMail: async (mail: MailOptions) => {
             if (!chat.adminReplyEmailRetryAt && !sent.length) return false
@@ -336,6 +337,7 @@ test("offline admin replies are collected once and deferred until the cooldown e
     expect(await sendDueAdminReplyEmails(50, new Date(now.getTime() + 6 * 60_000))).toEqual({sent: 1, failed: 0})
     expect(sent[0]!.text).toContain("<first>\n\nsecond")
     expect(sent[0]!.text).not.toContain("already seen")
+    expect(sent[0]!.text).not.toContain("original")
     expect(chat.adminReplyEmailPendingId).toBe("late")
     expect(sent[0]!.html).toContain("&lt;first&gt;")
     expect(sent[0]!.text).toMatch(/https:\/\/site\.example\.test\/support\?locale=en#help&ragpulse=project\.session\.[a-f0-9]{64}/)

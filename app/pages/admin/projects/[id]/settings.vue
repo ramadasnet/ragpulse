@@ -184,7 +184,7 @@ async function save() {
                 body: {
                     title: f.title.trim(),
                     website: f.website.trim(),
-                    chatUrl: f.chatUrl.trim(),
+                    ...(isAdmin.value ? {chatUrl: f.chatUrl.trim()} : {}),
                     enabled: f.enabled,
                     model: f.model.trim(),
                     temperature: Math.round(Number(f.temperature) * 100) / 100,
@@ -373,6 +373,7 @@ async function deleteProject() {
                         <UiInput v-model="form.title" label="Project name" maxlength="120" :error="errors.title" />
                         <UiInput v-model="form.website" label="Website" inputmode="url" :error="errors.website" hint="This domain can always embed the chat." />
                         <UiInput
+                            v-if="isAdmin"
                             v-model="form.chatUrl"
                             label="Chat URL"
                             inputmode="url"

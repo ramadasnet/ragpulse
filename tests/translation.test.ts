@@ -28,6 +28,40 @@ test("validates the admin reply cooldown and optional project chat URL", () => {
     expect(buildProjectUpdate(project, projectUpdateSchema.parse({chatUrl: ""})).$unset.chatUrl).toBe("")
 })
 
+test("only admins can change the email Chat URL", async () => {
+    const project = {_id: "project", chatUrl: "https://example.test/support"} as Project
+    let role = "assistant"
+    let patch = {chatUrl: "https://other.test/support"}
+    const overrides = {
+        defineEventHandler: (handler: unknown) => handler,
+        requireProjectAccess: async () => ({user: {role}, project}),
+        readZodBody: async () => patch,
+        projectUpdateSchema,
+        buildProjectUpdate,
+        createError: ({statusCode}: {statusCode: number}) => Object.assign(new Error(), {statusCode}),
+        invalidateChatProject: () => {},
+        projectPermissions: () => [],
+        useCollections: async () => ({projects: {findOneAndUpdate: async (_: unknown, update: {$set: Partial<Project>}) => ({...project, ...update.$set})}})
+    }
+    const original = Object.keys(overrides).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+    try {
+        Object.assign(globalThis, overrides)
+        const {default: updateProject} = await import("../server/api/projects/[id]/index.patch")
+        const update = () => updateProject({} as Parameters<typeof updateProject>[0])
+        await expect(update()).rejects.toMatchObject({statusCode: 403})
+        patch = {chatUrl: project.chatUrl!}
+        expect((await update()).chatUrl).toBe(project.chatUrl!)
+        role = "admin"
+        patch = {chatUrl: "https://other.test/support"}
+        expect((await update()).chatUrl).toBe(patch.chatUrl)
+    } finally {
+        for (const [name, descriptor] of original) {
+            if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+            else delete (globalThis as any)[name]
+        }
+    }
+})
+
 afterEach(() => {
     for (const name of globals) {
         const descriptor = savedGlobals.get(name)

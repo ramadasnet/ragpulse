@@ -290,7 +290,8 @@ waits for the **Answer emails** delay on **Global Settings** and is cancelled if
 Admin replies from the conversation page can also be emailed to visitors who left an email, even without an escalation.
 Unread replies are batched, with at most one chat reply email per conversation during the configured cooldown.
 Reply emails link back to the conversation. To send visitors to your site instead of the standalone RAGPulse chat page, set
-**Settings → Chat URL** to a page that loads this project's chat widget. The widget opens the linked conversation automatically.
+**Settings → Chat URL** to a trusted page that loads this project's chat widget. Only workspace administrators can change this URL:
+the destination page can read the link's conversation credential. The widget opens the linked conversation automatically.
 
 Answers list their sources in two groups, **documents** and **source code**: an icon for each group sits at the bottom right of
 the answer and shows its links on hover (or tap on mobile). **Settings → AI → Show source code references** hides the source

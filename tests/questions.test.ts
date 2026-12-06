@@ -1,7 +1,7 @@
 import {afterEach, describe, expect, test} from "bun:test"
 import type {ChatMessage, ChatSession} from "../shared/types"
 import {escapeHtml, type MailOptions} from "../server/utils/mail"
-import {chatEmailUrl, requireChatSession} from "../server/utils/chat-public"
+import {chatEmailUrl, requireChatSession, resumedChatToken} from "../server/utils/chat-public"
 import {claimHumanHandling, classifyUserSpecific, createQuestion, draftAnswerFromChat, extractEscalatedQuestion, replyToQuestion, sendDueAdminReplyEmails, sendDueAnswerEmails} from "../server/utils/questions"
 import {cleanFaqText} from "../server/utils/session-learning"
 import {ESCALATE_TOKEN, generateAnswer, HUMAN_TOKEN, toLlmHistory} from "../server/utils/rag"
@@ -368,10 +368,11 @@ test("a reply link authenticates only against the conversation and email address
     const chat = {...session, visitorEmail: "visitor@example.test", tokenHash: "session-token-hash"} as ChatSession
     const base = "https://chat.example.test/chat/project"
     let url = ""
+    let browserToken: string | undefined
     Object.assign(globalThis, {
         publicUrl: () => base,
         getRouterParam: () => chat._id,
-        getRequestHeader: () => `resume_${new URL(url).hash.split(".").at(-1)}`,
+        getRequestHeader: () => browserToken ?? `resume_${new URL(url).hash.split(".").at(-1)}`,
         useCollections: async () => ({sessions: {findOne: async () => chat}}),
         getAppSettings: async () => ({chatAutoCloseDays: 0}),
         createError: ({statusMessage}: {statusMessage: string}) => new Error(statusMessage)
@@ -380,18 +381,23 @@ test("a reply link authenticates only against the conversation and email address
     url = chatEmailUrl(project, chat, chat.visitorEmail!)
     expect(url).toStartWith(`${base}#ragpulse=project.session.`)
     expect(chatEmailUrl(project, chat, "other@example.test")).toBe(base)
-    expect(await requireChatSession({} as any, project)).toBe(chat)
+    expect(await requireChatSession({} as any, project, {allowResume: true})).toBe(chat)
+    await expect(requireChatSession({} as any, project)).rejects.toThrow("Invalid session")
 
     // The proof is keyed with the server secret: database contents alone can't mint a valid link
     process.env.NUXT_APP_SECRET = "another-secret"
-    await expect(requireChatSession({} as any, project)).rejects.toThrow("Invalid session")
+    await expect(requireChatSession({} as any, project, {allowResume: true})).rejects.toThrow("Invalid session")
     delete process.env.NUXT_APP_SECRET
     expect(chatEmailUrl(project, chat, chat.visitorEmail!)).toBe(base)
-    await expect(requireChatSession({} as any, project)).rejects.toThrow("Invalid session")
+    await expect(requireChatSession({} as any, project, {allowResume: true})).rejects.toThrow("Invalid session")
 
     process.env.NUXT_APP_SECRET = "test-app-secret"
+    const issuedBrowserToken = resumedChatToken(chat)
     chat.visitorEmail = "other@example.test"
-    await expect(requireChatSession({} as any, project)).rejects.toThrow("Invalid session")
+    await expect(requireChatSession({} as any, project, {allowResume: true})).rejects.toThrow("Invalid session")
+    browserToken = issuedBrowserToken
+    expect(browserToken).toStartWith("resumed_")
+    expect(await requireChatSession({} as any, project)).toBe(chat)
 })
 
 test.each([

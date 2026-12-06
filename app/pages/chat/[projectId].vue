@@ -354,19 +354,24 @@ async function loadSession(silent = false, resume?: Stored): Promise<void> {
     const version = resume ? ++conversationVersion : conversationVersion
     lastPoll = Date.now()
     try {
-        const res = await $fetch<{session: PublicSession; messages: ChatUiMessage[]}>(`${api}/sessions/${st.sessionId}`, {
+        const res = await $fetch<{session: PublicSession; messages: ChatUiMessage[]; token?: string}>(`${api}/sessions/${st.sessionId}`, {
             headers: {"x-session-token": st.token},
             query: chatVisible() ? {visible: 1} : undefined
         })
         // Ignore a response for a conversation that was reset while the request was pending
         if (version !== conversationVersion) return
         if (resume) {
+            if (!res.token) throw new Error("Missing browser credential")
             const saved = readStored()
             transientResume = !!saved && saved.sessionId !== resume.sessionId
             if (stored.value?.sessionId !== resume.sessionId) resetConversation({preserveSaved: true})
-            stored.value = saved?.sessionId === resume.sessionId ? saved : resume
+            stored.value = saved?.sessionId === resume.sessionId && !saved.token.startsWith("resume_") ? saved : {...resume, token: res.token}
             writeStored(stored.value)
         } else if (stored.value?.token !== st.token) return
+        else if (res.token) {
+            stored.value = {...st, token: res.token}
+            writeStored(stored.value)
+        }
         applyServer(res.messages, res.session)
         phase.value = "chat"
     } catch (err: any) {

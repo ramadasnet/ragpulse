@@ -80,6 +80,13 @@ function chatResumeProof(session: Pick<ChatSession, "_id" | "tokenHash" | "visit
     return createHmac("sha256", secret).update(`ragpulse-chat-resume:${session._id}:${session.tokenHash}:${session.visitorEmail.toLowerCase()}`).digest("hex")
 }
 
+/** Grants the browser a session credential that remains valid when the visitor changes their email. */
+export function resumedChatToken(session: Pick<ChatSession, "_id" | "tokenHash">): string | undefined {
+    const secret = process.env.NUXT_APP_SECRET
+    if (!secret) return undefined
+    return `resumed_${createHmac("sha256", secret).update(`ragpulse-chat-browser:${session._id}:${session.tokenHash}`).digest("hex")}`
+}
+
 /** Links to a hosted widget or to the standalone chat; the credential stays out of HTTP URLs. */
 export function chatEmailUrl(project: Pick<Project, "_id" | "chatUrl">, session: Pick<ChatSession, "_id" | "tokenHash" | "visitorEmail"> | null, recipient: string): string {
     const base = project.chatUrl || publicUrl("chat", `/chat/${project._id}`)
@@ -89,15 +96,17 @@ export function chatEmailUrl(project: Pick<Project, "_id" | "chatUrl">, session:
 }
 
 /** Loads the chat session from the `sid` router param and verifies the `x-session-token` header. Ended sessions are rejected unless `allowEnded`. */
-export async function requireChatSession(event: H3Event, project: Project, opts: {allowEnded?: boolean} = {}): Promise<ChatSession> {
+export async function requireChatSession(event: H3Event, project: Project, opts: {allowEnded?: boolean; allowResume?: boolean} = {}): Promise<ChatSession> {
     const sid = getRouterParam(event, "sid") || ""
     const token = getRequestHeader(event, "x-session-token") || ""
     if (!ID_RE.test(sid) || !token || token.length > 200) throw createError({statusCode: 401, statusMessage: "Invalid session"})
     const {sessions} = await useCollections()
     const session = await sessions.findOne({_id: sid, projectId: project._id})
     const resume = /^resume_([a-f0-9]{64})$/.exec(token)
-    const proof = session && resume ? chatResumeProof(session) : null
-    const valid = session && (resume ? !!proof && safeEqualHex(resume[1]!, proof) : safeEqualHex(sha256(token), session.tokenHash))
+    const resumed = /^resumed_([a-f0-9]{64})$/.exec(token)
+    const proof = session && resume && opts.allowResume ? chatResumeProof(session) : null
+    const browser = session && resumed ? resumedChatToken(session) : undefined
+    const valid = session && (resume ? !!proof && safeEqualHex(resume[1]!, proof) : resumed ? !!browser && safeEqualHex(resumed[1]!, browser.slice("resumed_".length)) : safeEqualHex(sha256(token), session.tokenHash))
     if (!valid || !session) {
         throw createError({statusCode: 401, statusMessage: "Invalid session"})
     }

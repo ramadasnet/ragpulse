@@ -59,7 +59,18 @@ test.each([false, true])("the open embed tracks viewport bounds and clears them 
         createElement: (tag: string) => (tag === "div" ? {attachShadow: () => root, style: {}, setAttribute() {}} : {contentWindow: {postMessage() {}}}),
         addEventListener() {}
     }
-    runInNewContext(script, {window, document, location, history, URL, fetch: async () => ({ok: true, json: async () => ({allowedHosts: [location.hostname]})}), setTimeout() {}})
+    runInNewContext(script, {
+        window,
+        document,
+        location,
+        history,
+        URL,
+        fetch: async () => {
+            if (fromEmail) expect(location.hash).toBe("#support")
+            return {ok: true, json: async () => ({allowedHosts: [location.hostname]})}
+        },
+        setTimeout() {}
+    })
     if (!fromEmail) window.RAGPulse.open()
     await Bun.sleep(0)
     if (fromEmail) {

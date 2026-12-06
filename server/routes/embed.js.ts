@@ -11,6 +11,7 @@ const SCRIPT = /* js */ `(function () {
   if (!pid) return;
   var resume = /(?:^#|&)ragpulse=([\\w-]{1,64})\\.([\\w-]{1,64})\\.([a-f0-9]{64})$/.exec(location.hash);
   if (resume && resume[1] !== pid) resume = null;
+  if (resume) history.replaceState(history.state, '', location.origin + location.pathname + location.search + location.hash.slice(0, resume.index));
   var queue = [];
   var api = { _v: 1 };
   ['open', 'close', 'toggle'].forEach(function (k) { api[k] = function () { queue.push(k); }; });
@@ -152,10 +153,7 @@ const SCRIPT = /* js */ `(function () {
     });
 
     api.open = open; api.close = close; api.toggle = toggle;
-    if (resume) {
-      history.replaceState(history.state, '', location.origin + location.pathname + location.search + location.hash.slice(0, resume.index));
-      open();
-    } else if (s.getAttribute('data-open') === 'true') open();
+    if (resume || s.getAttribute('data-open') === 'true') open();
     queue.forEach(function (k) { api[k](); });
   }
 

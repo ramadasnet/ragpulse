@@ -8,6 +8,7 @@ definePageMeta({layout: "blank"})
 
 interface ChatConfig {
     projectId: string
+    enabled: boolean
     title: string
     website: string
     theme: ChatTheme
@@ -81,7 +82,7 @@ useHead({
 })
 
 // ---------- State ----------
-const phase = ref<"loading" | "chat">("loading")
+const phase = ref<"loading" | "chat" | "offline">(!preview && config.value?.enabled === false ? "offline" : "loading")
 const session = ref<PublicSession | null>(null)
 const stored = ref<Stored | null>(null)
 const messages = ref<ChatUiMessage[]>([])
@@ -104,7 +105,11 @@ let viewportFrame: number | undefined
 let localId = 0
 let bannerTimer: ReturnType<typeof setTimeout> | undefined
 
-const welcome = computed<ChatUiMessage>(() => ({_id: "welcome", role: "assistant", content: theme.value.welcomeMessage || DEFAULT_THEME.welcomeMessage}))
+const welcome = computed<ChatUiMessage>(() => ({
+    _id: "welcome",
+    role: "assistant",
+    content: phase.value === "offline" ? "Support is offline." : theme.value.welcomeMessage || DEFAULT_THEME.welcomeMessage
+}))
 const remaining = computed(() => {
     const max = config.value?.rateLimit || 0
     if (!max || !session.value) return null
@@ -778,6 +783,7 @@ onMounted(() => {
         if (window.parent !== window) window.parent.postMessage({type: "ragpulse:ready"}, adminOrigin)
         return
     }
+    if (phase.value === "offline") return
     if (embed) window.addEventListener("message", onEmbedMessage)
     stored.value = readStored()
     const reopenFromLink = () => {
@@ -830,7 +836,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="rp-id">
                 <p class="rp-name">{{ headerName }}</p>
-                <p class="rp-sub"><span class="rp-pulse" aria-hidden="true" />{{ humanHandling ? "human" : "agent" }}</p>
+                <p class="rp-sub"><span v-if="phase !== 'offline'" class="rp-pulse" aria-hidden="true" />{{ phase === "offline" ? "offline" : humanHandling ? "human" : "agent" }}</p>
             </div>
             <button v-if="phase === 'chat' && !preview" class="rp-icon" type="button" title="New conversation" aria-label="New conversation" :disabled="streaming" @click="askNewConversation">
                 <RotateCcw :size="17" />

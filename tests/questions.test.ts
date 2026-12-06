@@ -237,16 +237,18 @@ describe("visitor answer emails", () => {
 })
 
 test.each([
-    [true, "none"],
-    [false, "sent"]
-] as const)("escalation recap=%p reports %s", async (answerFromChat, email) => {
+    [true, false, "none"],
+    [false, false, "sent"],
+    [true, true, "sent"]
+] as const)("escalation recap=%p with changed recipient=%p reports %s", async (answerFromChat, changedRecipient, email) => {
     const now = new Date()
     const question = {_id: "q1", projectId: project._id, sessionId: session._id, question: "Question?", visitorEmail: "visitor@example.test", status: "open", createdAt: new Date(now.getTime() - 1000)}
     const sends: MailOptions[] = []
+    let reads = 0
     Object.assign(globalThis, {
         useCollections: async () => ({
             questions: {findOne: async () => question, find: () => ({toArray: async () => []}), updateOne: async () => ({modifiedCount: 1}), countDocuments: async () => 0},
-            sessions: {findOne: async () => ({...session, visitorEmail: question.visitorEmail, adminReplyEmailPendingAt: now}), updateOne: async () => ({matchedCount: 1})},
+            sessions: {findOne: async () => ({...session, visitorEmail: ++reads > 1 && changedRecipient ? "other@example.test" : question.visitorEmail, adminReplyEmailPendingAt: now}), updateOne: async () => ({matchedCount: 1})},
             messages: {find: () => ({sort: () => ({limit: () => ({toArray: async () => [{role: "agent", author: {via: "admin"}, content: "Answered.", createdAt: now}]})})})},
             projects: {findOne: async () => project}
         }),

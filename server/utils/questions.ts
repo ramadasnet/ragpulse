@@ -376,10 +376,7 @@ export async function replyToQuestion(params: {
     const claimed = question.status === "open" ? (await questions.updateOne({_id: question._id, status: "open"}, {$set: update})).modifiedCount > 0 : false
     if (params.onlyOpen && !claimed) throw createError({statusCode: 409, statusMessage: "Question was already answered or dismissed"})
 
-    const session = await sessions.findOne(
-        {_id: question.sessionId},
-        {projection: {tokenHash: 1, visitorEmail: 1, learnedFaqId: 1, endedAt: 1, endReason: 1, lastMessageAt: 1, finishedAt: 1, visitorLanguage: 1, adminLanguage: 1, adminReplyEmailPendingAt: 1, lastAdminReplyEmailMessageAt: 1, visitorSeenAt: 1}}
-    )
+    const session = await sessions.findOne({_id: question.sessionId}, {projection: {tokenHash: 1, visitorEmail: 1, learnedFaqId: 1, endedAt: 1, endReason: 1, lastMessageAt: 1, finishedAt: 1, visitorLanguage: 1, adminLanguage: 1}})
     let ended = !!session && (await sessionEnded(session))
     let message: ChatMessage | undefined
     let counted = false
@@ -428,21 +425,18 @@ export async function replyToQuestion(params: {
 
     const $unset: Record<string, ""> = {visitorEmailDueAt: ""}
     let email: AnswerEmailStatus = "none"
-    const chatRepliesCovered =
-        params.answerFromChat && session && question.visitorEmail && session.visitorEmail?.toLowerCase() === question.visitorEmail.toLowerCase()
-            ? await answerCoveredByAdminReplies(question, session).catch(() => false)
-            : false
+    const chatRepliesCovered = params.notifyVisitor !== false && params.answerFromChat && question.visitorEmail && (await answerCoveredByAdminReplies(question).catch(() => false))
     if (params.notifyVisitor !== false && question.visitorEmail && !chatRepliesCovered) {
         const delayMinutes = ended ? 0 : (await getAppSettings()).answerEmailDelayMinutes
         // Read again: the visitor can leave while the reply is translated
-        const presence = ended ? null : await sessions.findOne({_id: question.sessionId}, {projection: {visitorSeenAt: 1, visitorAway: 1, endedAt: 1}}).catch(() => null)
+        const presence = ended ? null : await sessions.findOne({_id: question.sessionId}, {projection: {tokenHash: 1, visitorEmail: 1, visitorSeenAt: 1, visitorAway: 1, endedAt: 1}}).catch(() => null)
         if (presence && visitorInChat(presence)) {
             email = "seen"
         } else if (delayMinutes > 0) {
             update.visitorEmailDueAt = new Date(now.getTime() + delayMinutes * 60_000)
             delete $unset.visitorEmailDueAt
             email = "scheduled"
-        } else if (await sendAnswerEmail({...question, answer, answeredBy: params.author}, project, session, !message && !!session?.finishedAt)) {
+        } else if (await sendAnswerEmail({...question, answer, answeredBy: params.author}, project, ended ? session : presence, !message && !!session?.finishedAt)) {
             update.visitorNotifiedAt = now
             email = "sent"
         } else {
@@ -786,10 +780,13 @@ async function chatAnswerTranscript(question: Question, includeAuthor = false) {
 }
 
 /** A recap of covered replies is recorded without sending a second notification. */
-async function answerCoveredByAdminReplies(question: Question, session: ChatSession): Promise<boolean> {
-    if (!session.adminReplyEmailPendingAt && !session.lastAdminReplyEmailMessageAt && !session.visitorSeenAt) return false
+async function answerCoveredByAdminReplies(question: Question): Promise<boolean> {
     const {replies} = await chatAnswerTranscript(question, true)
-    return replies.length > 0 && replies.every((reply) => reply.author?.via === "admin" && [session.adminReplyEmailPendingAt, session.lastAdminReplyEmailMessageAt, session.visitorSeenAt].some((at) => !!at && at >= reply.createdAt))
+    if (!replies.length) return false
+    const {sessions} = await useCollections()
+    const session = await sessions.findOne({_id: question.sessionId}, {projection: {visitorEmail: 1, adminReplyEmailPendingAt: 1, lastAdminReplyEmailMessageAt: 1, visitorSeenAt: 1}})
+    if (!session?.visitorEmail || session.visitorEmail.toLowerCase() !== question.visitorEmail?.toLowerCase()) return false
+    return replies.every((reply) => reply.author?.via === "admin" && [session.adminReplyEmailPendingAt, session.lastAdminReplyEmailMessageAt, session.visitorSeenAt].some((at) => !!at && at >= reply.createdAt))
 }
 
 /** Drafts an answer from the support agent's replies, using AI to summarize multiple replies when available. */

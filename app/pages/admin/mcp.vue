@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {Bot, KeyRound, Plus, Trash2, TriangleAlert, Wrench} from "@lucide/vue"
+import {Bot, KeyRound, Plug, Plus, Terminal, Trash2, TriangleAlert, Wrench} from "@lucide/vue"
 import type {ProjectPermission} from "#shared/types"
 import {PERMISSION_INFO, PROJECT_PERMISSIONS} from "#shared/types"
 
@@ -202,7 +202,8 @@ const tools: Array<{name: string; description: string; permission?: ProjectPermi
         </header>
 
         <div class="stack section-stack">
-            <UiCard pad title="Endpoint" description="One endpoint for all projects. Each request is authenticated with an API token.">
+            <UiCard title="Endpoint">
+                <template #icon><Plug :size="18" /></template>
                 <div class="stack" style="--gap: 16px">
                     <UiField label="Server URL">
                         <UiCopy :value="endpoint" />
@@ -224,7 +225,8 @@ const tools: Array<{name: string; description: string; permission?: ProjectPermi
                 </div>
             </UiCard>
 
-            <UiCard title="API tokens" description="Your personal tokens. Create one per bot or agent, optionally scoped to specific projects, permissions and an expiration date." :pad="false">
+            <UiCard title="API tokens" :pad="false">
+                <template #icon><KeyRound :size="18" /></template>
                 <template #actions>
                     <UiButton size="sm" @click="openCreate"> <Plus :size="14" aria-hidden="true" /> New </UiButton>
                 </template>
@@ -284,8 +286,10 @@ const tools: Array<{name: string; description: string; permission?: ProjectPermi
                 </div>
             </UiCard>
 
-            <UiCard pad title="Connect a client" description="Replace &lt;YOUR_TOKEN&gt; with a token. Creating a token shows these snippets pre-filled.">
+            <UiCard title="Connect a client">
+                <template #icon><Terminal :size="18" /></template>
                 <div class="stack" style="--gap: 12px">
+                    <p class="small muted">Replace <code>&lt;YOUR_TOKEN&gt;</code> with a token. Creating a token shows these snippets pre-filled.</p>
                     <div class="tabs" role="tablist" aria-label="Client configuration" @keydown="onTabKeydown($event, pageTab, (k) => (pageTab = k))">
                         <button
                             v-for="tab in snippetTabs"
@@ -308,7 +312,8 @@ const tools: Array<{name: string; description: string; permission?: ProjectPermi
                 </div>
             </UiCard>
 
-            <UiCard title="Tools" description="What connected agents can do. Each tool checks the token's effective permission on the project." :pad="false">
+            <UiCard title="Tools" :pad="false">
+                <template #icon><Wrench :size="18" /></template>
                 <template #actions>
                     <UiBadge tone="violet"><Wrench :size="12" aria-hidden="true" /> {{ tools.length }} tools</UiBadge>
                 </template>
@@ -380,7 +385,7 @@ const tools: Array<{name: string; description: string; permission?: ProjectPermi
                     <UiCopy :value="created.token" />
                 </UiField>
                 <div class="stack" style="--gap: 10px">
-                    <h3 class="section-title">Ready-to-paste config</h3>
+                    <h3 class="section-heading"><Terminal :size="18" /> Ready-to-paste config</h3>
                     <div class="tabs" role="tablist" aria-label="Client configuration for the new token" @keydown="onTabKeydown($event, modalTab, (k) => (modalTab = k))">
                         <button
                             v-for="tab in snippetTabs"

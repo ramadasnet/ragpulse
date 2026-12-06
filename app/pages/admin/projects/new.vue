@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ArrowLeft} from "@lucide/vue"
+import {ArrowLeft, Bot, Headphones, Settings} from "@lucide/vue"
 import type {Project} from "#shared/types"
 import {defaultSystemInstructions} from "#shared/utils/instructions"
 
@@ -95,7 +95,8 @@ async function submit() {
         </header>
 
         <form class="stack section-stack" novalidate @submit.prevent="submit">
-            <UiCard title="Basics" description="Shown to visitors in the chat header and emails.">
+            <UiCard title="Basics">
+                <template #icon><Settings :size="18" /></template>
                 <div class="grid-2">
                     <UiInput v-model="form.title" label="Project name" placeholder="Acme Cloud" :error="errors.title" autofocus maxlength="120" />
                     <UiInput v-model="form.website" label="Website" placeholder="https://acme.com" :error="errors.website" inputmode="url" @blur="onWebsiteBlur" />
@@ -108,7 +109,8 @@ async function submit() {
                 />
             </UiCard>
 
-            <UiCard title="Assistant" description="Pick the model and describe how the assistant should behave.">
+            <UiCard title="Assistant">
+                <template #icon><Bot :size="18" /></template>
                 <div class="stack" style="--gap: 16px">
                     <AdminModelPicker v-model="form.model" label="Model" :default-model="defaultModel" hint="Any chat model of the configured provider." />
                     <UiTextarea v-model="form.systemInstructions" label="System instructions" :rows="14" mono hint="Combined with the retrieved knowledge on every answer." @input="onInstructionsInput">
@@ -119,7 +121,8 @@ async function submit() {
                 </div>
             </UiCard>
 
-            <UiCard title="Support" description="Where escalated questions are sent.">
+            <UiCard title="Support">
+                <template #icon><Headphones :size="18" /></template>
                 <UiInput
                     v-model="form.supportEmail"
                     type="email"

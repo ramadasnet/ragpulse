@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {FileUp} from "@lucide/vue"
+import {Database, FileUp} from "@lucide/vue"
 import {
     parseUploadExtensions,
     UPLOAD_DISCARD_MAX_DAYS,
@@ -94,7 +94,7 @@ const presetHint = computed(() => {
                 <UiSelect v-model="form.uploadDiscard" label="Delete uploaded files" :options="discardOptions" />
                 <UiInput v-if="form.uploadDiscard === 'days'" v-model.number="form.uploadDiscardDays" type="number" :min="1" :max="UPLOAD_DISCARD_MAX_DAYS" label="Delete after (days)" :error="errors.uploadDiscardDays" />
                 <div class="bucket">
-                    <h3>Cloudflare R2 bucket</h3>
+                    <h3 class="section-heading"><Database :size="18" /> Cloudflare R2 bucket</h3>
                     <p class="small muted">
                         Optional. Fill in all four fields to use a bucket. Without a bucket, files are stored in the temp folder of the server that received them. With separate admin and chat servers, the team can only download files from a bucket.
                     </p>

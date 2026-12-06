@@ -462,7 +462,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                         </div>
                     </div>
                     <div class="stack settings-fields">
-                        <h3>Provider credentials</h3>
+                        <h3 class="section-heading"><KeyRound :size="18" /> Provider credentials</h3>
                         <AdminProviderPicker v-model="provider" label="AI provider" :status="providerStatus" :hint="providerHint" />
                         <UiInput
                             v-if="provider === 'custom'"
@@ -496,7 +496,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                         </div>
                     </div>
                     <div class="stack settings-fields settings-group">
-                        <h3>Chat models</h3>
+                        <h3 class="section-heading"><Bot :size="18" /> Chat models</h3>
                         <AdminModelPicker v-model="form.defaultModel" label="Default model" hint="Used by every project that doesn't pick a model of its own. Any chat model of the enabled providers." />
                         <p v-if="errors.defaultModel" class="field-error">{{ errors.defaultModel }}</p>
                         <UiToggle

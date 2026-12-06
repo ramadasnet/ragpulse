@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {Moon, PanelLeft, PanelRight, RotateCcw, Sun} from "@lucide/vue"
+import {MessageSquare, Moon, Palette, PanelLeft, PanelRight, RotateCcw, SlidersHorizontal, Sun} from "@lucide/vue"
 import type {ChatTheme, Project, ProjectPermission} from "#shared/types"
 
 type ProjectWithPerms = Project & {permissions: ProjectPermission[]}
@@ -138,7 +138,8 @@ async function save() {
 
         <div v-else class="layout">
             <div class="stack section-stack">
-                <UiCard title="Style" description="The shape and feel of the chat window.">
+                <UiCard title="Style">
+                    <template #icon><SlidersHorizontal :size="18" /></template>
                     <div class="styles" role="radiogroup" aria-label="Chat style">
                         <button
                             v-for="(st, i) in CHAT_STYLES"
@@ -164,7 +165,8 @@ async function save() {
                     </div>
                 </UiCard>
 
-                <UiCard title="Colours" description="Pick a preset or fine-tune each colour.">
+                <UiCard title="Colours">
+                    <template #icon><Palette :size="18" /></template>
                     <div class="stack" style="--gap: 18px">
                         <div class="presets" role="list">
                             <button v-for="p in CHAT_THEME_PRESETS" :key="p.name" type="button" role="listitem" class="preset" :class="{active: isPresetActive(p)}" :aria-pressed="isPresetActive(p)" @click="applyPreset(p)">
@@ -192,7 +194,8 @@ async function save() {
                     </div>
                 </UiCard>
 
-                <UiCard title="Content" description="What visitors see in the chat window.">
+                <UiCard title="Content">
+                    <template #icon><MessageSquare :size="18" /></template>
                     <div class="stack" style="--gap: 14px">
                         <UiInput v-model="form.botName" label="Bot name" maxlength="60" :error="errors.botName" />
                         <UiTextarea v-model="form.welcomeMessage" label="Welcome message" :rows="3" maxlength="1000" hint="Shown as the first message. Markdown supported." />
@@ -212,7 +215,7 @@ async function save() {
 
             <aside class="preview-col">
                 <div class="preview-head">
-                    <p class="section-title" style="margin: 0">Live preview</p>
+                    <h2 class="section-heading"><PanelRight :size="18" /> Live preview</h2>
                     <UiBadge v-if="dirty" tone="warning">Unsaved</UiBadge>
                 </div>
                 <div class="device" :class="`st-${previewStyle}`">

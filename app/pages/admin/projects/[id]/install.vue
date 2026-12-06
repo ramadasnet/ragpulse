@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ExternalLink, Globe, Lock, Plus, X} from "@lucide/vue"
+import {Code2, ExternalLink, Globe, Lock, PanelTop, Plus, X} from "@lucide/vue"
 import type {Project, ProjectPermission} from "#shared/types"
 
 type ProjectWithPerms = Project & {permissions: ProjectPermission[]}
@@ -123,8 +123,10 @@ async function save() {
                 <NuxtLink :to="`/admin/projects/${project._id}/settings`">Settings</NuxtLink>.
             </div>
 
-            <UiCard title="Chat widget" description="Recommended. Paste before the closing </body> tag on every page where the chat should appear.">
+            <UiCard title="Chat widget">
+                <template #icon><Code2 :size="18" /></template>
                 <div class="stack">
+                    <p class="muted small">Paste before the closing <code>&lt;/body&gt;</code> tag on every page where the chat should appear.</p>
                     <UiCopy :value="scriptSnippet" multiline />
                     <p class="muted small">
                         Optional attributes: <code>data-position="left"</code> to show the launcher on the left, <code>data-open="true"</code> to open the chat on page load. The script is tiny and loads the chat only when opened.
@@ -137,10 +139,12 @@ async function save() {
             </UiCard>
 
             <div class="grid-2 section-stack">
-                <UiCard title="Inline iframe" description="Embed the chat inside a page, e.g. a help center or contact page.">
+                <UiCard title="Inline iframe">
+                    <template #icon><PanelTop :size="18" /></template>
                     <UiCopy :value="iframeSnippet" multiline />
                 </UiCard>
-                <UiCard title="Direct link" description="Share a full-page chat, e.g. from emails or your app menu.">
+                <UiCard title="Direct link">
+                    <template #icon><ExternalLink :size="18" /></template>
                     <div class="stack">
                         <UiCopy :value="chatUrl" />
                         <div>
@@ -150,7 +154,8 @@ async function save() {
                 </UiCard>
             </div>
 
-            <UiCard title="Allowed domains" description="Only these sites can embed the chat. Other sites are blocked by the browser (CSP frame-ancestors) and by the API.">
+            <UiCard title="Allowed domains">
+                <template #icon><Globe :size="18" /></template>
                 <div class="stack" style="--gap: 14px">
                     <div class="chips" @click="domainInput?.focus()">
                         <span v-if="websiteHost" class="chip locked" title="Your website domain is always allowed"> <Lock :size="12" /> {{ websiteHost }} </span>
@@ -172,6 +177,7 @@ async function save() {
                     </div>
                     <p v-if="inputError" class="field-error">{{ inputError }}</p>
                     <ul class="help muted small">
+                        <li>Only allowed domains can embed the chat.</li>
                         <li>
                             Your website domain (<strong>{{ websiteHost || "not set" }}</strong
                             >, plus its www variant) is always allowed.

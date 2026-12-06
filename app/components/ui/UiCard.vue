@@ -1,19 +1,14 @@
 <script setup lang="ts">
-withDefaults(defineProps<{title?: string; description?: string; pad?: boolean}>(), {pad: true})
+withDefaults(defineProps<{title: string; titleId?: string; pad?: boolean}>(), {pad: true})
 </script>
 
 <template>
     <section class="panel card">
-        <header v-if="title || $slots.actions || $slots.header" class="card-head">
-            <slot name="header">
-                <div class="card-heading">
-                    <span v-if="$slots.icon" class="card-icon" aria-hidden="true"><slot name="icon" /></span>
-                    <div class="stack" style="--gap: 4px">
-                        <h2 class="card-title">{{ title }}</h2>
-                        <p v-if="description" class="muted small">{{ description }}</p>
-                    </div>
-                </div>
-            </slot>
+        <header class="card-head">
+            <h2 :id="titleId" class="section-heading card-title">
+                <slot name="icon" />
+                {{ title }}
+            </h2>
             <div v-if="$slots.actions" class="card-actions row"><slot name="actions" /></div>
         </header>
         <div :class="{'card-body': pad}"><slot /></div>
@@ -33,36 +28,17 @@ withDefaults(defineProps<{title?: string; description?: string; pad?: boolean}>(
 .card-head {
     --card-heading-bg: color-mix(in srgb, var(--section-heading-bg) 67%, var(--section-body-bg));
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     flex-wrap: wrap;
     gap: 10px 16px;
     padding: 14px var(--card-inset);
     background: var(--card-heading-bg);
     border-bottom: 1px solid var(--section-divider);
-    --text-dim: #bbc6d7;
-    --text-muted: #c4cedb;
-}
-.card-heading {
-    flex: 1 1 200px;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-}
-.card-icon {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 32px;
-    height: 32px;
-    border-radius: var(--radius-sm);
-    background: var(--accent-soft);
-    color: var(--accent);
 }
 .card-actions {
     margin-inline-start: auto;
 }
-.card-head :deep(.card-title) {
+.card-title {
     font-size: 17px;
 }
 .card-body {

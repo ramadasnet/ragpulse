@@ -65,6 +65,6 @@ export default defineEventHandler(async (event) => {
         ok: true,
         questionId,
         message: message ? publicChatMessage(message, project, undefined, session.visitorLanguage, autoTranslateEnabled) : undefined,
-        session: publicChatSession(session)
+        session: publicChatSession(session, project)
     }
 })

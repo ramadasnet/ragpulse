@@ -24,6 +24,7 @@ interface PublicSession {
     userMessageCount: number
     limitReached: boolean
     humanHandling?: boolean
+    humanHandlerName?: string
     /** A malicious file was uploaded: no more uploads in this conversation */
     uploadsBlocked?: boolean
     /** The conversation ended: by the visitor, or `inactive` after a period without messages */
@@ -111,6 +112,7 @@ const remaining = computed(() => {
 })
 // A team member is replying: the assistant (and its message limit) is paused
 const humanHandling = computed(() => !!session.value?.humanHandling)
+const headerName = computed(() => (humanHandling.value && session.value?.humanHandlerName) || botName.value)
 const showLimit = computed(() => !!limit.value && !humanHandling.value)
 // Ended or closed for inactivity on the server: read-only, the visitor can only start a new conversation
 const ended = computed(() => !!session.value?.endedAt)
@@ -581,7 +583,11 @@ async function send(content: string) {
         await readSse(res.body, (name, data) => {
             if (name === "meta") {
                 user._id = data.userMessageId
-                if (session.value) session.value.userMessageCount++
+                if (session.value) {
+                    session.value.userMessageCount++
+                    session.value.humanHandling = data.humanHandling
+                    session.value.humanHandlerName = data.humanHandlerName
+                }
             } else if (name === "delta") {
                 showBot()
                 bot.content += data.text
@@ -595,13 +601,15 @@ async function send(content: string) {
             } else if (name === "human") {
                 handedOff = true
                 removeMessage(botId)
-                if (session.value) session.value.humanHandling = true
             } else if (name === "limit") {
                 removeMessage(userId)
                 removeMessage(botId)
                 if (session.value) session.value.limitReached = true
                 limit.value = {message: data.message, hasSupport: !!data.hasSupport, question: content}
-                if (session.value) session.value.humanHandling = false
+                if (session.value) {
+                    session.value.humanHandling = false
+                    session.value.humanHandlerName = undefined
+                }
             } else if (name === "error") {
                 showBot()
                 bot.streaming = false
@@ -821,7 +829,7 @@ onBeforeUnmount(() => {
                 <template v-else>{{ botInitial }}</template>
             </div>
             <div class="rp-id">
-                <p class="rp-name">{{ botName }}</p>
+                <p class="rp-name">{{ headerName }}</p>
                 <p class="rp-sub"><span class="rp-pulse" aria-hidden="true" />{{ humanHandling ? "human" : "agent" }}</p>
             </div>
             <button v-if="phase === 'chat' && !preview" class="rp-icon" type="button" title="New conversation" aria-label="New conversation" :disabled="streaming" @click="askNewConversation">

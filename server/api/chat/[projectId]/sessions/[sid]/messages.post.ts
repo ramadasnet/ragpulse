@@ -15,7 +15,7 @@ const activeSessions = new Set<string>()
 
 /**
  * Sends a visitor message and streams the answer as Server-Sent Events:
- * `meta` {userMessageId} · `delta` {text} · `done` {message} · `escalated` {questionId, message}
+ * `meta` {userMessageId, humanHandling, humanHandlerName} · `delta` {text} · `done` {message} · `escalated` {questionId, message}
  * · `limit` {message, hasSupport} · `human` (a team member handles the conversation, no assistant reply) · `error` {message}
  */
 export default defineEventHandler(async (event) => {
@@ -72,7 +72,8 @@ export default defineEventHandler(async (event) => {
         // While a human handles the conversation the message limit (assistant budget) does not apply.
         // Re-read the flag: a team reply may have claimed the session after it was loaded above.
         const current = await sessions.findOne({_id: session._id}, {projection: {humanHandledAt: 1, humanHandledBy: 1, visitorLanguage: 1, adminLanguage: 1, languageDetectAttempts: 1}})
-        const human = !!current?.humanHandledAt
+        const handler = publicChatHandler(current, project)
+        const human = handler.humanHandling
         session.visitorLanguage = current?.visitorLanguage
         session.adminLanguage = current?.adminLanguage
         session.languageDetectAttempts = current?.languageDetectAttempts
@@ -147,7 +148,7 @@ export default defineEventHandler(async (event) => {
                 tag: `session-${session._id}`
             })
         }
-        send("meta", {userMessageId: userMessage._id})
+        send("meta", {userMessageId: userMessage._id, ...handler})
         if (human) {
             send("human", {})
             return

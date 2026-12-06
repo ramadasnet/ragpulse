@@ -238,7 +238,7 @@ describe("public chat serialization", () => {
     test("does not expose autoTranslate toggle to visitors in publicChatConfig", () => {
         Object.assign(globalThis, {allowedHostPatterns: () => []})
         expect("autoTranslate" in publicChatConfig(project, {defaultRateLimit: DEFAULT_RATE_LIMIT})).toBe(false)
-        expect(publicChatSession(session).visitorLanguage).toBe("pt")
+        expect(publicChatSession(session, project).visitorLanguage).toBe("pt")
     })
 
     test("attaches saved reverse-translation to agent/assistant messages when autoTranslate is effective and visitorLanguage is set", () => {

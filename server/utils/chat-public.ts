@@ -212,7 +212,15 @@ export function publicUploadConfig(s: AppSettings) {
 
 export type PublicChatConfig = ReturnType<typeof publicChatConfig>
 
-export function publicChatSession(session: ChatSession) {
+/** The active handler's name is only public for admin takeovers when the project opts in. */
+export function publicChatHandler(session: Pick<ChatSession, "humanHandledAt" | "humanHandledBy"> | null, project: Pick<Project, "supportDisplayName">) {
+    const humanHandling = !!session?.humanHandledAt
+    const handler = session?.humanHandledBy
+    const humanHandlerName = humanHandling && project.supportDisplayName?.useAdminName && handler?.via === "admin" ? handler.name.trim() || undefined : undefined
+    return {humanHandling, humanHandlerName}
+}
+
+export function publicChatSession(session: ChatSession, project: Pick<Project, "supportDisplayName">) {
     return {
         _id: session._id,
         visitorName: session.visitorName,
@@ -220,7 +228,7 @@ export function publicChatSession(session: ChatSession) {
         userMessageCount: session.userMessageCount,
         limitReached: session.limitReached,
         /** A human from the team is replying: the assistant does not answer (header shows "human" instead of "agent") */
-        humanHandling: !!session.humanHandledAt,
+        ...publicChatHandler(session, project),
         /** A malicious file was uploaded: no more uploads */
         uploadsBlocked: !!session.flagged || undefined,
         /** The conversation ended (by the visitor, or `inactive` after a period without messages): it is read-only */

@@ -239,6 +239,7 @@ export interface ChatSession {
     visitorSeenAt?: Date
     visitorAway?: true
     adminReplyEmailPendingAt?: Date
+    adminReplyEmailRetryAt?: Date
     lastAdminReplyEmailAt?: Date
     lastAdminReplyEmailMessageAt?: Date
     /** Uploaded files processed by the AI (see `AppSettings.uploadMaxFiles`) */

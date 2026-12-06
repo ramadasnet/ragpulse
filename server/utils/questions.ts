@@ -282,6 +282,7 @@ export async function releaseHumanHandling(sessionId: string): Promise<void> {
 const VISITOR_PRESENT_MS = 40_000
 /** Presence writes are skipped when the last one is more recent than this. */
 const PRESENCE_WRITE_MS = 10_000
+const ADMIN_REPLY_EMAIL_RETRY_MS = 5 * 60_000
 
 /** Whether the visitor has the chat open right now: it reported being visible within `VISITOR_PRESENT_MS` and the conversation has not ended. */
 export function visitorInChat(session: Pick<ChatSession, "visitorSeenAt" | "visitorAway" | "endedAt">, now = Date.now()): boolean {
@@ -527,7 +528,10 @@ export async function sendDueAdminReplyEmails(limit = 50, now = new Date()): Pro
     const readyAt = new Date(now.getTime() - Math.max(VISITOR_PRESENT_MS, settings.answerEmailDelayMinutes * 60_000))
     const lastAllowed = new Date(Math.max(0, now.getTime() - settings.adminReplyEmailCooldownHours * 3_600_000))
     const due = await sessions
-        .find({adminReplyEmailPendingAt: {$lte: readyAt}, $or: [{lastAdminReplyEmailAt: {$exists: false}}, {lastAdminReplyEmailAt: {$lte: lastAllowed}}]})
+        .find({
+            adminReplyEmailPendingAt: {$lte: readyAt},
+            $and: [{$or: [{lastAdminReplyEmailAt: {$exists: false}}, {lastAdminReplyEmailAt: {$lte: lastAllowed}}]}, {$or: [{adminReplyEmailRetryAt: {$exists: false}}, {adminReplyEmailRetryAt: {$lte: now}}]}]
+        })
         .sort({adminReplyEmailPendingAt: 1})
         .limit(limit)
         .toArray()
@@ -536,7 +540,7 @@ export async function sendDueAdminReplyEmails(limit = 50, now = new Date()): Pro
         const pending = session.adminReplyEmailPendingAt!
         const batch = {_id: session._id, adminReplyEmailPendingAt: pending}
         const since = new Date(Math.max(session.visitorSeenAt?.getTime() ?? 0, session.lastAdminReplyEmailMessageAt?.getTime() ?? 0))
-        const clear = () => sessions.updateOne(batch, {$unset: {adminReplyEmailPendingAt: ""}})
+        const clear = () => sessions.updateOne(batch, {$unset: {adminReplyEmailPendingAt: "", adminReplyEmailRetryAt: ""}})
         if (!session.visitorEmail || since >= pending) {
             await clear()
             continue
@@ -561,6 +565,7 @@ export async function sendDueAdminReplyEmails(limit = 50, now = new Date()): Pro
             await clear()
             result.sent++
         } else {
+            await sessions.updateOne(batch, {$set: {adminReplyEmailRetryAt: new Date(now.getTime() + ADMIN_REPLY_EMAIL_RETRY_MS)}})
             result.failed++
         }
     }

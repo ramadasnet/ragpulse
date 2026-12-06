@@ -69,16 +69,23 @@ function safeEqualHex(a: string, b: string): boolean {
     return ba.length === bb.length && ba.length > 0 && timingSafeEqual(ba, bb)
 }
 
-/** A separate bearer token for an emailed link, bound to the session's current email address. */
-function chatResumeProof(session: Pick<ChatSession, "_id" | "tokenHash" | "visitorEmail">): string {
-    return createHmac("sha256", session.tokenHash).update(`ragpulse-chat-resume:${session._id}:${session.visitorEmail?.toLowerCase()}`).digest("hex")
+/**
+ * A separate bearer token for an emailed link, bound to the session's current email address. Keyed with the
+ * server secret (`RAG_appSecret`, the same on the admin and chat apps) so database contents alone can't mint one;
+ * null (no resume links) when the secret is not set.
+ */
+function chatResumeProof(session: Pick<ChatSession, "_id" | "tokenHash" | "visitorEmail">): string | null {
+    const secret = process.env.NUXT_APP_SECRET
+    if (!secret || !session.tokenHash || !session.visitorEmail) return null
+    return createHmac("sha256", secret).update(`ragpulse-chat-resume:${session._id}:${session.tokenHash}:${session.visitorEmail.toLowerCase()}`).digest("hex")
 }
 
 /** Links to a hosted widget or to the standalone chat; the credential stays out of HTTP URLs. */
 export function chatEmailUrl(project: Pick<Project, "_id" | "chatUrl">, session: Pick<ChatSession, "_id" | "tokenHash" | "visitorEmail"> | null, recipient: string): string {
     const base = project.chatUrl || publicUrl("chat", `/chat/${project._id}`)
-    if (!session?.tokenHash || session.visitorEmail?.toLowerCase() !== recipient.toLowerCase()) return base
-    return `${base}${base.includes("#") ? (base.endsWith("#") ? "" : "&") : "#"}ragpulse=${project._id}.${session._id}.${chatResumeProof(session)}`
+    const proof = session && session.visitorEmail?.toLowerCase() === recipient.toLowerCase() ? chatResumeProof(session) : null
+    if (!proof) return base
+    return `${base}${base.includes("#") ? (base.endsWith("#") ? "" : "&") : "#"}ragpulse=${project._id}.${session!._id}.${proof}`
 }
 
 /** Loads the chat session from the `sid` router param and verifies the `x-session-token` header. Ended sessions are rejected unless `allowEnded`. */
@@ -89,7 +96,8 @@ export async function requireChatSession(event: H3Event, project: Project, opts:
     const {sessions} = await useCollections()
     const session = await sessions.findOne({_id: sid, projectId: project._id})
     const resume = /^resume_([a-f0-9]{64})$/.exec(token)
-    const valid = session && (resume ? !!session.visitorEmail && safeEqualHex(resume[1]!, chatResumeProof(session)) : safeEqualHex(sha256(token), session.tokenHash))
+    const proof = session && resume ? chatResumeProof(session) : null
+    const valid = session && (resume ? !!proof && safeEqualHex(resume[1]!, proof) : safeEqualHex(sha256(token), session.tokenHash))
     if (!valid || !session) {
         throw createError({statusCode: 401, statusMessage: "Invalid session"})
     }

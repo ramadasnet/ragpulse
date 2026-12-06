@@ -29,6 +29,7 @@ const names = [
     "getRequestHeader"
 ] as const
 const original = new Map(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
+const originalAppSecret = process.env.NUXT_APP_SECRET
 // Push notifications of escalations are fire-and-forget and never throw
 Object.assign(globalThis, {notifyProject: async () => {}})
 
@@ -38,6 +39,8 @@ afterEach(() => {
         if (descriptor) Object.defineProperty(globalThis, name, descriptor)
         else delete (globalThis as any)[name]
     }
+    if (originalAppSecret === undefined) delete process.env.NUXT_APP_SECRET
+    else process.env.NUXT_APP_SECRET = originalAppSecret
 })
 
 test("escalation returns before SMTP completes and records successful delivery afterward", async () => {
@@ -256,6 +259,7 @@ test("offline admin replies are collected once and deferred until the cooldown e
     const before = (ms: number) => new Date(now.getTime() - ms)
     const chat = {...session, projectId: "project", visitorEmail: "visitor@example.test", tokenHash: "session-token-hash", visitorSeenAt: before(100_000), visitorAway: true, adminReplyEmailPendingAt: before(50_000)} as ChatSession
     const sent: MailOptions[] = []
+    process.env.NUXT_APP_SECRET = "test-app-secret"
     const items = [
         {createdAt: before(110_000), content: "already seen"},
         {createdAt: before(90_000), content: "<first>"},
@@ -322,6 +326,7 @@ test("offline admin replies are collected once and deferred until the cooldown e
 test("a reply link authenticates only against the conversation and email address it was issued for", async () => {
     const chat = {...session, visitorEmail: "visitor@example.test", tokenHash: "session-token-hash"} as ChatSession
     const base = "https://chat.example.test/chat/project"
+    let url = ""
     Object.assign(globalThis, {
         publicUrl: () => base,
         getRouterParam: () => chat._id,
@@ -330,10 +335,20 @@ test("a reply link authenticates only against the conversation and email address
         getAppSettings: async () => ({chatAutoCloseDays: 0}),
         createError: ({statusMessage}: {statusMessage: string}) => new Error(statusMessage)
     })
-    const url = chatEmailUrl(project, chat, chat.visitorEmail!)
+    process.env.NUXT_APP_SECRET = "test-app-secret"
+    url = chatEmailUrl(project, chat, chat.visitorEmail!)
     expect(url).toStartWith(`${base}#ragpulse=project.session.`)
     expect(chatEmailUrl(project, chat, "other@example.test")).toBe(base)
     expect(await requireChatSession({} as any, project)).toBe(chat)
+
+    // The proof is keyed with the server secret: database contents alone can't mint a valid link
+    process.env.NUXT_APP_SECRET = "another-secret"
+    await expect(requireChatSession({} as any, project)).rejects.toThrow("Invalid session")
+    delete process.env.NUXT_APP_SECRET
+    expect(chatEmailUrl(project, chat, chat.visitorEmail!)).toBe(base)
+    await expect(requireChatSession({} as any, project)).rejects.toThrow("Invalid session")
+
+    process.env.NUXT_APP_SECRET = "test-app-secret"
     chat.visitorEmail = "other@example.test"
     await expect(requireChatSession({} as any, project)).rejects.toThrow("Invalid session")
 })

@@ -279,7 +279,10 @@ function readStored(): Stored | null {
         return null
     }
 }
+let transientResume = false
+
 function writeStored(value: Stored | null) {
+    if (transientResume) return
     memoryStore = value ? JSON.stringify(value) : null
     try {
         if (value) localStorage.setItem(storageKey, memoryStore!)
@@ -358,9 +361,11 @@ async function loadSession(silent = false, resume?: Stored): Promise<void> {
         // Ignore a response for a conversation that was reset while the request was pending
         if (version !== conversationVersion) return
         if (resume) {
-            if (stored.value?.sessionId !== resume.sessionId) resetConversation()
-            stored.value = resume
-            writeStored(resume)
+            const saved = readStored()
+            transientResume = !!saved && saved.sessionId !== resume.sessionId
+            if (stored.value?.sessionId !== resume.sessionId) resetConversation({preserveSaved: true})
+            stored.value = saved?.sessionId === resume.sessionId ? saved : resume
+            writeStored(stored.value)
         } else if (stored.value?.token !== st.token) return
         applyServer(res.messages, res.session)
         phase.value = "chat"
@@ -443,10 +448,10 @@ async function showEndedSession(st: Stored): Promise<boolean> {
     }
 }
 
-function resetConversation() {
+function resetConversation(opts: {preserveSaved?: boolean} = {}) {
     conversationVersion++
     const prev = stored.value
-    writeStored(null)
+    if (!opts.preserveSaved) writeStored(null)
     stored.value = prev ? {...prev, sessionId: "", token: ""} : null
     session.value = null
     messages.value = []

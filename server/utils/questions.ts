@@ -538,9 +538,9 @@ export async function sendDueAdminReplyEmails(limit = 50, now = new Date()): Pro
     const result = {sent: 0, failed: 0}
     for (const session of due) {
         const pending = session.adminReplyEmailPendingAt!
-        const batch = {_id: session._id, adminReplyEmailPendingAt: pending}
-        const since = new Date(Math.max(session.visitorSeenAt?.getTime() ?? 0, session.lastAdminReplyEmailMessageAt?.getTime() ?? 0))
-        const clear = () => sessions.updateOne(batch, {$unset: {adminReplyEmailPendingAt: "", adminReplyEmailRetryAt: ""}})
+        const batch = {_id: session._id, adminReplyEmailPendingAt: pending, adminReplyEmailPendingId: session.adminReplyEmailPendingId ?? {$exists: false}}
+        const since = session.visitorSeenAt ?? new Date(0)
+        const clear = () => sessions.updateOne(batch, {$unset: {adminReplyEmailPendingAt: "", adminReplyEmailPendingId: "", adminReplyEmailRetryAt: ""}})
         if (!session.visitorEmail || since >= pending) {
             await clear()
             continue
@@ -549,7 +549,7 @@ export async function sendDueAdminReplyEmails(limit = 50, now = new Date()): Pro
         const [project, replies] = await Promise.all([
             projects.findOne({_id: session.projectId}),
             messages
-                .find({sessionId: session._id, role: "agent", "author.via": "admin", questionId: {$exists: false}, createdAt: {$gt: since, $lte: pending}})
+                .find({sessionId: session._id, role: "agent", "author.via": "admin", questionId: {$exists: false}, adminReplyEmailedAt: {$exists: false}, createdAt: {$gt: since, $lte: pending}})
                 .sort({createdAt: 1})
                 .toArray()
         ])
@@ -561,7 +561,9 @@ export async function sendDueAdminReplyEmails(limit = 50, now = new Date()): Pro
         if (!latest || latest.visitorEmail !== session.visitorEmail || (latest.visitorSeenAt && latest.visitorSeenAt > since) || visitorInChat(latest)) continue
         const answer = replies.map((reply) => reply.content).join("\n\n")
         if (await sendAnswerEmail({...session, answer, answeredBy: replies.at(-1)?.author}, project, session, !!(latest.finishedAt || latest.endedAt))) {
-            await sessions.updateOne({_id: session._id}, {$set: {lastAdminReplyEmailAt: new Date(), lastAdminReplyEmailMessageAt: pending}})
+            const sentAt = new Date()
+            await sessions.updateOne({_id: session._id}, {$set: {lastAdminReplyEmailAt: sentAt}})
+            await messages.updateMany({_id: {$in: replies.map((reply) => reply._id)}}, {$set: {adminReplyEmailedAt: sentAt}})
             await clear()
             result.sent++
         } else {
@@ -772,7 +774,7 @@ async function chatAnswerTranscript(question: Question, includeAuthor = false) {
     const createdAt = {$gte: since, ...(last && !last.own ? {$lt: new Date(last.at)} : {})}
     const list = (
         await messages
-            .find({sessionId: question.sessionId, createdAt}, {projection: {_id: 0, createdAt: 1, role: 1, questionId: 1, content: 1, ...(includeAuthor ? {author: 1} : {})}})
+            .find({sessionId: question.sessionId, createdAt}, {projection: {_id: 0, createdAt: 1, role: 1, questionId: 1, content: 1, ...(includeAuthor ? {author: 1, adminReplyEmailedAt: 1} : {})}})
             .sort({createdAt: -1})
             .limit(200)
             .toArray()
@@ -789,9 +791,9 @@ async function answerCoveredByAdminReplies(question: Question): Promise<boolean>
     const {replies} = await chatAnswerTranscript(question, true)
     if (!replies.length) return false
     const {sessions} = await useCollections()
-    const session = await sessions.findOne({_id: question.sessionId}, {projection: {visitorEmail: 1, adminReplyEmailPendingAt: 1, lastAdminReplyEmailMessageAt: 1, visitorSeenAt: 1}})
+    const session = await sessions.findOne({_id: question.sessionId}, {projection: {visitorEmail: 1, adminReplyEmailPendingAt: 1, visitorSeenAt: 1}})
     if (!session?.visitorEmail || session.visitorEmail.toLowerCase() !== question.visitorEmail?.toLowerCase()) return false
-    return replies.every((reply) => reply.author?.via === "admin" && [session.adminReplyEmailPendingAt, session.lastAdminReplyEmailMessageAt, session.visitorSeenAt].some((at) => !!at && at >= reply.createdAt))
+    return replies.every((reply) => reply.author?.via === "admin" && (!!reply.adminReplyEmailedAt || [session.adminReplyEmailPendingAt, session.visitorSeenAt].some((at) => !!at && at >= reply.createdAt)))
 }
 
 /** Drafts an answer from the support agent's replies, using AI to summarize multiple replies when available. */

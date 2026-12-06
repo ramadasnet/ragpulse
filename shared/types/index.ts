@@ -239,9 +239,9 @@ export interface ChatSession {
     visitorSeenAt?: Date
     visitorAway?: true
     adminReplyEmailPendingAt?: Date
+    adminReplyEmailPendingId?: string
     adminReplyEmailRetryAt?: Date
     lastAdminReplyEmailAt?: Date
-    lastAdminReplyEmailMessageAt?: Date
     /** Uploaded files processed by the AI (see `AppSettings.uploadMaxFiles`) */
     uploadCount?: number
     /** Set when the visitor uploaded a malicious file: the file was rejected and the session can't upload anymore */
@@ -319,6 +319,7 @@ export interface ChatMessage {
     sessionId: string
     role: MessageRole
     content: string
+    adminReplyEmailedAt?: Date
     /** AI translations of `content`, keyed by language code (e.g. `en`, `es`, `pt`) */
     translations?: Record<string, string>
     sources?: MessageSourceRef[]

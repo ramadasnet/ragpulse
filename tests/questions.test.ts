@@ -272,7 +272,8 @@ test("offline admin replies are collected once and deferred until the cooldown e
         tokenHash: "session-token-hash",
         visitorSeenAt: before(100_000),
         visitorAway: true,
-        adminReplyEmailPendingAt: before(50_000)
+        adminReplyEmailPendingAt: before(50_000),
+        adminReplyEmailPendingId: "second"
     } as ChatSession
     const sent: MailOptions[] = []
     process.env.NUXT_APP_SECRET = "test-app-secret"
@@ -298,10 +299,11 @@ test("offline admin replies are collected once and deferred until the cooldown e
                     })
                 }),
                 findOne: async () => chat,
-                updateOne: async (_: unknown, update: any) => {
+                updateOne: async (filter: any, update: any) => {
                     Object.assign(chat, update.$set)
-                    if (update.$unset) {
+                    if (update.$unset && (filter.adminReplyEmailPendingId === chat.adminReplyEmailPendingId || (filter.adminReplyEmailPendingId.$exists === false && !chat.adminReplyEmailPendingId))) {
                         delete chat.adminReplyEmailPendingAt
+                        delete chat.adminReplyEmailPendingId
                         delete chat.adminReplyEmailRetryAt
                     }
                 }
@@ -309,14 +311,21 @@ test("offline admin replies are collected once and deferred until the cooldown e
             projects: {findOne: async () => ({...project, chatUrl: "https://site.example.test/support?locale=en#help"})},
             messages: {
                 find: (filter: any) => ({
-                    sort: () => ({toArray: async () => items.filter((m) => m.createdAt > filter.createdAt.$gt && m.createdAt <= filter.createdAt.$lte)})
-                })
+                    sort: () => ({toArray: async () => items.filter((m) => !m.adminReplyEmailedAt && m.createdAt > filter.createdAt.$gt && m.createdAt <= filter.createdAt.$lte)})
+                }),
+                updateMany: async (filter: any, update: any) => {
+                    for (const message of items) if (filter._id.$in.includes(message._id)) Object.assign(message, update.$set)
+                }
             }
         }),
         getAppSettings: async () => ({answerEmailDelayMinutes: 0, adminReplyEmailCooldownHours: 6}),
         escapeHtml,
         sendMail: async (mail: MailOptions) => {
             if (!chat.adminReplyEmailRetryAt && !sent.length) return false
+            if (!sent.length) {
+                items.push({_id: "late", createdAt: before(70_000), content: "late insert"} as ChatMessage)
+                chat.adminReplyEmailPendingId = "late"
+            }
             sent.push(mail)
             return true
         }
@@ -327,6 +336,7 @@ test("offline admin replies are collected once and deferred until the cooldown e
     expect(await sendDueAdminReplyEmails(50, new Date(now.getTime() + 6 * 60_000))).toEqual({sent: 1, failed: 0})
     expect(sent[0]!.text).toContain("<first>\n\nsecond")
     expect(sent[0]!.text).not.toContain("already seen")
+    expect(chat.adminReplyEmailPendingId).toBe("late")
     expect(sent[0]!.html).toContain("&lt;first&gt;")
     expect(sent[0]!.text).toMatch(/https:\/\/site\.example\.test\/support\?locale=en#help&ragpulse=project\.session\.[a-f0-9]{64}/)
     const nextReplyAt = new Date(now.getTime() + 60_000)
@@ -335,6 +345,7 @@ test("offline admin replies are collected once and deferred until the cooldown e
     expect(await sendDueAdminReplyEmails(50, new Date(now.getTime() + 120_000))).toEqual({sent: 0, failed: 0})
     expect(await sendDueAdminReplyEmails(50, new Date(now.getTime() + 7 * 3_600_000))).toEqual({sent: 1, failed: 0})
     expect(sent[1]!.text).toContain("next batch")
+    expect(sent[1]!.text).toContain("late insert")
     expect(sent[1]!.text).not.toContain("second")
     const seenReplyAt = new Date(now.getTime() + 8 * 3_600_000)
     chat.adminReplyEmailPendingAt = seenReplyAt

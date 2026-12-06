@@ -140,7 +140,8 @@ export async function commitSessionMessage(message: ChatMessage): Promise<void> 
         {_id: message.sessionId, endedAt: {$exists: false}},
         {
             $inc: {messageCount: 1},
-            $max: {lastMessageAt: message.createdAt, ...(adminReply ? {adminReplyEmailPendingAt: message.createdAt} : {})},
+            $max: {lastMessageAt: message.createdAt, ...(adminReply ? {adminReplyEmailPendingAt: new Date()} : {})},
+            ...(adminReply ? {$set: {adminReplyEmailPendingId: message._id}} : {}),
             $unset: {finishedAt: "", finishedBy: ""}
         }
     )

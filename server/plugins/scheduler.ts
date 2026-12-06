@@ -98,13 +98,21 @@ export default defineNitroPlugin((nitroApp) => {
         sendingEmails = true
         try {
             await withLock(async () => {
-                const res = await sendDueAnswerEmails()
-                if (res.sent || res.skipped || res.failed) logger.info("Scheduler.emails", `Answer emails: ${res.sent} sent, ${res.skipped} skipped (seen in the chat), ${res.failed} failed`)
-                const replies = await sendDueAdminReplyEmails()
-                if (replies.sent || replies.failed) logger.info("Scheduler.emails", `Chat reply emails: ${replies.sent} sent, ${replies.failed} failed`)
+                try {
+                    const res = await sendDueAnswerEmails()
+                    if (res.sent || res.skipped || res.failed) logger.info("Scheduler.emails", `Answer emails: ${res.sent} sent, ${res.skipped} skipped (seen in the chat), ${res.failed} failed`)
+                } catch (err) {
+                    logger.error("Scheduler.emails", "Answer emails failed", err)
+                }
+                try {
+                    const replies = await sendDueAdminReplyEmails()
+                    if (replies.sent || replies.failed) logger.info("Scheduler.emails", `Chat reply emails: ${replies.sent} sent, ${replies.failed} failed`)
+                } catch (err) {
+                    logger.error("Scheduler.emails", "Chat reply emails failed", err)
+                }
             }, EMAIL_LOCK_NAME)
         } catch (err: any) {
-            logger.error("Scheduler.emails", "Answer emails failed", err)
+            logger.error("Scheduler.emails", "Email scheduler lock failed", err)
         } finally {
             sendingEmails = false
         }

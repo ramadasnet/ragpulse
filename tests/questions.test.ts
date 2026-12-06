@@ -309,6 +309,14 @@ test("offline admin replies are collected once and deferred until the cooldown e
     chat.visitorSeenAt = seenReplyAt
     expect(await sendDueAdminReplyEmails(50, new Date(now.getTime() + 9 * 3_600_000))).toEqual({sent: 0, failed: 0})
     expect(sent).toHaveLength(2)
+    const finishedReplyAt = new Date(now.getTime() + 10 * 3_600_000)
+    chat.adminReplyEmailPendingAt = finishedReplyAt
+    chat.finishedAt = finishedReplyAt
+    items.push({createdAt: finishedReplyAt, content: "final reply"} as ChatMessage)
+    expect(await sendDueAdminReplyEmails(50, new Date(now.getTime() + 14 * 3_600_000))).toEqual({sent: 1, failed: 0})
+    expect(sent[2]!.text).toContain("final reply")
+    expect(sent[2]!.text).not.toContain("https://site.example.test/support")
+    expect(sent[2]!.html).not.toContain("https://site.example.test/support")
 })
 
 test("a reply link authenticates only against the conversation and email address it was issued for", async () => {

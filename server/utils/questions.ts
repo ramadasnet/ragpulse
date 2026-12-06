@@ -559,10 +559,10 @@ export async function sendDueAdminReplyEmails(limit = 50, now = new Date()): Pro
             await clear()
             continue
         }
-        const latest = await sessions.findOne(batch, {projection: {visitorEmail: 1, visitorSeenAt: 1, visitorAway: 1, endedAt: 1}})
+        const latest = await sessions.findOne(batch, {projection: {visitorEmail: 1, visitorSeenAt: 1, visitorAway: 1, finishedAt: 1, endedAt: 1}})
         if (!latest || latest.visitorEmail !== session.visitorEmail || (latest.visitorSeenAt && latest.visitorSeenAt > since) || visitorInChat(latest)) continue
         const answer = replies.map((reply) => reply.content).join("\n\n")
-        if (await sendAnswerEmail({...session, answer, answeredBy: replies.at(-1)?.author}, project, session)) {
+        if (await sendAnswerEmail({...session, answer, answeredBy: replies.at(-1)?.author}, project, session, !!(latest.finishedAt || latest.endedAt))) {
             await sessions.updateOne({_id: session._id}, {$set: {lastAdminReplyEmailAt: new Date(), lastAdminReplyEmailMessageAt: pending}})
             await clear()
             result.sent++

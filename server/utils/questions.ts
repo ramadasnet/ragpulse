@@ -429,7 +429,7 @@ export async function replyToQuestion(params: {
     const $unset: Record<string, ""> = {visitorEmailDueAt: ""}
     let email: AnswerEmailStatus = "none"
     const chatRepliesCovered =
-        (params.postToChat === false || params.answerFromChat) && session && question.visitorEmail && session.visitorEmail?.toLowerCase() === question.visitorEmail.toLowerCase()
+        params.answerFromChat && session && question.visitorEmail && session.visitorEmail?.toLowerCase() === question.visitorEmail.toLowerCase()
             ? await answerCoveredByAdminReplies(question, session).catch(() => false)
             : false
     if (params.notifyVisitor !== false && question.visitorEmail && !chatRepliesCovered) {

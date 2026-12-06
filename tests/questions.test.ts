@@ -236,7 +236,10 @@ describe("visitor answer emails", () => {
     })
 })
 
-test("setting an escalation answer from already queued replies does not email a second copy", async () => {
+test.each([
+    [true, "none"],
+    [false, "sent"]
+] as const)("escalation recap=%p reports %s", async (answerFromChat, email) => {
     const now = new Date()
     const question = {_id: "q1", projectId: project._id, sessionId: session._id, question: "Question?", visitorEmail: "visitor@example.test", status: "open", createdAt: new Date(now.getTime() - 1000)}
     const sends: MailOptions[] = []
@@ -248,10 +251,13 @@ test("setting an escalation answer from already queued replies does not email a 
             projects: {findOne: async () => project}
         }),
         sessionEnded: async () => false,
+        getAppSettings: async () => ({answerEmailDelayMinutes: 0}),
+        publicUrl: () => "https://chat.example.test/chat/project",
+        escapeHtml,
         sendMail: async (mail: MailOptions) => (sends.push(mail), true)
     })
-    expect((await replyToQuestion({questionId: question._id, answer: "Answered.", author: {name: "Sam", via: "admin"}, addToFaq: false, postToChat: false})).email).toBe("none")
-    expect(sends).toHaveLength(0)
+    expect((await replyToQuestion({questionId: question._id, answer: answerFromChat ? "Answered." : "Corrected answer.", author: {name: "Sam", via: "admin"}, addToFaq: false, postToChat: false, answerFromChat})).email).toBe(email)
+    expect(sends).toHaveLength(email === "sent" ? 1 : 0)
 })
 
 test("offline admin replies are collected once and deferred until the cooldown expires", async () => {

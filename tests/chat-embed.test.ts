@@ -1,5 +1,52 @@
 import {expect, test} from "bun:test"
 import {runInNewContext} from "node:vm"
+import {createError} from "h3"
+import {getChatProject, publicChatConfig, publicUploadConfig, requireChatProject} from "../server/utils/chat-public"
+import {allowedHostPatterns, frameAncestors} from "../server/utils/domains"
+
+test("a disabled chat keeps its iframe allowlist and config but rejects session requests", async () => {
+    const globals = globalThis as typeof globalThis & Record<string, unknown>
+    const id = "disabled-embed-fixture"
+    const project = {_id: id, title: "Demo", enabled: false, allowedDomains: ["https://allowed.example"]}
+    const headers = new Headers({"X-Frame-Options": "DENY"})
+    const stubs = {
+        defineEventHandler: (handler: unknown) => handler,
+        getRequestPath: () => `/chat/${id}`,
+        getRouterParam: () => id,
+        useCollections: async () => ({projects: {findOne: async ({_id}: {_id: string}) => (_id === id ? project : null)}}),
+        useRuntimeConfig: () => ({public: {adminUrl: "https://admin.example"}}),
+        urlOrigin: (url: string) => new URL(url).origin,
+        getAppSettings: async () => ({defaultRateLimit: 10}),
+        setResponseHeaders: (_event: unknown, values: Record<string, string>) => {
+            for (const [key, value] of Object.entries(values)) headers.set(key, value)
+        },
+        removeResponseHeader: (_event: unknown, name: string) => headers.delete(name),
+        getChatProject,
+        createError,
+        requireChatProject,
+        publicChatConfig,
+        publicUploadConfig,
+        frameAncestors,
+        allowedHostPatterns
+    }
+    const originals = Object.keys(stubs).map((name) => [name, Object.getOwnPropertyDescriptor(globals, name)] as const)
+    try {
+        Object.assign(globals, stubs)
+        const {default: chatSecurity} = await import("../server/middleware/chat-security")
+        const {default: config} = await import("../server/api/chat/[projectId]/config.get")
+        const event = {} as Parameters<typeof chatSecurity>[0]
+        await chatSecurity(event)
+        expect(headers.get("x-frame-options")).toBeNull()
+        expect(headers.get("content-security-policy")).toBe("frame-ancestors 'self' https://admin.example https://allowed.example")
+        expect(await config(event)).toMatchObject({enabled: false, allowedHosts: ["allowed.example"]})
+        await expect(requireChatProject(event)).rejects.toMatchObject({statusCode: 404})
+    } finally {
+        for (const [name, descriptor] of originals) {
+            if (descriptor) Object.defineProperty(globals, name, descriptor)
+            else delete globals[name]
+        }
+    }
+})
 
 test.each([false, true])("the open embed tracks viewport bounds and clears them while zoomed (email link=%p)", async (fromEmail) => {
     const globals = globalThis as typeof globalThis & Record<string, unknown>

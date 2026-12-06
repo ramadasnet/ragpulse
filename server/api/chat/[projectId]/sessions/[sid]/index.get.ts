@@ -22,5 +22,5 @@ export default defineEventHandler(async (event) => {
     ])
     const discardedSet = discarded ? new Set(discarded.map((u) => u._id)) : undefined
     setResponseHeader(event, "Cache-Control", "no-store")
-    return {session: publicChatSession(session), messages: list.map((m) => publicChatMessage(m, project, discardedSet, session.visitorLanguage, autoTranslateEnabled)), ...(token ? {token} : {})}
+    return {session: publicChatSession(session, project), messages: list.map((m) => publicChatMessage(m, project, discardedSet, session.visitorLanguage, autoTranslateEnabled)), ...(token ? {token} : {})}
 })

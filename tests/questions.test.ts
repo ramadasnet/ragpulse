@@ -430,7 +430,7 @@ test.each([
     expect(handledAt).toBeInstanceOf(Date)
     await claimHumanHandling(chat._id, {userId: "user2", name: "Second responder", via}, options)
     expect(chat.humanHandledAt).toBe(handledAt)
-    expect(chat.humanHandledBy).toEqual({userId: author.userId, name: author.name})
+    expect(chat.humanHandledBy).toEqual({userId: author.userId, name: author.name, via})
 })
 
 test("a second escalation while the first question is still open gets its own question in the same conversation", async () => {

@@ -5,7 +5,7 @@ mock.module("#shared/types", () => import("../shared/types/index.ts"))
 mock.module("#shared/utils/instructions", () => import("../shared/utils/instructions.ts"))
 mock.module("#shared/utils/webhook", () => import("../shared/utils/webhook.ts"))
 
-const {publicChatMessage} = await import("../server/utils/chat-public")
+const {publicChatHandler, publicChatMessage} = await import("../server/utils/chat-public")
 const {buildProjectUpdate, projectUpdateSchema} = await import("../server/utils/projects")
 
 const reply: ChatMessage = {
@@ -19,6 +19,16 @@ const reply: ChatMessage = {
 }
 
 describe("support display names", () => {
+    test("only exposes the active admin's name when enabled", () => {
+        const project = {supportDisplayName: {useAdminName: true, customName: ""}}
+        const humanHandledBy = {name: "  Sam  ", userId: "private-id", via: "admin" as const}
+        const handling = {humanHandledAt: new Date(), humanHandledBy}
+        expect(publicChatHandler(handling, project)).toEqual({humanHandling: true, humanHandlerName: "Sam"})
+        expect(publicChatHandler(handling, {})).toEqual({humanHandling: true, humanHandlerName: undefined})
+        expect(publicChatHandler({...handling, humanHandledBy: {...humanHandledBy, via: "mcp"}}, project)).toEqual({humanHandling: true, humanHandlerName: undefined})
+        expect(publicChatHandler({}, project)).toEqual({humanHandling: false, humanHandlerName: undefined})
+    })
+
     test("defaults to Support Team for existing projects and empty custom names", () => {
         expect(publicChatMessage(reply, {}).supportName).toBe("Support Team")
         expect(publicChatMessage(reply, {supportDisplayName: {useAdminName: false, customName: ""}}).supportName).toBe("Support Team")

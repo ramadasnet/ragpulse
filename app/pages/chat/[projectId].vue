@@ -8,6 +8,7 @@ definePageMeta({layout: "blank"})
 
 interface ChatConfig {
     projectId: string
+    enabled: boolean
     title: string
     website: string
     theme: ChatTheme
@@ -24,6 +25,7 @@ interface PublicSession {
     userMessageCount: number
     limitReached: boolean
     humanHandling?: boolean
+    humanHandlerName?: string
     /** A malicious file was uploaded: no more uploads in this conversation */
     uploadsBlocked?: boolean
     /** The conversation ended: by the visitor, or `inactive` after a period without messages */
@@ -80,7 +82,7 @@ useHead({
 })
 
 // ---------- State ----------
-const phase = ref<"loading" | "chat">("loading")
+const phase = ref<"loading" | "chat" | "offline">(!preview && config.value?.enabled === false ? "offline" : "loading")
 const session = ref<PublicSession | null>(null)
 const stored = ref<Stored | null>(null)
 const messages = ref<ChatUiMessage[]>([])
@@ -103,7 +105,11 @@ let viewportFrame: number | undefined
 let localId = 0
 let bannerTimer: ReturnType<typeof setTimeout> | undefined
 
-const welcome = computed<ChatUiMessage>(() => ({_id: "welcome", role: "assistant", content: theme.value.welcomeMessage || DEFAULT_THEME.welcomeMessage}))
+const welcome = computed<ChatUiMessage>(() => ({
+    _id: "welcome",
+    role: "assistant",
+    content: phase.value === "offline" ? "Support is offline." : theme.value.welcomeMessage || DEFAULT_THEME.welcomeMessage
+}))
 const remaining = computed(() => {
     const max = config.value?.rateLimit || 0
     if (!max || !session.value) return null
@@ -111,6 +117,7 @@ const remaining = computed(() => {
 })
 // A team member is replying: the assistant (and its message limit) is paused
 const humanHandling = computed(() => !!session.value?.humanHandling)
+const headerName = computed(() => (humanHandling.value && session.value?.humanHandlerName) || botName.value)
 const showLimit = computed(() => !!limit.value && !humanHandling.value)
 // Ended or closed for inactivity on the server: read-only, the visitor can only start a new conversation
 const ended = computed(() => !!session.value?.endedAt)
@@ -581,7 +588,11 @@ async function send(content: string) {
         await readSse(res.body, (name, data) => {
             if (name === "meta") {
                 user._id = data.userMessageId
-                if (session.value) session.value.userMessageCount++
+                if (session.value) {
+                    session.value.userMessageCount++
+                    session.value.humanHandling = data.humanHandling
+                    session.value.humanHandlerName = data.humanHandlerName
+                }
             } else if (name === "delta") {
                 showBot()
                 bot.content += data.text
@@ -595,13 +606,15 @@ async function send(content: string) {
             } else if (name === "human") {
                 handedOff = true
                 removeMessage(botId)
-                if (session.value) session.value.humanHandling = true
             } else if (name === "limit") {
                 removeMessage(userId)
                 removeMessage(botId)
                 if (session.value) session.value.limitReached = true
                 limit.value = {message: data.message, hasSupport: !!data.hasSupport, question: content}
-                if (session.value) session.value.humanHandling = false
+                if (session.value) {
+                    session.value.humanHandling = false
+                    session.value.humanHandlerName = undefined
+                }
             } else if (name === "error") {
                 showBot()
                 bot.streaming = false
@@ -699,7 +712,8 @@ function onEmbedMessage(e: MessageEvent) {
     if (parentParam && e.origin !== urlOrigin(parentParam)) return
     const wasOpen = panelOpen.value
     panelOpen.value = !!e.data.open
-    if (panelOpen.value && phase.value === "chat") loadSession(true)
+    if (panelOpen.value && phase.value === "offline") checkOfflineChat()
+    else if (panelOpen.value && phase.value === "chat") loadSession(true)
     else if (wasOpen && !panelOpen.value && phase.value === "chat") reportClosed()
 }
 
@@ -732,7 +746,48 @@ function scheduleViewportFit() {
 }
 
 function onVisible() {
-    if (document.visibilityState === "visible" && phase.value === "chat" && Date.now() - lastPoll > 3000) loadSession(true)
+    if (document.visibilityState !== "visible") return
+    if (phase.value === "offline" && panelOpen.value) checkOfflineChat()
+    else if (phase.value === "chat" && Date.now() - lastPoll > 3000) loadSession(true)
+}
+
+function reopenFromLink() {
+    const resume = $chatResume.value
+    if (!resume || resume.projectId !== projectId || streaming.value || phase.value === "offline") return false
+    $chatResume.value = undefined
+    const current = stored.value
+    if (current && current.sessionId === resume.sessionId && !current.token.startsWith("resume_")) loadSession()
+    else loadSession(false, {sessionId: resume.sessionId, token: resume.token})
+    return true
+}
+
+function startChat() {
+    phase.value = "loading"
+    stored.value = readStored()
+    if (reopenFromLink()) return
+    if (stored.value) loadSession()
+    else {
+        phase.value = "chat"
+        // Avoid popping the keyboard on mobile
+        if (window.matchMedia("(min-width: 640px)").matches) nextTick(() => composer.value?.focus())
+    }
+}
+
+let offlineCheck: AbortController | undefined
+/** Refreshes a loaded offline frame without discarding its saved conversation. */
+async function checkOfflineChat() {
+    if (offlineCheck) return
+    offlineCheck = new AbortController()
+    try {
+        const latest = await $fetch<ChatConfig>(`${api}/config`, {cache: "no-store", signal: offlineCheck.signal})
+        if (!latest.enabled || offlineCheck?.signal.aborted) return
+        config.value = latest
+        startChat()
+    } catch {
+        // Keep the offline view until a check succeeds.
+    } finally {
+        offlineCheck = undefined
+    }
 }
 
 let pollTimer: ReturnType<typeof setInterval> | undefined
@@ -771,33 +826,19 @@ onMounted(() => {
         return
     }
     if (embed) window.addEventListener("message", onEmbedMessage)
-    stored.value = readStored()
-    const reopenFromLink = () => {
-        const resume = $chatResume.value
-        if (!resume || resume.projectId !== projectId || streaming.value) return false
-        $chatResume.value = undefined
-        const current = stored.value
-        if (current && current.sessionId === resume.sessionId && !current.token.startsWith("resume_")) loadSession()
-        else loadSession(false, {sessionId: resume.sessionId, token: resume.token})
-        return true
-    }
     watch([$chatResume, streaming], reopenFromLink)
-    if (!reopenFromLink()) {
-        if (stored.value) loadSession()
-        else {
-            phase.value = "chat"
-            // Avoid popping the keyboard on mobile
-            if (window.matchMedia("(min-width: 640px)").matches) nextTick(() => composer.value?.focus())
-        }
-    }
+    if (phase.value !== "offline") startChat()
     pollTimer = setInterval(() => {
-        if (document.visibilityState === "visible" && phase.value === "chat") loadSession(true)
+        if (document.visibilityState !== "visible") return
+        if (phase.value === "offline" && panelOpen.value) checkOfflineChat()
+        else if (phase.value === "chat") loadSession(true)
     }, POLL_MS)
     window.addEventListener("focus", onVisible)
     document.addEventListener("visibilitychange", onVisible)
 })
 
 onBeforeUnmount(() => {
+    offlineCheck?.abort()
     clearInterval(pollTimer)
     clearTimeout(bannerTimer)
     window.removeEventListener("keydown", onKeydown)
@@ -821,8 +862,8 @@ onBeforeUnmount(() => {
                 <template v-else>{{ botInitial }}</template>
             </div>
             <div class="rp-id">
-                <p class="rp-name">{{ botName }}</p>
-                <p class="rp-sub"><span class="rp-pulse" aria-hidden="true" />{{ humanHandling ? "human" : "agent" }}</p>
+                <p class="rp-name">{{ headerName }}</p>
+                <p class="rp-sub"><span v-if="phase !== 'offline'" class="rp-pulse" aria-hidden="true" />{{ phase === "offline" ? "offline" : humanHandling ? "human" : "agent" }}</p>
             </div>
             <button v-if="phase === 'chat' && !preview" class="rp-icon" type="button" title="New conversation" aria-label="New conversation" :disabled="streaming" @click="askNewConversation">
                 <RotateCcw :size="17" />

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {MessageSquare, Moon, Palette, PanelLeft, PanelRight, RotateCcw, SlidersHorizontal, Sun} from "@lucide/vue"
+import {MessageSquare, Moon, Palette, PanelLeft, PanelRight, SlidersHorizontal, Sun} from "@lucide/vue"
 import type {ChatTheme, Project, ProjectPermission} from "#shared/types"
 
 type ProjectWithPerms = Project & {permissions: ProjectPermission[]}
@@ -120,10 +120,6 @@ async function save() {
                 <h1>Appearance</h1>
                 <p>Make the chat feel like part of your product. Changes preview live, visitors see them after saving.</p>
             </div>
-            <div class="row">
-                <UiButton variant="ghost" :disabled="!dirty || saving" @click="reset"><RotateCcw :size="15" /> Reset</UiButton>
-                <UiButton variant="primary" :loading="saving" :disabled="!dirty || !valid" @click="save">Save changes</UiButton>
-            </div>
         </header>
 
         <UiEmpty v-if="error" title="Could not load project" :description="errorMessage(error)" />
@@ -231,10 +227,43 @@ async function save() {
                 </div>
             </aside>
         </div>
+
+        <Transition name="bar">
+            <div v-if="dirty" class="savebar panel">
+                <span class="dot warn" />
+                <span class="grow small">Unsaved changes</span>
+                <UiButton variant="ghost" size="sm" :disabled="saving" @click="reset">Discard</UiButton>
+                <UiButton variant="primary" size="sm" :loading="saving" :disabled="!valid" @click="save">Save changes</UiButton>
+            </div>
+        </Transition>
     </div>
 </template>
 
 <style scoped>
+.savebar {
+    position: sticky;
+    bottom: 16px;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px 10px 16px;
+    background: rgb(19 22 28 / 0.92);
+    backdrop-filter: blur(10px);
+    box-shadow: var(--shadow-lg);
+    border-color: var(--border-strong);
+}
+.bar-enter-active,
+.bar-leave-active {
+    transition:
+        opacity 0.18s var(--ease),
+        transform 0.18s var(--ease);
+}
+.bar-enter-from,
+.bar-leave-to {
+    opacity: 0;
+    transform: translateY(10px);
+}
 .layout {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 400px;

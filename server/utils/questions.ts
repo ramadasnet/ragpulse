@@ -267,7 +267,7 @@ export async function claimHumanHandling(sessionId: string, author: ReplyAuthor,
     const {sessions} = await useCollections()
     await sessions.updateOne(
         {_id: sessionId, humanHandledAt: {$exists: false}, ...(options?.requireOpenQuestion ? {unansweredCount: {$gt: 0}} : {})},
-        {$set: {humanHandledAt: options?.at ?? new Date(), humanHandledBy: {userId: author.userId, name: author.name}}}
+        {$set: {humanHandledAt: options?.at ?? new Date(), humanHandledBy: {userId: author.userId, name: author.name, via: author.via}}}
     )
 }
 

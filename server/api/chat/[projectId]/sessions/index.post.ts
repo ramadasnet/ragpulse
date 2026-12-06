@@ -54,5 +54,5 @@ export default defineEventHandler(async (event) => {
     await sessions.insertOne(session)
     logger.info("Chat.session", `Session ${session._id}`, `Project ${project._id}`, `Started${origin ? ` from ${origin}` : ""}`)
     setResponseHeader(event, "Cache-Control", "no-store")
-    return {sessionId: session._id, token, session: publicChatSession(session)}
+    return {sessionId: session._id, token, session: publicChatSession(session, project)}
 })

@@ -83,7 +83,7 @@ export default defineEventHandler(async (event) => {
             processed = true
             if (human || reserved) return {status: "ok", upload: {uploadId: result.upload._id, name: result.upload.name, size: result.upload.size}}
             const [{messages}, {enabled: autoTranslateEnabled}] = await Promise.all([escalateUploadLimit(project, session, result.upload, settings.uploadMaxFiles), resolveAutoTranslate(project)])
-            return {status: "escalated", messages: messages.map((m) => publicChatMessage(m, project, undefined, session.visitorLanguage, autoTranslateEnabled)), session: publicChatSession(session)}
+            return {status: "escalated", messages: messages.map((m) => publicChatMessage(m, project, undefined, session.visitorLanguage, autoTranslateEnabled)), session: publicChatSession(session, project)}
         } catch (err: any) {
             logger.error("Chat.upload", `Upload failed for session ${session._id}`, err)
             return {status: "rejected", message: err?.statusCode === 409 ? "This conversation has ended" : "The file could not be checked right now, please try again later"}

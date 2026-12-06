@@ -232,7 +232,7 @@ export interface ChatSession {
     learnedFaqId?: string
     /** Set when a human replied to an escalated question from the admin panel: the assistant stays silent until no question is open */
     humanHandledAt?: Date
-    humanHandledBy?: {userId?: string; name: string}
+    humanHandledBy?: {userId?: string; name: string; via?: "admin" | "mcp"}
     /** The "team didn't take over, answer comes by email" notice was posted into this chat at this time, or a takeover ended: older open questions get no notice */
     emailFallbackAt?: Date
     /** Last time the visitor had the chat open and visible */

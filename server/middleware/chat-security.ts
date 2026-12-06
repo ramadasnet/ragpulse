@@ -6,8 +6,7 @@ export default defineEventHandler(async (event) => {
     const match = getRequestPath(event).split("?")[0]!.match(CHAT_PAGE_RE)
     if (!match) return
     const project = await getChatProject(match[1]!)
-    const preview = getQuery(event).preview === "1"
-    if (!project || (!project.enabled && !preview)) {
+    if (!project) {
         throw createError({statusCode: 404, statusMessage: "Chat not found"})
     }
     const adminOrigin = urlOrigin(useRuntimeConfig(event).public.adminUrl)

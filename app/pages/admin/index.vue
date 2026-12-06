@@ -64,7 +64,7 @@ const syncStatus = {
             />
             <UiEmpty v-else-if="!data.questions && !data.conversations && !data.syncs" :icon="Activity" title="No activity feeds available" description="You can only see activity you have permission to access." />
             <div v-else class="activity-grid">
-                <UiCard v-if="data.questions" title="Open questions" :pad="false">
+                <UiCard v-if="data.questions" class="questions" title="Open questions" :pad="false">
                     <template #icon><Inbox :size="18" /></template>
                     <p v-if="!data.questions.items.length" class="feed-empty muted small">No open questions. You're all caught up.</p>
                     <ul v-else class="divider-list activity-list">
@@ -83,7 +83,7 @@ const syncStatus = {
                     </ul>
                 </UiCard>
 
-                <UiCard v-if="data.conversations" title="Recent conversations" :pad="false">
+                <UiCard v-if="data.conversations" class="conversations" title="Recent conversations" :pad="false">
                     <template #icon><MessagesSquare :size="18" /></template>
                     <p v-if="!data.conversations.items.length" class="feed-empty muted small">No conversations yet.</p>
                     <ul v-else class="divider-list activity-list">
@@ -105,7 +105,7 @@ const syncStatus = {
                     </ul>
                 </UiCard>
 
-                <UiCard v-if="data.syncs" title="Recent syncs" :pad="false">
+                <UiCard v-if="data.syncs" class="syncs" title="Recent syncs" :pad="false">
                     <template #icon><RefreshCw :size="18" /></template>
                     <p v-if="!data.syncs.items.length" class="feed-empty muted small">No knowledge syncs yet.</p>
                     <ul v-else class="divider-list activity-list">

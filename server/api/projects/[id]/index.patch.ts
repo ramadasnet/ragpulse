@@ -3,6 +3,10 @@ import logger from "../../../utils/logger"
 export default defineEventHandler(async (event) => {
     const {user, project} = await requireProjectAccess(event, "settings:edit")
     const patch = await readZodBody(event, projectUpdateSchema)
+    if (user.role !== "admin" && patch.chatUrl !== undefined) {
+        if (patch.chatUrl !== (project.chatUrl || "")) throw createError({statusCode: 403, statusMessage: "Only administrators can change the Chat URL"})
+        delete patch.chatUrl
+    }
     const {$set, $unset} = buildProjectUpdate(project, patch)
     const {projects} = await useCollections()
     const updated = await projects.findOneAndUpdate({_id: project._id}, Object.keys($unset).length ? {$set, $unset} : {$set}, {returnDocument: "after"})

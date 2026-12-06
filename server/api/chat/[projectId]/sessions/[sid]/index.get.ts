@@ -4,7 +4,8 @@
 export default defineEventHandler(async (event) => {
     const project = await requireChatProject(event)
     enforceRateLimit(event, "chat-poll", 400, 600_000)
-    const session = await requireChatSession(event, project, {allowEnded: true})
+    const session = await requireChatSession(event, project, {allowEnded: true, allowResume: true})
+    const token = getRequestHeader(event, "x-session-token")?.startsWith("resume_") ? resumedChatToken(session) : undefined
     if (!session.endedAt) {
         const visible = getQuery(event).visible
         // `visible=0` clears the presence flag: the visitor closed the chat, so pending answers get emailed
@@ -21,5 +22,5 @@ export default defineEventHandler(async (event) => {
     ])
     const discardedSet = discarded ? new Set(discarded.map((u) => u._id)) : undefined
     setResponseHeader(event, "Cache-Control", "no-store")
-    return {session: publicChatSession(session), messages: list.map((m) => publicChatMessage(m, project, discardedSet, session.visitorLanguage, autoTranslateEnabled))}
+    return {session: publicChatSession(session), messages: list.map((m) => publicChatMessage(m, project, discardedSet, session.visitorLanguage, autoTranslateEnabled)), ...(token ? {token} : {})}
 })

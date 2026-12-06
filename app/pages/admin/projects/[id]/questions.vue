@@ -112,6 +112,7 @@ watch(
 const answer = ref("")
 /** Human replies posted in the chat after the question: the answer is drafted from them and posted as the final reply */
 const chatReplies = ref(0)
+const suggestedAnswer = ref("")
 const drafting = ref(false)
 const setMode = computed(() => chatReplies.value > 0 && selected.value?.status === "open")
 let draftRequest = 0
@@ -120,6 +121,7 @@ watch(
     [() => selected.value?._id, () => selected.value?.status],
     async () => {
         answer.value = ""
+        suggestedAnswer.value = ""
         chatReplies.value = 0
         const q = selected.value
         const id = ++draftRequest
@@ -130,6 +132,7 @@ watch(
             const res = await $fetch<{humanReplies: number; draft: string}>(`${base.value}/${q._id}/draft`)
             if (id !== draftRequest || !res.humanReplies) return
             chatReplies.value = res.humanReplies
+            suggestedAnswer.value = res.draft.trim()
             if (!answer.value.trim()) answer.value = res.draft
         } catch {
             // The answer can still be written by hand
@@ -170,7 +173,7 @@ async function sendReply() {
     const res = await run(() =>
         $fetch<{question: Question; message?: ChatMessage; faq?: Faq; email: AnswerEmailStatus}>(`${base.value}/${q._id}/reply`, {
             method: "POST",
-            body: {answer: text, postToChat: true}
+            body: {answer: text, postToChat: true, answerFromChat: text === suggestedAnswer.value}
         })
     )
     if (!res) return

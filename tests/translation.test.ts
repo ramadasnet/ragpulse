@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, mock, test} from "bun:test"
 import type {ChatMessage, ChatSession, Project} from "../shared/types"
-import {DEFAULT_RATE_LIMIT, MAX_RATE_LIMIT} from "../shared/types"
+import {ADMIN_REPLY_EMAIL_MAX_COOLDOWN_HOURS, DEFAULT_RATE_LIMIT, MAX_RATE_LIMIT} from "../shared/types"
 import {CHAT_LANGUAGE_CODES, CHAT_LANGUAGES, isValidLanguageCode, languageLabel, languageName} from "../shared/utils/languages"
 
 mock.module("#shared/types", () => import("../shared/types/index.ts"))
@@ -17,6 +17,52 @@ const {detectAndActivateSessionLanguage, detectLanguage, MAX_LANGUAGE_DETECT_ATT
 
 const globals = ["newId", "allowedHostPatterns", "hasAiProvider", "getAppSettings", "chatCompletion", "useCollections", "searchKnowledge", "streamChatCompletion"] as const
 const savedGlobals = new Map(globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
+
+test("validates the admin reply cooldown and optional project chat URL", () => {
+    expect(settingsPatchSchema.parse({adminReplyEmailCooldownHours: 6})).toEqual({adminReplyEmailCooldownHours: 6})
+    expect(settingsPatchSchema.safeParse({adminReplyEmailCooldownHours: 0}).success).toBe(false)
+    expect(settingsPatchSchema.safeParse({adminReplyEmailCooldownHours: ADMIN_REPLY_EMAIL_MAX_COOLDOWN_HOURS}).success).toBe(true)
+    expect(settingsPatchSchema.safeParse({adminReplyEmailCooldownHours: ADMIN_REPLY_EMAIL_MAX_COOLDOWN_HOURS + 1}).success).toBe(false)
+    expect(projectUpdateSchema.safeParse({chatUrl: "javascript:alert(1)"}).success).toBe(false)
+    const project = {_id: "chat"} as Project
+    const url = "https://example.test/support"
+    expect(buildProjectUpdate(project, projectUpdateSchema.parse({chatUrl: ` ${url} `})).$set.chatUrl).toBe(url)
+    expect(buildProjectUpdate(project, projectUpdateSchema.parse({chatUrl: ""})).$unset.chatUrl).toBe("")
+})
+
+test("only admins can change the email Chat URL", async () => {
+    const project = {_id: "project", chatUrl: "https://example.test/support"} as Project
+    let role = "assistant"
+    let patch = {chatUrl: "https://other.test/support"}
+    const overrides = {
+        defineEventHandler: (handler: unknown) => handler,
+        requireProjectAccess: async () => ({user: {role}, project}),
+        readZodBody: async () => patch,
+        projectUpdateSchema,
+        buildProjectUpdate,
+        createError: ({statusCode}: {statusCode: number}) => Object.assign(new Error(), {statusCode}),
+        invalidateChatProject: () => {},
+        projectPermissions: () => [],
+        useCollections: async () => ({projects: {findOneAndUpdate: async (_: unknown, update: {$set: Partial<Project>}) => ({...project, ...update.$set})}})
+    }
+    const original = Object.keys(overrides).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+    try {
+        Object.assign(globalThis, overrides)
+        const {default: updateProject} = await import("../server/api/projects/[id]/index.patch")
+        const update = () => updateProject({} as Parameters<typeof updateProject>[0])
+        await expect(update()).rejects.toMatchObject({statusCode: 403})
+        patch = {chatUrl: project.chatUrl!}
+        expect((await update()).chatUrl).toBe(project.chatUrl!)
+        role = "admin"
+        patch = {chatUrl: "https://other.test/support"}
+        expect((await update()).chatUrl).toBe(patch.chatUrl)
+    } finally {
+        for (const [name, descriptor] of original) {
+            if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+            else delete (globalThis as any)[name]
+        }
+    }
+})
 
 afterEach(() => {
     for (const name of globals) {

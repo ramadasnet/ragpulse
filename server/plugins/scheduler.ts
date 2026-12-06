@@ -27,6 +27,7 @@ export default defineNitroPlugin((nitroApp) => {
     const tickMs = Math.max(10, Number(config.sync.tickSeconds) || 60) * 1000
     const retentionDays = chatSessionRetentionDays(config.chat.sessionRetentionDays)
     let running = false
+    let sendingEmails = false
     let rerun = false
     let closed = false
     let kickTimer: ReturnType<typeof setTimeout> | null = null
@@ -93,12 +94,27 @@ export default defineNitroPlugin((nitroApp) => {
     }
 
     async function sendAnswerEmails() {
-        if (closed) return
+        if (closed || sendingEmails) return
+        sendingEmails = true
         try {
-            const res = await withLock(() => sendDueAnswerEmails(), EMAIL_LOCK_NAME)
-            if (res?.sent || res?.skipped || res?.failed) logger.info("Scheduler.emails", `Answer emails: ${res.sent} sent, ${res.skipped} skipped (seen in the chat), ${res.failed} failed`)
+            await withLock(async () => {
+                try {
+                    const res = await sendDueAnswerEmails()
+                    if (res.sent || res.skipped || res.failed) logger.info("Scheduler.emails", `Answer emails: ${res.sent} sent, ${res.skipped} skipped (seen in the chat), ${res.failed} failed`)
+                } catch (err) {
+                    logger.error("Scheduler.emails", "Answer emails failed", err)
+                }
+                try {
+                    const replies = await sendDueAdminReplyEmails()
+                    if (replies.sent || replies.failed) logger.info("Scheduler.emails", `Chat reply emails: ${replies.sent} sent, ${replies.failed} failed`)
+                } catch (err) {
+                    logger.error("Scheduler.emails", "Chat reply emails failed", err)
+                }
+            }, EMAIL_LOCK_NAME)
         } catch (err: any) {
-            logger.error("Scheduler.emails", "Answer emails failed", err)
+            logger.error("Scheduler.emails", "Email scheduler lock failed", err)
+        } finally {
+            sendingEmails = false
         }
     }
 

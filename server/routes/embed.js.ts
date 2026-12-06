@@ -9,6 +9,9 @@ const SCRIPT = /* js */ `(function () {
   var base;
   try { base = new URL(s.src).origin; } catch (e) { return; }
   if (!pid) return;
+  var resume = /(?:^#|&)ragpulse=([\\w-]{1,64})\\.([\\w-]{1,64})\\.([a-f0-9]{64})$/.exec(location.hash);
+  if (resume && resume[1] !== pid) resume = null;
+  if (resume) history.replaceState(history.state, '', location.origin + location.pathname + location.search + location.hash.slice(0, resume.index));
   var queue = [];
   var api = { _v: 1 };
   ['open', 'close', 'toggle'].forEach(function (k) { api[k] = function () { queue.push(k); }; });
@@ -104,7 +107,7 @@ const SCRIPT = /* js */ `(function () {
         frame = document.createElement('iframe');
         frame.title = (t.botName || cfg.title || 'Chat');
         frame.allow = 'clipboard-write';
-        frame.src = base + '/chat/' + encodeURIComponent(pid) + '?embed=1&parent=' + encodeURIComponent(location.origin);
+        frame.src = base + '/chat/' + encodeURIComponent(pid) + '?embed=1&parent=' + encodeURIComponent(location.origin) + (resume ? '#ragpulse=' + resume[1] + '.' + resume[2] + '.' + resume[3] : '');
         panel.appendChild(frame);
       }
       isOpen = true;
@@ -150,7 +153,7 @@ const SCRIPT = /* js */ `(function () {
     });
 
     api.open = open; api.close = close; api.toggle = toggle;
-    if (s.getAttribute('data-open') === 'true') open();
+    if (resume || s.getAttribute('data-open') === 'true') open();
     queue.forEach(function (k) { api[k](); });
   }
 

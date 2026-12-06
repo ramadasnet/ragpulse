@@ -6,7 +6,9 @@ import {CHAT_LANGUAGE_CODES, isValidLanguageCode} from "../../shared/utils/langu
 import {createHash} from "node:crypto"
 import {AI_PROVIDERS, aiProviderInfo, type AiProviderId} from "#shared/utils/ai-providers"
 import {
+    ADMIN_REPLY_EMAIL_MAX_COOLDOWN_HOURS,
     ANSWER_EMAIL_MAX_DELAY_MINUTES,
+    DEFAULT_ADMIN_REPLY_EMAIL_COOLDOWN_HOURS,
     CHAT_AUTO_CLOSE_MAX_DAYS,
     DEFAULT_ANSWER_EMAIL_DELAY_MINUTES,
     DEFAULT_CHAT_AUTO_CLOSE_DAYS,
@@ -126,6 +128,7 @@ export function defaultAppSettings(): AppSettings {
         globalInstructions: DEFAULT_GLOBAL_INSTRUCTIONS,
         defaultRateLimit: DEFAULT_RATE_LIMIT,
         answerEmailDelayMinutes: answerEmailDelayMinutes(config.chat.answerEmailDelayMinutes),
+        adminReplyEmailCooldownHours: DEFAULT_ADMIN_REPLY_EMAIL_COOLDOWN_HOURS,
         humanTakeoverWaitMinutes: humanTakeoverWaitMinutes(config.chat.humanTakeoverWaitMinutes),
         chatAutoCloseDays: DEFAULT_CHAT_AUTO_CLOSE_DAYS,
         uploadsEnabled: false,
@@ -244,6 +247,7 @@ export const settingsPatchSchema = z
         globalInstructions: z.string().trim().max(20_000),
         defaultRateLimit: z.number().int().min(0).max(MAX_RATE_LIMIT),
         answerEmailDelayMinutes: z.number().int().min(0).max(ANSWER_EMAIL_MAX_DELAY_MINUTES),
+        adminReplyEmailCooldownHours: z.number().int().min(1).max(ADMIN_REPLY_EMAIL_MAX_COOLDOWN_HOURS),
         humanTakeoverWaitMinutes: z.number().int().min(0).max(HUMAN_TAKEOVER_MAX_WAIT_MINUTES),
         /** 0 = never */
         chatAutoCloseDays: z.number().int().min(0).max(CHAT_AUTO_CLOSE_MAX_DAYS),

@@ -1,7 +1,7 @@
 import {expect, test} from "bun:test"
 import {runInNewContext} from "node:vm"
 
-test("the open embed tracks viewport bounds and clears them while zoomed", async () => {
+test.each([false, true])("the open embed tracks viewport bounds and clears them while zoomed (email link=%p)", async (fromEmail) => {
     const globals = globalThis as typeof globalThis & Record<string, unknown>
     const {defineEventHandler, setResponseHeaders} = globals
     let script: string
@@ -36,19 +36,47 @@ test("the open embed tracks viewport bounds and clears them while zoomed", async
         for (const callback of callbacks) callback()
     }
     const style = new Map<string, string>()
-    const panel = {style: {setProperty: style.set.bind(style), removeProperty: style.delete.bind(style)}, appendChild() {}}
+    let frameSrc: string | undefined
+    const panel = {
+        style: {setProperty: style.set.bind(style), removeProperty: style.delete.bind(style)},
+        appendChild(frame: {src: string}) {
+            frameSrc = frame.src
+        }
+    }
     const button = {addEventListener() {}, setAttribute() {}, focus() {}}
     const root = {querySelector: (selector: string) => ({".p": panel, ".l": button, ".w": {classList: {add() {}, remove() {}}}})[selector]}
     const location = new URL("https://www.example.com")
+    const token = `ragpulse=demo.known-session.${"a".repeat(64)}`
+    const history = {
+        replaceState: (_: unknown, __: string, url: string) => {
+            location.href = new URL(url, location).href
+        }
+    }
+    if (fromEmail) location.hash = `support&${token}`
     const document = {
         currentScript: {src: "https://chat.example.com/embed.js", getAttribute: (name: string) => (name === "data-project" ? "demo" : null)},
         body: {appendChild() {}},
         createElement: (tag: string) => (tag === "div" ? {attachShadow: () => root, style: {}, setAttribute() {}} : {contentWindow: {postMessage() {}}}),
         addEventListener() {}
     }
-    runInNewContext(script, {window, document, location, URL, fetch: async () => ({ok: true, json: async () => ({allowedHosts: [location.hostname]})}), setTimeout() {}})
-    window.RAGPulse.open()
+    runInNewContext(script, {
+        window,
+        document,
+        location,
+        history,
+        URL,
+        fetch: async () => {
+            if (fromEmail) expect(location.hash).toBe("#support")
+            return {ok: true, json: async () => ({allowedHosts: [location.hostname]})}
+        },
+        setTimeout() {}
+    })
+    if (!fromEmail) window.RAGPulse.open()
     await Bun.sleep(0)
+    if (fromEmail) {
+        expect(new URL(frameSrc!).hash).toBe(`#${token}`)
+        expect(location.hash).toBe("#support")
+    }
     expect(style.get("--viewport-height")).toBe("700px")
 
     viewport.dispatchEvent(new Event("resize"))

@@ -75,6 +75,7 @@ export interface Project {
     _id: string
     title: string
     website: string
+    chatUrl?: string
     /** Project icon as a data URI (usually the website favicon). Falls back to the two-letter mark when unset. */
     icon?: string
     systemInstructions: string
@@ -236,6 +237,11 @@ export interface ChatSession {
     emailFallbackAt?: Date
     /** Last time the visitor had the chat open and visible */
     visitorSeenAt?: Date
+    visitorAway?: true
+    adminReplyEmailPendingAt?: Date
+    adminReplyEmailPendingId?: string
+    adminReplyEmailRetryAt?: Date
+    lastAdminReplyEmailAt?: Date
     /** Uploaded files processed by the AI (see `AppSettings.uploadMaxFiles`) */
     uploadCount?: number
     /** Set when the visitor uploaded a malicious file: the file was rejected and the session can't upload anymore */
@@ -313,6 +319,7 @@ export interface ChatMessage {
     sessionId: string
     role: MessageRole
     content: string
+    adminReplyEmailedAt?: Date
     /** AI translations of `content`, keyed by language code (e.g. `en`, `es`, `pt`) */
     translations?: Record<string, string>
     sources?: MessageSourceRef[]
@@ -491,6 +498,7 @@ export interface AppSettings {
     humanTakeoverWaitMinutes: number
     /** Minutes to wait before emailing an answer to a visitor who is not in the chat (cancelled when they see it). 0 = right away. */
     answerEmailDelayMinutes: number
+    adminReplyEmailCooldownHours: number
     /** Days without messages after which a chat session is closed (the visitor gets a new chat). 0 = never. */
     chatAutoCloseDays: number
     /** Visitors can upload files to the chat */
@@ -598,6 +606,8 @@ export const DEFAULT_HUMAN_TAKEOVER_WAIT_MINUTES = 5
 export const HUMAN_TAKEOVER_MAX_WAIT_MINUTES = 1440
 
 export const DEFAULT_ANSWER_EMAIL_DELAY_MINUTES = 10
+export const DEFAULT_ADMIN_REPLY_EMAIL_COOLDOWN_HOURS = 6
+export const ADMIN_REPLY_EMAIL_MAX_COOLDOWN_HOURS = 365 * 24
 export const ANSWER_EMAIL_MAX_DELAY_MINUTES = 1440
 
 export const DEFAULT_SYNC_HISTORY_DAYS = 30

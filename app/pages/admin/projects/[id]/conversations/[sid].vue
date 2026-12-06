@@ -85,6 +85,7 @@ async function giveBack(done?: string) {
 interface AnswerDraft {
     question: Question
     answer: string
+    suggestion: string
     replies: number
     loading: boolean
     saved: boolean
@@ -104,13 +105,14 @@ function startGiveBack() {
     const open = data.value.questions.filter((q) => q.status === "open")
     if (!open.length) return giveBack()
     const id = ++draftRequest
-    drafts.value = open.map((question) => ({question, answer: "", replies: 0, loading: true, saved: false}))
+    drafts.value = open.map((question) => ({question, answer: "", suggestion: "", replies: 0, loading: true, saved: false}))
     answerDialog.value = true
     for (const draft of drafts.value) {
         $fetch<{humanReplies: number; draft: string}>(`/api/projects/${projectId.value}/questions/${draft.question._id}/draft`)
             .then((res) => {
                 if (id !== draftRequest) return
                 draft.replies = res.humanReplies
+                draft.suggestion = res.draft.trim()
                 if (!draft.answer.trim()) draft.answer = res.draft
             })
             .catch(() => {
@@ -127,8 +129,9 @@ async function saveAnswersAndGiveBack() {
     const todo = drafts.value.filter((d) => !d.saved && d.answer.trim())
     const saved = await runAnswers(async () => {
         for (const draft of todo) {
-            // An answer drafted from team replies was already read in the chat, so it is only recorded (FAQ, email when away); one written here is posted
-            await $fetch(`/api/projects/${projectId.value}/questions/${draft.question._id}/reply`, {method: "POST", body: {answer: draft.answer.trim(), postToChat: !draft.replies}})
+            const answer = draft.answer.trim()
+            const answerFromChat = draft.replies > 0 && answer === draft.suggestion
+            await $fetch(`/api/projects/${projectId.value}/questions/${draft.question._id}/reply`, {method: "POST", body: {answer, postToChat: !answerFromChat, answerFromChat}})
             draft.saved = true
         }
         return true

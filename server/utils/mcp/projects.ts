@@ -74,7 +74,7 @@ export function registerMcpProjectTools(server: McpServer, ctx: McpContext) {
                         refreshIntervalHours: project.refreshIntervalHours,
                         ingestDetail: projectIngestDetail(project),
                         botName: project.theme?.botName,
-                        chatUrl: publicUrl("chat", `/chat/${project._id}`),
+                        chatUrl: project.chatUrl || publicUrl("chat", `/chat/${project._id}`),
                         createdAt: project.createdAt,
                         updatedAt: project.updatedAt
                     },

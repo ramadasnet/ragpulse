@@ -91,6 +91,11 @@ const websiteSchema = z
     .refine((v) => !publicUrlIssue(v), "Website can't point to a private or reserved address")
 
 const systemInstructionsSchema = z.string().max(20_000)
+const chatUrlSchema = z
+    .string()
+    .trim()
+    .max(2000)
+    .refine((v) => !v || isHttpUrl(v), "Chat URL must be a valid http(s) URL")
 
 /** Header name token per RFC 7230; values can't carry control characters. */
 const headerNameSchema = z
@@ -134,6 +139,7 @@ const iconSchema = z
 export const projectCreateSchema = z.object({
     title: z.string().trim().min(1, "Title is required").max(120),
     website: websiteSchema,
+    chatUrl: chatUrlSchema.optional(),
     systemInstructions: systemInstructionsSchema.optional(),
     model: z.union([z.literal(""), modelSchema]).optional(),
     supportEmail: z.string().trim().toLowerCase().pipe(supportEmailSchema).optional(),
@@ -163,6 +169,7 @@ export const projectUpdateSchema = z
     .object({
         title: z.string().trim().min(1, "Title is required").max(120),
         website: websiteSchema,
+        chatUrl: chatUrlSchema,
         systemInstructions: systemInstructionsSchema,
         /** Empty = the default model of the Global Settings */
         model: z.union([z.literal(""), modelSchema]),
@@ -210,6 +217,7 @@ export function buildProject(input: ProjectCreateInput): Project {
         updatedAt: now
     }
     if (input.supportEmail) project.supportEmail = input.supportEmail
+    if (input.chatUrl) project.chatUrl = input.chatUrl
     return project
 }
 
@@ -236,6 +244,10 @@ export function buildProjectUpdate(project: Project, patch: ProjectUpdateInput):
     if (patch.supportEmail !== undefined) {
         if (patch.supportEmail) $set.supportEmail = patch.supportEmail
         else $unset.supportEmail = ""
+    }
+    if (patch.chatUrl !== undefined) {
+        if (patch.chatUrl) $set.chatUrl = patch.chatUrl
+        else $unset.chatUrl = ""
     }
     if (patch.icon !== undefined) {
         if (patch.icon) $set.icon = patch.icon

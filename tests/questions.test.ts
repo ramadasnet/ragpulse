@@ -1,7 +1,8 @@
 import {afterEach, describe, expect, test} from "bun:test"
-import type {ChatSession} from "../shared/types"
+import type {ChatMessage, ChatSession} from "../shared/types"
 import {escapeHtml, type MailOptions} from "../server/utils/mail"
-import {claimHumanHandling, classifyUserSpecific, createQuestion, draftAnswerFromChat, extractEscalatedQuestion, replyToQuestion, sendDueAnswerEmails} from "../server/utils/questions"
+import {chatEmailUrl, requireChatSession, resumedChatToken} from "../server/utils/chat-public"
+import {claimHumanHandling, classifyUserSpecific, createQuestion, draftAnswerFromChat, extractEscalatedQuestion, replyToQuestion, sendDueAdminReplyEmails, sendDueAnswerEmails} from "../server/utils/questions"
 import {cleanFaqText} from "../server/utils/session-learning"
 import {ESCALATE_TOKEN, generateAnswer, HUMAN_TOKEN, toLlmHistory} from "../server/utils/rag"
 import {defaultSystemInstructions, systemInstructionTemplate} from "../shared/utils/instructions"
@@ -23,9 +24,12 @@ const names = [
     "cleanFaqText",
     "sessionEnded",
     "indexFaq",
-    "createError"
+    "createError",
+    "getRouterParam",
+    "getRequestHeader"
 ] as const
 const original = new Map(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
+const originalAppSecret = process.env.NUXT_APP_SECRET
 // Push notifications of escalations are fire-and-forget and never throw
 Object.assign(globalThis, {notifyProject: async () => {}})
 
@@ -35,6 +39,8 @@ afterEach(() => {
         if (descriptor) Object.defineProperty(globalThis, name, descriptor)
         else delete (globalThis as any)[name]
     }
+    if (originalAppSecret === undefined) delete process.env.NUXT_APP_SECRET
+    else process.env.NUXT_APP_SECRET = originalAppSecret
 })
 
 test("escalation returns before SMTP completes and records successful delivery afterward", async () => {
@@ -228,6 +234,170 @@ describe("visitor answer emails", () => {
         expect(sent[0]!.html).toContain(`— ${escapeHtml(signature)}<br>Test`)
         expect(sent[0]!.html?.includes(chatUrl)).toBe(!finished)
     })
+})
+
+test.each([
+    [true, false, "none"],
+    [false, false, "sent"],
+    [true, true, "sent"]
+] as const)("escalation recap=%p with changed recipient=%p reports %s", async (answerFromChat, changedRecipient, email) => {
+    const now = new Date()
+    const question = {_id: "q1", projectId: project._id, sessionId: session._id, question: "Question?", visitorEmail: "visitor@example.test", status: "open", createdAt: new Date(now.getTime() - 1000)}
+    const sends: MailOptions[] = []
+    let reads = 0
+    Object.assign(globalThis, {
+        useCollections: async () => ({
+            questions: {findOne: async () => question, find: () => ({toArray: async () => []}), updateOne: async () => ({modifiedCount: 1}), countDocuments: async () => 0},
+            sessions: {findOne: async () => ({...session, visitorEmail: ++reads > 1 && changedRecipient ? "other@example.test" : question.visitorEmail, adminReplyEmailPendingAt: now}), updateOne: async () => ({matchedCount: 1})},
+            messages: {find: () => ({sort: () => ({limit: () => ({toArray: async () => [{role: "agent", author: {via: "admin"}, content: "Answered.", createdAt: now}]})})})},
+            projects: {findOne: async () => project}
+        }),
+        sessionEnded: async () => false,
+        getAppSettings: async () => ({answerEmailDelayMinutes: 0}),
+        publicUrl: () => "https://chat.example.test/chat/project",
+        escapeHtml,
+        sendMail: async (mail: MailOptions) => (sends.push(mail), true)
+    })
+    expect((await replyToQuestion({questionId: question._id, answer: answerFromChat ? "Answered." : "Corrected answer.", author: {name: "Sam", via: "admin"}, addToFaq: false, postToChat: false, answerFromChat})).email).toBe(email)
+    expect(sends).toHaveLength(email === "sent" ? 1 : 0)
+})
+
+test("offline admin replies are collected once and deferred until the cooldown expires", async () => {
+    const now = new Date()
+    const before = (ms: number) => new Date(now.getTime() - ms)
+    const chat = {
+        ...session,
+        projectId: "project",
+        visitorEmail: "visitor@example.test",
+        tokenHash: "session-token-hash",
+        visitorSeenAt: before(100_000),
+        visitorLanguage: "pt",
+        visitorAway: true,
+        adminReplyEmailPendingAt: before(50_000),
+        adminReplyEmailPendingId: "second"
+    } as ChatSession
+    const sent: MailOptions[] = []
+    process.env.NUXT_APP_SECRET = "test-app-secret"
+    const items = [
+        {_id: "seen", createdAt: before(110_000), content: "already seen"},
+        {_id: "first", createdAt: before(90_000), content: "<first>"},
+        {_id: "second", createdAt: before(50_000), content: "original", translations: {pt: "second"}}
+    ] as ChatMessage[]
+    Object.assign(globalThis, {
+        useCollections: async () => ({
+            sessions: {
+                find: (filter: any) => ({
+                    sort: () => ({
+                        limit: () => ({
+                            toArray: async () =>
+                                chat.adminReplyEmailPendingAt &&
+                                chat.adminReplyEmailPendingAt <= filter.adminReplyEmailPendingAt.$lte &&
+                                (!chat.lastAdminReplyEmailAt || chat.lastAdminReplyEmailAt <= filter.$and[0].$or[1].lastAdminReplyEmailAt.$lte) &&
+                                (!chat.adminReplyEmailRetryAt || chat.adminReplyEmailRetryAt <= filter.$and[1].$or[1].adminReplyEmailRetryAt.$lte)
+                                    ? [{...chat}]
+                                    : []
+                        })
+                    })
+                }),
+                findOne: async () => chat,
+                updateOne: async (filter: any, update: any) => {
+                    Object.assign(chat, update.$set)
+                    if (update.$unset && (filter.adminReplyEmailPendingId === chat.adminReplyEmailPendingId || (filter.adminReplyEmailPendingId.$exists === false && !chat.adminReplyEmailPendingId))) {
+                        delete chat.adminReplyEmailPendingAt
+                        delete chat.adminReplyEmailPendingId
+                        delete chat.adminReplyEmailRetryAt
+                    }
+                }
+            },
+            projects: {findOne: async () => ({...project, chatUrl: "https://site.example.test/support?locale=en#help"})},
+            messages: {
+                find: (filter: any) => ({
+                    sort: () => ({toArray: async () => items.filter((m) => !m.adminReplyEmailedAt && m.createdAt > filter.createdAt.$gt && m.createdAt <= filter.createdAt.$lte)})
+                }),
+                updateMany: async (filter: any, update: any) => {
+                    for (const message of items) if (filter._id.$in.includes(message._id)) Object.assign(message, update.$set)
+                }
+            }
+        }),
+        getAppSettings: async () => ({answerEmailDelayMinutes: 0, adminReplyEmailCooldownHours: 6, autoTranslate: true}),
+        escapeHtml,
+        sendMail: async (mail: MailOptions) => {
+            if (!chat.adminReplyEmailRetryAt && !sent.length) return false
+            if (!sent.length) {
+                items.push({_id: "late", createdAt: before(70_000), content: "late insert"} as ChatMessage)
+                chat.adminReplyEmailPendingId = "late"
+            }
+            sent.push(mail)
+            return true
+        }
+    })
+    expect(await sendDueAdminReplyEmails(50, before(20_000))).toEqual({sent: 0, failed: 0})
+    expect(await sendDueAdminReplyEmails(50, now)).toEqual({sent: 0, failed: 1})
+    expect(await sendDueAdminReplyEmails(50, new Date(now.getTime() + 60_000))).toEqual({sent: 0, failed: 0})
+    expect(await sendDueAdminReplyEmails(50, new Date(now.getTime() + 6 * 60_000))).toEqual({sent: 1, failed: 0})
+    expect(sent[0]!.text).toContain("<first>\n\nsecond")
+    expect(sent[0]!.text).not.toContain("already seen")
+    expect(sent[0]!.text).not.toContain("original")
+    expect(chat.adminReplyEmailPendingId).toBe("late")
+    expect(sent[0]!.html).toContain("&lt;first&gt;")
+    expect(sent[0]!.text).toMatch(/https:\/\/site\.example\.test\/support\?locale=en#help&ragpulse=project\.session\.[a-f0-9]{64}/)
+    const nextReplyAt = new Date(now.getTime() + 60_000)
+    chat.adminReplyEmailPendingAt = nextReplyAt
+    items.push({_id: "next", createdAt: nextReplyAt, content: "next batch"} as ChatMessage)
+    expect(await sendDueAdminReplyEmails(50, new Date(now.getTime() + 120_000))).toEqual({sent: 0, failed: 0})
+    expect(await sendDueAdminReplyEmails(50, new Date(now.getTime() + 7 * 3_600_000))).toEqual({sent: 1, failed: 0})
+    expect(sent[1]!.text).toContain("next batch")
+    expect(sent[1]!.text).toContain("late insert")
+    expect(sent[1]!.text).not.toContain("second")
+    const seenReplyAt = new Date(now.getTime() + 8 * 3_600_000)
+    chat.adminReplyEmailPendingAt = seenReplyAt
+    chat.visitorSeenAt = seenReplyAt
+    expect(await sendDueAdminReplyEmails(50, new Date(now.getTime() + 9 * 3_600_000))).toEqual({sent: 0, failed: 0})
+    expect(sent).toHaveLength(2)
+    const finishedReplyAt = new Date(now.getTime() + 10 * 3_600_000)
+    chat.adminReplyEmailPendingAt = finishedReplyAt
+    chat.finishedAt = finishedReplyAt
+    items.push({_id: "final", createdAt: finishedReplyAt, content: "final reply"} as ChatMessage)
+    expect(await sendDueAdminReplyEmails(50, new Date(now.getTime() + 14 * 3_600_000))).toEqual({sent: 1, failed: 0})
+    expect(sent[2]!.text).toContain("final reply")
+    expect(sent[2]!.text).not.toContain("https://site.example.test/support")
+    expect(sent[2]!.html).not.toContain("https://site.example.test/support")
+})
+
+test("a reply link authenticates only against the conversation and email address it was issued for", async () => {
+    const chat = {...session, visitorEmail: "visitor@example.test", tokenHash: "session-token-hash"} as ChatSession
+    const base = "https://chat.example.test/chat/project"
+    let url = ""
+    let browserToken: string | undefined
+    Object.assign(globalThis, {
+        publicUrl: () => base,
+        getRouterParam: () => chat._id,
+        getRequestHeader: () => browserToken ?? `resume_${new URL(url).hash.split(".").at(-1)}`,
+        useCollections: async () => ({sessions: {findOne: async () => chat}}),
+        getAppSettings: async () => ({chatAutoCloseDays: 0}),
+        createError: ({statusMessage}: {statusMessage: string}) => new Error(statusMessage)
+    })
+    process.env.NUXT_APP_SECRET = "test-app-secret"
+    url = chatEmailUrl(project, chat, chat.visitorEmail!)
+    expect(url).toStartWith(`${base}#ragpulse=project.session.`)
+    expect(chatEmailUrl(project, chat, "other@example.test")).toBe(base)
+    expect(await requireChatSession({} as any, project, {allowResume: true})).toBe(chat)
+    await expect(requireChatSession({} as any, project)).rejects.toThrow("Invalid session")
+
+    // The proof is keyed with the server secret: database contents alone can't mint a valid link
+    process.env.NUXT_APP_SECRET = "another-secret"
+    await expect(requireChatSession({} as any, project, {allowResume: true})).rejects.toThrow("Invalid session")
+    delete process.env.NUXT_APP_SECRET
+    expect(chatEmailUrl(project, chat, chat.visitorEmail!)).toBe(base)
+    await expect(requireChatSession({} as any, project, {allowResume: true})).rejects.toThrow("Invalid session")
+
+    process.env.NUXT_APP_SECRET = "test-app-secret"
+    const issuedBrowserToken = resumedChatToken(chat)
+    chat.visitorEmail = "other@example.test"
+    await expect(requireChatSession({} as any, project, {allowResume: true})).rejects.toThrow("Invalid session")
+    browserToken = issuedBrowserToken
+    expect(browserToken).toStartWith("resumed_")
+    expect(await requireChatSession({} as any, project)).toBe(chat)
 })
 
 test.each([

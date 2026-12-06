@@ -137,6 +137,7 @@ async function ensureIndexes(c: Collections) {
         c.sessions.createIndex({projectId: 1, humanHandledAt: 1}, {partialFilterExpression: {humanHandledAt: {$type: "date"}}}),
         // Chat session retention cleanup
         c.sessions.createIndex({lastMessageAt: 1}),
+        c.sessions.createIndex({adminReplyEmailPendingAt: 1}, {sparse: true}),
         c.messages.createIndex({sessionId: 1, createdAt: 1}),
         c.messages.createIndex({projectId: 1, createdAt: -1}),
         c.questions.createIndex({projectId: 1, status: 1, createdAt: -1}),

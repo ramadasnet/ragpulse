@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, mock, test} from "bun:test"
 import type {ChatMessage, ChatSession, Project} from "../shared/types"
-import {DEFAULT_RATE_LIMIT, MAX_RATE_LIMIT} from "../shared/types"
+import {ADMIN_REPLY_EMAIL_MAX_COOLDOWN_HOURS, DEFAULT_RATE_LIMIT, MAX_RATE_LIMIT} from "../shared/types"
 import {CHAT_LANGUAGE_CODES, CHAT_LANGUAGES, isValidLanguageCode, languageLabel, languageName} from "../shared/utils/languages"
 
 mock.module("#shared/types", () => import("../shared/types/index.ts"))
@@ -21,6 +21,8 @@ const savedGlobals = new Map(globals.map((name) => [name, Object.getOwnPropertyD
 test("validates the admin reply cooldown and optional project chat URL", () => {
     expect(settingsPatchSchema.parse({adminReplyEmailCooldownHours: 6})).toEqual({adminReplyEmailCooldownHours: 6})
     expect(settingsPatchSchema.safeParse({adminReplyEmailCooldownHours: 0}).success).toBe(false)
+    expect(settingsPatchSchema.safeParse({adminReplyEmailCooldownHours: ADMIN_REPLY_EMAIL_MAX_COOLDOWN_HOURS}).success).toBe(true)
+    expect(settingsPatchSchema.safeParse({adminReplyEmailCooldownHours: ADMIN_REPLY_EMAIL_MAX_COOLDOWN_HOURS + 1}).success).toBe(false)
     expect(projectUpdateSchema.safeParse({chatUrl: "javascript:alert(1)"}).success).toBe(false)
     const project = {_id: "chat"} as Project
     const url = "https://example.test/support"

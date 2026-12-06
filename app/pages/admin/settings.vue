@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {AlertTriangle, Bot, Code2, Eraser, KeyRound, Languages, Mail, ShieldCheck, Sparkles} from "@lucide/vue"
 import type {AppSettingsView, EmbeddingStatus} from "#shared/types"
-import {ANSWER_EMAIL_MAX_DELAY_MINUTES, CHAT_AUTO_CLOSE_MAX_DAYS, HUMAN_TAKEOVER_MAX_WAIT_MINUTES, MAX_RATE_LIMIT, QUESTION_RETENTION_MAX_DAYS, SYNC_HISTORY_MAX_DAYS} from "#shared/types"
+import {ADMIN_REPLY_EMAIL_MAX_COOLDOWN_HOURS, ANSWER_EMAIL_MAX_DELAY_MINUTES, CHAT_AUTO_CLOSE_MAX_DAYS, HUMAN_TAKEOVER_MAX_WAIT_MINUTES, MAX_RATE_LIMIT, QUESTION_RETENTION_MAX_DAYS, SYNC_HISTORY_MAX_DAYS} from "#shared/types"
 import {AI_PROVIDERS, aiProviderInfo, EMBEDDING_PROVIDER_NAMES, type AiProviderId} from "#shared/utils/ai-providers"
 import {DEFAULT_GLOBAL_INSTRUCTIONS} from "#shared/utils/instructions"
 import {CHAT_LANGUAGES, languageLabel} from "#shared/utils/languages"
@@ -173,7 +173,7 @@ const errors = computed(() => {
     const delay = Number(f.answerEmailDelayMinutes)
     if (!Number.isInteger(delay) || delay < 0 || delay > ANSWER_EMAIL_MAX_DELAY_MINUTES) e.answerEmailDelayMinutes = `Between 0 and ${ANSWER_EMAIL_MAX_DELAY_MINUTES} minutes`
     const cooldownHours = Number(f.adminReplyEmailCooldownHours)
-    if (!Number.isSafeInteger(cooldownHours) || cooldownHours < 1) e.adminReplyEmailCooldownHours = "Enter a whole number of hours (at least 1)"
+    if (!Number.isInteger(cooldownHours) || cooldownHours < 1 || cooldownHours > ADMIN_REPLY_EMAIL_MAX_COOLDOWN_HOURS) e.adminReplyEmailCooldownHours = `Between 1 and ${ADMIN_REPLY_EMAIL_MAX_COOLDOWN_HOURS} hours`
     const wait = Number(f.humanTakeoverWaitMinutes)
     if (!Number.isInteger(wait) || wait < 0 || wait > HUMAN_TAKEOVER_MAX_WAIT_MINUTES) e.humanTakeoverWaitMinutes = `Between 0 and ${HUMAN_TAKEOVER_MAX_WAIT_MINUTES} minutes`
     const closeDays = Number(f.chatAutoCloseDays)
@@ -664,6 +664,7 @@ onBeforeUnmount(() => window.removeEventListener("beforeunload", onBeforeUnload)
                         v-model.number="form.adminReplyEmailCooldownHours"
                         type="number"
                         :min="1"
+                        :max="ADMIN_REPLY_EMAIL_MAX_COOLDOWN_HOURS"
                         label="Admin reply email cooldown (hours)"
                         :error="errors.adminReplyEmailCooldownHours"
                         hint="The minimum time between admin reply emails for the same conversation. Any unread replies can be batched into the next email."

@@ -1,5 +1,11 @@
 # Changelog
 
+## 26.497.12022
+
+- Appearance shows the footer save bar only when there are unsaved changes.
+- The chat header shows the active admin's name during a takeover when enabled, and returns to the bot name when control is handed back.
+- Disabled chats show an offline message in the widget instead of failing to load in an iframe.
+
 ## 26.497.11003
 
 - Email offline visitors a batch of unread admin replies, even without an escalation, with a configurable per-conversation cooldown.

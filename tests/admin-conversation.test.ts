@@ -12,16 +12,18 @@ test("counts only the project's unfinished, visible conversations for the disabl
         },
         useCollections: () => ({
             sessions: {
-                countDocuments: (filter: {visitorSeenAt: {$gt: Date}}) => {
+                countDocuments: (filter: {$or: [{visitorSeenAt: {$gt: Date}}, {visitorPresentAt: {$gt: Date}}]}) => {
                     expect(filter).toEqual({
                         projectId: "project",
                         endedAt: {$exists: false},
                         finishedAt: {$exists: false},
                         visitorAway: {$ne: true},
-                        visitorSeenAt: {$gt: expect.any(Date)}
+                        $or: [{visitorSeenAt: {$gt: expect.any(Date)}}, {visitorPresentAt: {$gt: expect.any(Date)}}]
                     })
-                    expect(filter.visitorSeenAt.$gt.getTime()).toBeGreaterThanOrEqual(now - 40_000)
-                    expect(filter.visitorSeenAt.$gt.getTime()).toBeLessThanOrEqual(Date.now() - 40_000)
+                    const cutoff = filter.$or[0].visitorSeenAt.$gt.getTime()
+                    expect(cutoff).toBeGreaterThanOrEqual(now - 40_000)
+                    expect(cutoff).toBeLessThanOrEqual(Date.now() - 40_000)
+                    expect(filter.$or[1].visitorPresentAt.$gt.getTime()).toBe(cutoff)
                     return 2
                 }
             }

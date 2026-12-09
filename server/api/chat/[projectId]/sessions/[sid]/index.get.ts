@@ -10,7 +10,7 @@ export default defineEventHandler(async (event) => {
     setResponseHeader(event, "Cache-Control", "no-store")
     if (!session.endedAt) {
         // `visible=0` clears the presence flag: the visitor closed the chat, so pending answers get emailed
-        if (visible === "1") await markVisitorSeen(session._id)
+        if (visible === "1") await markVisitorSeen(session._id, {presenceOnly: presenceOnly === "1"})
         else if (visible === "0") await markVisitorAway(session._id)
     }
     if (presenceOnly === "1") return sendNoContent(event, 204)

@@ -285,20 +285,23 @@ const PRESENCE_WRITE_MS = 10_000
 const ADMIN_REPLY_EMAIL_RETRY_MS = 5 * 60_000
 
 /** Whether the visitor has the chat open right now: it reported being visible within `VISITOR_PRESENT_MS` and the conversation has not ended. */
-export function visitorInChat(session: Pick<ChatSession, "visitorSeenAt" | "visitorAway" | "endedAt">, now = Date.now()): boolean {
-    return !session.endedAt && !session.visitorAway && !!session.visitorSeenAt && now - new Date(session.visitorSeenAt).getTime() < VISITOR_PRESENT_MS
+export function visitorInChat(session: Pick<ChatSession, "visitorSeenAt" | "visitorPresentAt" | "visitorAway" | "endedAt">, now = Date.now()): boolean {
+    const cutoff = now - VISITOR_PRESENT_MS
+    return !session.endedAt && !session.visitorAway && [session.visitorSeenAt, session.visitorPresentAt].some((at) => !!at && new Date(at).getTime() > cutoff)
 }
 
 /** Records that the visitor has the chat open and visible. */
-export async function markVisitorSeen(sessionId: string): Promise<void> {
+export async function markVisitorSeen(sessionId: string, {presenceOnly = false} = {}): Promise<void> {
     const {sessions} = await useCollections()
     const now = new Date()
+    const field = presenceOnly ? "visitorPresentAt" : "visitorSeenAt"
+    const stale = [{visitorAway: true as const}, {[field]: {$exists: false}}, {[field]: {$lt: new Date(now.getTime() - PRESENCE_WRITE_MS)}}]
     await sessions.updateOne(
         {
             _id: sessionId,
-            $or: [{visitorAway: true}, {visitorSeenAt: {$exists: false}}, {visitorSeenAt: {$lt: new Date(now.getTime() - PRESENCE_WRITE_MS)}}, {$expr: {$gt: ["$adminReplyEmailPendingAt", "$visitorSeenAt"]}}]
+            $or: presenceOnly ? stale : [...stale, {$expr: {$gt: ["$adminReplyEmailPendingAt", "$visitorSeenAt"]}}]
         },
-        {$set: {visitorSeenAt: now}, $unset: {visitorAway: ""}}
+        {$set: {[field]: now}, $unset: {visitorAway: ""}}
     )
 }
 
@@ -557,7 +560,7 @@ export async function sendDueAdminReplyEmails(limit = 50, now = new Date()): Pro
             await clear()
             continue
         }
-        const latest = await sessions.findOne(batch, {projection: {visitorEmail: 1, visitorSeenAt: 1, visitorAway: 1, finishedAt: 1, endedAt: 1}})
+        const latest = await sessions.findOne(batch, {projection: {visitorEmail: 1, visitorSeenAt: 1, visitorPresentAt: 1, visitorAway: 1, finishedAt: 1, endedAt: 1}})
         if (!latest || latest.visitorEmail !== session.visitorEmail || (latest.visitorSeenAt && latest.visitorSeenAt > since) || visitorInChat(latest)) continue
         const answer = replies
             .map((reply) => {

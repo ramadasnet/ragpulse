@@ -279,7 +279,7 @@ export async function releaseHumanHandling(sessionId: string): Promise<void> {
 }
 
 /** A visitor counts as in the chat when the chat reported being visible within this window (it polls every 15 s). */
-const VISITOR_PRESENT_MS = 40_000
+export const VISITOR_PRESENT_MS = 40_000
 /** Presence writes are skipped when the last one is more recent than this. */
 const PRESENCE_WRITE_MS = 10_000
 const ADMIN_REPLY_EMAIL_RETRY_MS = 5 * 60_000

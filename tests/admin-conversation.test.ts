@@ -1,6 +1,45 @@
 import {expect, test} from "bun:test"
 import type {ChatMessage, ChatSession} from "../shared/types"
 
+test("counts only the project's unfinished, visible conversations for the disable warning", async () => {
+    const now = Date.now()
+    const globals = globalThis as typeof globalThis & Record<string, unknown>
+    const overrides = {
+        defineEventHandler: (handler: unknown) => handler,
+        requireProjectAccess: (_event: unknown, permission: string) => {
+            expect(permission).toBe("settings:edit")
+            return {project: {_id: "project"}}
+        },
+        useCollections: () => ({
+            sessions: {
+                countDocuments: (filter: {visitorSeenAt: {$gt: Date}}) => {
+                    expect(filter).toEqual({
+                        projectId: "project",
+                        endedAt: {$exists: false},
+                        finishedAt: {$exists: false},
+                        visitorAway: {$ne: true},
+                        visitorSeenAt: {$gt: expect.any(Date)}
+                    })
+                    expect(filter.visitorSeenAt.$gt.getTime()).toBeGreaterThanOrEqual(now - 40_000)
+                    expect(filter.visitorSeenAt.$gt.getTime()).toBeLessThanOrEqual(Date.now() - 40_000)
+                    return 2
+                }
+            }
+        })
+    }
+    const original = Object.keys(overrides).map((key) => [key, Object.getOwnPropertyDescriptor(globals, key)] as const)
+    try {
+        Object.assign(globals, overrides)
+        const {default: activeConversations} = await import("../server/api/projects/[id]/active-conversations.get")
+        expect(await activeConversations({} as Parameters<typeof activeConversations>[0])).toEqual({count: 2})
+    } finally {
+        for (const [key, descriptor] of original) {
+            if (descriptor) Object.defineProperty(globals, key, descriptor)
+            else delete globals[key]
+        }
+    }
+})
+
 test("conversation can be given back only during an active takeover with an admin reply", async () => {
     const globals = globalThis as typeof globalThis & Record<string, unknown>
     const now = new Date()

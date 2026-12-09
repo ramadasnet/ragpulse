@@ -15,6 +15,7 @@ interface ChatConfig {
     icon?: string
     rateLimit: number
     hasSupport: boolean
+    supportEmail?: string
     /** Present when visitors may upload files (unset extensions = any type that isn't blocked) */
     uploads?: {extensions?: string[]; maxBytes: number}
 }
@@ -110,6 +111,7 @@ const welcome = computed<ChatUiMessage>(() => ({
     role: "assistant",
     content: phase.value === "offline" ? "Support is offline." : theme.value.welcomeMessage || DEFAULT_THEME.welcomeMessage
 }))
+const offlineSupportEmail = computed(() => (phase.value === "offline" ? config.value?.supportEmail : undefined))
 const remaining = computed(() => {
     const max = config.value?.rateLimit || 0
     if (!max || !session.value) return null
@@ -780,9 +782,9 @@ async function checkOfflineChat() {
     offlineCheck = new AbortController()
     try {
         const latest = await $fetch<ChatConfig>(`${api}/config`, {cache: "no-store", signal: offlineCheck.signal})
-        if (!latest.enabled || offlineCheck?.signal.aborted) return
+        if (offlineCheck.signal.aborted) return
         config.value = latest
-        startChat()
+        if (latest.enabled) startChat()
     } catch {
         // Keep the offline view until a check succeeds.
     } finally {
@@ -875,7 +877,13 @@ onBeforeUnmount(() => {
 
         <main ref="scroller" class="rp-scroll" aria-live="polite" @scroll.passive="onScroll">
             <div class="rp-col">
-                <ChatBubble :message="welcome" :bot-initial="botInitial" :bot-icon="botIcon" />
+                <ChatBubble :message="welcome" :bot-initial="botInitial" :bot-icon="botIcon">
+                    <template v-if="offlineSupportEmail" #content>
+                        <p class="rp-offline-notice">
+                            {{ welcome.content }} You can email us at <a :href="`mailto:${encodeURIComponent(offlineSupportEmail).replace('%40', '@')}`">{{ offlineSupportEmail }}</a>.
+                        </p>
+                    </template>
+                </ChatBubble>
                 <template v-for="(m, i) in messages" :key="m._id">
                     <ChatBubble :message="m" :bot-initial="botInitial" :bot-icon="botIcon" :grouped="i > 0 ? messages[i - 1]!.role === m.role && m.role !== 'user' : m.role === 'assistant'" @preview="previewFile = $event">
                         <ChatEmailCard
@@ -1100,6 +1108,15 @@ onBeforeUnmount(() => {
     to {
         transform: rotate(360deg);
     }
+}
+.rp-offline-notice {
+    margin: 0;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+.rp-offline-notice a {
+    color: inherit;
+    text-decoration: underline;
 }
 /* Keeps an open sources overlay above the following messages */
 .rp .msg:has(.src-pop) {

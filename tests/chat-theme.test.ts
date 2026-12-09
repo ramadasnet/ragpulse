@@ -19,6 +19,21 @@ function contrast(ink: number[], background: number[]) {
     return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
 }
 
+test.each(["light", "dark"] as const)("Glass source popover has opaque, readable surfaces in %s mode", (mode) => {
+    const vars = chatThemeVars(resolveChatTheme({mode, style: "glass"}))
+    const surface = (name: string) => {
+        expect(vars[name]).toMatch(/^#[\da-f]{6}$/i)
+        return parseCssColor(vars[name]!)!
+    }
+    const background = surface("--c-popover")
+    const hovered = surface("--c-popover-hover")
+    const text = surface("--c-text")
+    expect(hovered).not.toEqual(background)
+    expect(contrast(surface("--c-muted"), background)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(text, background)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(text, hovered)).toBeGreaterThanOrEqual(4.5)
+})
+
 test.each(["Jade", "Dusk", "Marigold", "Terracotta", "Sandstone"])("%s source and support icons meet 3:1 contrast in both modes", (name) => {
     const preset = CHAT_THEME_PRESETS.find((theme) => theme.name === name)!
     for (const mode of ["light", "dark"] as const) {

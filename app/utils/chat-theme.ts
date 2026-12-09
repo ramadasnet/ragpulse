@@ -144,6 +144,8 @@ export function chatThemeVars(theme: ChatTheme): Record<string, string> {
     const highlightOpacity = theme.mode === "light" ? 0.16 : 0.13
     return {
         ...palette,
+        "--c-popover": palette["--c-surface"],
+        "--c-popover-hover": palette["--c-surface-2"],
         "--c-accent": theme.accent,
         "--c-accent-ink": chatInkOn(theme.accent),
         "--c-accent-soft": alpha(theme.accent, 0.14),

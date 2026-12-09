@@ -175,34 +175,48 @@ async function testWebhook() {
 
 async function save() {
     const f = form.value
-    if (!f || !valid.value) return
+    if (!f || !valid.value || pending.value) return
+    const id = projectId.value
     const reindex = detailChanged.value
-    const updated = await run(
-        () =>
-            $fetch<ProjectWithPerms>(`/api/projects/${projectId.value}`, {
-                method: "PATCH",
-                body: {
-                    title: f.title.trim(),
-                    website: f.website.trim(),
-                    ...(isAdmin.value ? {chatUrl: f.chatUrl.trim()} : {}),
-                    enabled: f.enabled,
-                    model: f.model.trim(),
-                    temperature: Math.round(Number(f.temperature) * 100) / 100,
-                    systemInstructions: f.systemInstructions,
-                    showCodeSources: f.showCodeSources,
-                    autoTranslate: f.autoTranslate === "on" ? true : f.autoTranslate === "off" ? false : null,
-                    defaultLanguage: f.defaultLanguage,
-                    rateLimit: f.rateLimit === "" ? null : f.rateLimit,
-                    supportEmail: f.supportEmail.trim(),
-                    supportDisplayName: f.supportDisplayName,
-                    refreshIntervalHours: Number(f.refreshIntervalHours),
-                    ingestDetail: f.ingestDetail,
-                    escalationWebhook: {url: f.webhookUrl.trim(), headers: parseHeaders(f.webhookHeaders), bodyTemplate: f.webhookBody}
-                }
-            }),
-        reindex ? "Settings saved, sources are being re-indexed" : "Settings saved"
-    )
+    const updated = await run(async () => {
+        if (project.value?.enabled && !f.enabled) {
+            const {count} = await $fetch<{count: number}>(`/api/projects/${id}/active-conversations`)
+            if (count > 0) {
+                const active = count === 1 ? "1 conversation is" : `${count} conversations are`
+                const ok = await confirm({
+                    title: "Disable chat?",
+                    message: `${active} active right now. Visitors won't be able to continue chatting while chat is disabled.`,
+                    confirmLabel: "Disable chat",
+                    danger: true
+                })
+                if (!ok) return
+            }
+            if (form.value !== f || projectId.value !== id || f.enabled || !valid.value) return
+        }
+        return $fetch<ProjectWithPerms>(`/api/projects/${id}`, {
+            method: "PATCH",
+            body: {
+                title: f.title.trim(),
+                website: f.website.trim(),
+                ...(isAdmin.value ? {chatUrl: f.chatUrl.trim()} : {}),
+                enabled: f.enabled,
+                model: f.model.trim(),
+                temperature: Math.round(Number(f.temperature) * 100) / 100,
+                systemInstructions: f.systemInstructions,
+                showCodeSources: f.showCodeSources,
+                autoTranslate: f.autoTranslate === "on" ? true : f.autoTranslate === "off" ? false : null,
+                defaultLanguage: f.defaultLanguage,
+                rateLimit: f.rateLimit === "" ? null : f.rateLimit,
+                supportEmail: f.supportEmail.trim(),
+                supportDisplayName: f.supportDisplayName,
+                refreshIntervalHours: Number(f.refreshIntervalHours),
+                ingestDetail: f.ingestDetail,
+                escalationWebhook: {url: f.webhookUrl.trim(), headers: parseHeaders(f.webhookHeaders), bodyTemplate: f.webhookBody}
+            }
+        })
+    })
     if (!updated) return
+    toast.success(reindex ? "Settings saved, sources are being re-indexed" : "Settings saved")
     project.value = {...updated, globalAutoTranslate: project.value?.globalAutoTranslate, globalDefaultLanguage: project.value?.globalDefaultLanguage, globalRateLimit: project.value?.globalRateLimit}
     refreshProjects().catch(() => {})
 }

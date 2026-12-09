@@ -7,7 +7,7 @@ import {allowedHostPatterns, frameAncestors} from "../server/utils/domains"
 test("a disabled chat keeps its iframe allowlist and config but rejects session requests", async () => {
     const globals = globalThis as typeof globalThis & Record<string, unknown>
     const id = "disabled-embed-fixture"
-    const project = {_id: id, title: "Demo", enabled: false, allowedDomains: ["https://allowed.example"]}
+    const project = {_id: id, title: "Demo", enabled: false, allowedDomains: ["https://allowed.example"], supportEmail: "help@example.test"}
     const headers = new Headers({"X-Frame-Options": "DENY"})
     const stubs = {
         defineEventHandler: (handler: unknown) => handler,
@@ -40,6 +40,12 @@ test("a disabled chat keeps its iframe allowlist and config but rejects session 
         expect(headers.get("content-security-policy")).toBe("frame-ancestors 'self' https://admin.example https://allowed.example")
         expect(await config(event)).toMatchObject({enabled: false, allowedHosts: ["allowed.example"]})
         await expect(requireChatProject(event)).rejects.toMatchObject({statusCode: 404})
+        expect((await config(event)).supportEmail).toBe("help@example.test")
+        project.enabled = true
+        expect((await config(event)).supportEmail).toBeUndefined()
+        project.enabled = false
+        project.supportEmail = ""
+        expect((await config(event)).supportEmail).toBeUndefined()
     } finally {
         for (const [name, descriptor] of originals) {
             if (descriptor) Object.defineProperty(globals, name, descriptor)

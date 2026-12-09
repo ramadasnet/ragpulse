@@ -196,6 +196,7 @@ export function publicChatConfig(project: Project, settings: Pick<AppSettings, "
         icon: project.icon ? `/api/chat/${project._id}/icon?v=${new Date(project.updatedAt).getTime()}` : undefined,
         rateLimit: projectRateLimit(project, settings),
         hasSupport: !!project.supportEmail,
+        supportEmail: project.enabled ? undefined : project.supportEmail || undefined,
         allowedHosts: allowedHostPatterns(project)
     }
 }

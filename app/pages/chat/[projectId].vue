@@ -774,7 +774,7 @@ function startChat() {
     phase.value = "loading"
     stored.value ??= readStored()
     if (reopenFromLink()) return
-    if (stored.value) loadSession()
+    if (stored.value?.token && !ended.value) loadSession()
     else {
         phase.value = "chat"
         // Avoid popping the keyboard on mobile

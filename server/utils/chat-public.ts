@@ -2,6 +2,7 @@ import type {H3Event} from "h3"
 import {createHmac, timingSafeEqual} from "node:crypto"
 import type {AppSettings, ChatMessage, ChatSession, Project} from "#shared/types"
 import {DEFAULT_SUPPORT_DISPLAY_NAME, DEFAULT_THEME, projectRateLimit} from "../../shared/types"
+import {CHAT_DISABLED_CODE} from "../../shared/utils/chat-availability"
 import {allowedUploadExtensions} from "../../shared/utils/uploads"
 
 // Helpers shared by the public chat API (/api/chat/**), the chat page middleware and embed.js.
@@ -53,12 +54,15 @@ export function isSelfOrigin(event: H3Event, origin: string): boolean {
 export async function requireChatProject(event: H3Event, opts: {checkOrigin?: boolean; allowDisabled?: boolean} = {}): Promise<Project> {
     const projectId = getRouterParam(event, "projectId") || ""
     const project = await getChatProject(projectId)
-    if (!project || (!project.enabled && !opts.allowDisabled)) throw createError({statusCode: 404, statusMessage: "Chat not found"})
+    if (!project) throw createError({statusCode: 404, statusMessage: "Chat not found"})
     if (opts.checkOrigin !== false) {
         const origin = getRequestHeader(event, "origin")
         if (origin && !isSelfOrigin(event, origin) && !isOriginAllowed(project, origin)) {
             throw createError({statusCode: 403, statusMessage: "Origin not allowed"})
         }
+    }
+    if (!project.enabled && !opts.allowDisabled) {
+        throw createError({statusCode: 403, statusMessage: "Chat disabled", data: {code: CHAT_DISABLED_CODE}})
     }
     return project
 }

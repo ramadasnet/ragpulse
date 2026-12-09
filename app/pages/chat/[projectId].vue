@@ -360,17 +360,19 @@ function chatVisible() {
 let lastPoll = 0
 async function loadSession(silent = false, resume?: Stored): Promise<void> {
     const st = resume ?? stored.value
+    const presenceOnly = streaming.value
+    const visible = chatVisible()
     // An ended conversation can't change anymore: no need to poll it
-    if (!st?.token || streaming.value || (!resume && ended.value)) return
+    if (!st?.token || (!resume && ended.value) || (presenceOnly && (resume || !visible))) return
     const version = resume ? ++conversationVersion : conversationVersion
     lastPoll = Date.now()
     try {
         const res = await $fetch<{session: PublicSession; messages: ChatUiMessage[]; token?: string}>(`${api}/sessions/${st.sessionId}`, {
             headers: {"x-session-token": st.token},
-            query: chatVisible() ? {visible: 1} : undefined
+            query: visible ? {visible: 1, ...(presenceOnly ? {presenceOnly: 1} : {})} : undefined
         })
         // Ignore a response for a conversation that was reset while the request was pending
-        if (version !== conversationVersion || phase.value === "offline") return
+        if (presenceOnly || version !== conversationVersion || phase.value === "offline") return
         if (resume) {
             if (!res.token) throw new Error("Missing browser credential")
             const saved = readStored()
@@ -389,6 +391,7 @@ async function loadSession(silent = false, resume?: Stored): Promise<void> {
         if (version !== conversationVersion) return
         const status = err?.statusCode || err?.response?.status
         if ((await recoverChatAvailability(status, err?.data)) || version !== conversationVersion || phase.value === "offline") return
+        if (presenceOnly) return
         if (resume) {
             showBanner("Could not reopen the conversation from this link.")
             if (stored.value) return loadSession()

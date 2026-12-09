@@ -793,7 +793,7 @@ function enterOffline() {
 let availabilityCheck: Promise<void> | undefined
 let availabilityAbort: AbortController | undefined
 /** Checks both directions without discarding the saved conversation or any unsent draft. */
-function refreshChatAvailability() {
+function refreshChatAvailability(resumeChat = true) {
     if (availabilityCheck) return availabilityCheck
     const controller = (availabilityAbort = new AbortController())
     availabilityCheck = $fetch<ChatConfig>(`${api}/config`, {cache: "no-store", signal: controller.signal})
@@ -801,7 +801,7 @@ function refreshChatAvailability() {
             if (controller.signal.aborted) return
             config.value = latest
             if (!latest.enabled) enterOffline()
-            else if (phase.value === "offline" && !streaming.value) startChat()
+            else if (resumeChat && phase.value === "offline" && !streaming.value) startChat()
         })
         .catch((err) => {
             if (controller.signal.aborted || err?.statusCode !== 404) return
@@ -819,7 +819,7 @@ async function recoverChatAvailability(status?: number, body?: Parameters<typeof
     const availability = chatAvailabilityError(status, body)
     if (!availability) return false
     if (availability === "disabled") enterOffline()
-    await refreshChatAvailability()
+    await refreshChatAvailability(false)
     return availability === "disabled" || phase.value === "offline"
 }
 

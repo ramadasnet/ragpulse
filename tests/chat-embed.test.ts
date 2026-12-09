@@ -41,6 +41,7 @@ test("a disabled chat keeps its iframe allowlist and config but rejects session 
         expect(headers.get("x-frame-options")).toBeNull()
         expect(headers.get("content-security-policy")).toBe("frame-ancestors 'self' https://admin.example https://allowed.example")
         expect(await config(event)).toMatchObject({enabled: false, allowedHosts: ["allowed.example"]})
+        expect(headers.get("cache-control")).toBe("no-store")
         await expect(requireChatProject(event)).rejects.toMatchObject({statusCode: 403, statusMessage: "Chat disabled", data: {code: "CHAT_DISABLED"}})
         expect((await config(event)).supportEmail).toBe("help@example.test")
         project.enabled = true

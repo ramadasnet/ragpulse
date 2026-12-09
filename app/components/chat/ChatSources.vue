@@ -156,8 +156,7 @@ onBeforeUnmount(() => {
     max-width: min(300px, calc(100vw - 48px));
     padding: 6px;
     border-radius: var(--c-r-field);
-    background: var(--c-surface);
-    backdrop-filter: var(--c-blur, none);
+    background: var(--c-popover);
     border: 1px solid var(--c-border);
     box-shadow: 0 10px 30px -8px rgb(0 0 0 / 0.35);
     animation: src-in 0.14s var(--ease) both;
@@ -182,7 +181,7 @@ onBeforeUnmount(() => {
     font-weight: 600;
     letter-spacing: 0.03em;
     text-transform: uppercase;
-    color: var(--c-dim);
+    color: var(--c-muted);
 }
 .pop-list {
     list-style: none;
@@ -201,7 +200,7 @@ onBeforeUnmount(() => {
     color: var(--c-text);
 }
 a.pop-link:hover {
-    background: var(--c-surface-2);
+    background: var(--c-popover-hover);
 }
 .pop-link svg {
     flex-shrink: 0;

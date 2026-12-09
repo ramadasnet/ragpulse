@@ -31,7 +31,7 @@ const linkSources = computed(() => (props.message.sources || []).filter((s) => s
                 <span v-if="typing" class="typing" role="status" aria-label="Assistant is typing"><i /><i /><i /></span>
                 <p v-else-if="message.error" class="err"><CircleAlert :size="15" /> {{ message.error }}</p>
                 <p v-else-if="message.role === 'user'" v-show="userText" class="plain">{{ userText }}</p>
-                <ChatMarkdown v-else :content="displayContent" :streaming="message.streaming" />
+                <slot v-else name="content"><ChatMarkdown :content="displayContent" :streaming="message.streaming" /></slot>
                 <button v-if="message.translation && !message.streaming && !message.error" type="button" class="tr-toggle" @click="showOriginal = !showOriginal">
                     <Languages :size="11" aria-hidden="true" />
                     {{ showOriginal ? "Show translation" : "Translated · Show original" }}

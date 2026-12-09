@@ -1,5 +1,11 @@
 # Changelog
 
+## 26.503.1521
+
+- Improved the readability of chat references in light and dark Glass themes.
+- Warn before disabling chat when visitors are in active conversations.
+- Show the configured support email in the chat offline message.
+
 ## 26.497.12022
 
 - Appearance shows the footer save bar only when there are unsaved changes.

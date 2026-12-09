@@ -2,7 +2,7 @@
 export default defineEventHandler(async (event) => {
     setResponseHeaders(event, {
         "Access-Control-Allow-Origin": "*",
-        "Cache-Control": "public, max-age=30",
+        "Cache-Control": "no-store",
         Vary: "Origin"
     })
     const project = await requireChatProject(event, {checkOrigin: false, allowDisabled: true})

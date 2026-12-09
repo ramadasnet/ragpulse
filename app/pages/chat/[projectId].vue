@@ -2,6 +2,7 @@
 import {MessageSquarePlus, RotateCcw, X} from "@lucide/vue"
 import type {ChatTheme} from "#shared/types"
 import {DEFAULT_THEME} from "#shared/types"
+import {chatAvailabilityError} from "#shared/utils/chat-availability"
 import {isUploadNameAllowed, UPLOAD_MAX_PER_MESSAGE} from "#shared/utils/uploads"
 
 definePageMeta({layout: "blank"})
@@ -15,6 +16,7 @@ interface ChatConfig {
     icon?: string
     rateLimit: number
     hasSupport: boolean
+    supportEmail?: string
     /** Present when visitors may upload files (unset extensions = any type that isn't blocked) */
     uploads?: {extensions?: string[]; maxBytes: number}
 }
@@ -110,6 +112,7 @@ const welcome = computed<ChatUiMessage>(() => ({
     role: "assistant",
     content: phase.value === "offline" ? "Support is offline." : theme.value.welcomeMessage || DEFAULT_THEME.welcomeMessage
 }))
+const offlineSupportEmail = computed(() => (phase.value === "offline" ? config.value?.supportEmail : undefined))
 const remaining = computed(() => {
     const max = config.value?.rateLimit || 0
     if (!max || !session.value) return null
@@ -223,6 +226,7 @@ async function uploadOne(chip: PendingUpload, file: File, st: Stored) {
             const data: any = await res.json().catch(() => null)
             if (stale()) return
             chips.value = chips.value.filter((c) => c !== chip)
+            if (await recoverChatAvailability(res.status, data)) return
             uploadError.value = data?.statusMessage || data?.message || `Upload failed (${res.status})`
             if (res.status === 403 && session.value && /blocked/i.test(uploadError.value)) session.value.uploadsBlocked = true
             return
@@ -356,17 +360,19 @@ function chatVisible() {
 let lastPoll = 0
 async function loadSession(silent = false, resume?: Stored): Promise<void> {
     const st = resume ?? stored.value
+    const presenceOnly = streaming.value
+    const visible = chatVisible()
     // An ended conversation can't change anymore: no need to poll it
-    if (!st?.token || streaming.value || (!resume && ended.value)) return
+    if (!st?.token || (!resume && ended.value) || (presenceOnly && (resume || !visible))) return
     const version = resume ? ++conversationVersion : conversationVersion
     lastPoll = Date.now()
     try {
         const res = await $fetch<{session: PublicSession; messages: ChatUiMessage[]; token?: string}>(`${api}/sessions/${st.sessionId}`, {
             headers: {"x-session-token": st.token},
-            query: chatVisible() ? {visible: 1} : undefined
+            query: visible ? {visible: 1, ...(presenceOnly ? {presenceOnly: 1} : {})} : undefined
         })
         // Ignore a response for a conversation that was reset while the request was pending
-        if (version !== conversationVersion) return
+        if (presenceOnly || version !== conversationVersion || phase.value === "offline") return
         if (resume) {
             if (!res.token) throw new Error("Missing browser credential")
             const saved = readStored()
@@ -383,6 +389,9 @@ async function loadSession(silent = false, resume?: Stored): Promise<void> {
         phase.value = "chat"
     } catch (err: any) {
         if (version !== conversationVersion) return
+        const status = err?.statusCode || err?.response?.status
+        if ((await recoverChatAvailability(status, err?.data)) || version !== conversationVersion || phase.value === "offline") return
+        if (presenceOnly) return
         if (resume) {
             showBanner("Could not reopen the conversation from this link.")
             if (stored.value) return loadSession()
@@ -390,7 +399,6 @@ async function loadSession(silent = false, resume?: Stored): Promise<void> {
             return
         }
         if (stored.value?.token !== st.token) return
-        const status = err?.statusCode || err?.response?.status
         if (status === 401 || status === 404) {
             resetConversation()
             return
@@ -433,6 +441,7 @@ async function ensureSession(): Promise<Stored | null> {
             session.value = res.session
             return stored.value
         } catch (err) {
+            if (version !== conversationVersion || (await recoverFetchError(err))) return null
             if (version === conversationVersion) showBanner(errorText(err))
             return null
         }
@@ -529,7 +538,7 @@ function removeMessage(id: string) {
 
 async function send(content: string) {
     if (preview) return previewSend(content)
-    if (streaming.value || showLimit.value) return
+    if (phase.value !== "chat" || streaming.value || showLimit.value) return
     // Busy while the session is created, so a second submit can't start another one
     streaming.value = true
     const st = await ensureSession()
@@ -566,10 +575,11 @@ async function send(content: string) {
             const data: any = await res.json().catch(() => null)
             removeMessage(userId)
             removeMessage(botId)
+            draft.value = content
+            if (await recoverChatAvailability(res.status, data)) return
             if (res.status === 401) {
                 // A 401 also means the conversation ended: keep it visible (read-only) instead of clearing it
                 if (await showEndedSession(st)) {
-                    draft.value = content
                     showBanner("This conversation has ended, so your message was not sent.")
                     return
                 }
@@ -578,7 +588,6 @@ async function send(content: string) {
                 showBanner("Your conversation expired. Please try again.")
                 return
             }
-            draft.value = content
             showBanner(data?.statusMessage || data?.message || `Request failed (${res.status})`)
             return
         }
@@ -650,7 +659,7 @@ async function sendDetails(payload: {name: string; email: string}) {
         writeStored(stored.value)
         escalation.value = {...escalation.value, doneEmail: payload.email}
     } catch (err) {
-        emailError.value = errorText(err)
+        if (!(await recoverFetchError(err))) emailError.value = errorText(err)
     } finally {
         emailPending.value = false
     }
@@ -673,7 +682,7 @@ async function sendToTeam(payload: {name: string; email: string; question: strin
         writeStored(stored.value)
         limit.value = {...limit.value, sent: true}
     } catch (err) {
-        limitError.value = errorText(err)
+        if (!(await recoverFetchError(err))) limitError.value = errorText(err)
     } finally {
         limitPending.value = false
     }
@@ -712,7 +721,7 @@ function onEmbedMessage(e: MessageEvent) {
     if (parentParam && e.origin !== urlOrigin(parentParam)) return
     const wasOpen = panelOpen.value
     panelOpen.value = !!e.data.open
-    if (panelOpen.value && phase.value === "offline") checkOfflineChat()
+    if (panelOpen.value && phase.value === "offline") refreshChatAvailability()
     else if (panelOpen.value && phase.value === "chat") loadSession(true)
     else if (wasOpen && !panelOpen.value && phase.value === "chat") reportClosed()
 }
@@ -747,7 +756,7 @@ function scheduleViewportFit() {
 
 function onVisible() {
     if (document.visibilityState !== "visible") return
-    if (phase.value === "offline" && panelOpen.value) checkOfflineChat()
+    if (phase.value === "offline" && panelOpen.value) refreshChatAvailability()
     else if (phase.value === "chat" && Date.now() - lastPoll > 3000) loadSession(true)
 }
 
@@ -763,9 +772,9 @@ function reopenFromLink() {
 
 function startChat() {
     phase.value = "loading"
-    stored.value = readStored()
+    stored.value ??= readStored()
     if (reopenFromLink()) return
-    if (stored.value) loadSession()
+    if (stored.value?.token && !ended.value) loadSession()
     else {
         phase.value = "chat"
         // Avoid popping the keyboard on mobile
@@ -773,21 +782,49 @@ function startChat() {
     }
 }
 
-let offlineCheck: AbortController | undefined
-/** Refreshes a loaded offline frame without discarding its saved conversation. */
-async function checkOfflineChat() {
-    if (offlineCheck) return
-    offlineCheck = new AbortController()
-    try {
-        const latest = await $fetch<ChatConfig>(`${api}/config`, {cache: "no-store", signal: offlineCheck.signal})
-        if (!latest.enabled || offlineCheck?.signal.aborted) return
-        config.value = latest
-        startChat()
-    } catch {
-        // Keep the offline view until a check succeeds.
-    } finally {
-        offlineCheck = undefined
-    }
+function enterOffline() {
+    phase.value = "offline"
+    banner.value = ""
+    uploadError.value = ""
+    confirmDialog.value?.close()
+    previewFile.value = null
+}
+
+let availabilityCheck: Promise<void> | undefined
+let availabilityAbort: AbortController | undefined
+/** Checks both directions without discarding the saved conversation or any unsent draft. */
+function refreshChatAvailability(resumeChat = true) {
+    if (availabilityCheck) return availabilityCheck
+    const controller = (availabilityAbort = new AbortController())
+    availabilityCheck = $fetch<ChatConfig>(`${api}/config`, {cache: "no-store", signal: controller.signal})
+        .then((latest) => {
+            if (controller.signal.aborted) return
+            config.value = latest
+            if (!latest.enabled) enterOffline()
+            else if (resumeChat && phase.value === "offline" && !streaming.value) startChat()
+        })
+        .catch((err) => {
+            if (controller.signal.aborted || err?.statusCode !== 404) return
+            if (config.value?.supportEmail) config.value = {...config.value, supportEmail: undefined}
+            enterOffline()
+        })
+        .finally(() => {
+            availabilityCheck = undefined
+            availabilityAbort = undefined
+        })
+    return availabilityCheck
+}
+
+async function recoverChatAvailability(status?: number, body?: Parameters<typeof chatAvailabilityError>[1]) {
+    const availability = chatAvailabilityError(status, body)
+    if (!availability) return false
+    if (availability === "disabled") enterOffline()
+    await refreshChatAvailability(false)
+    return availability === "disabled" || phase.value === "offline"
+}
+
+function recoverFetchError(err: any) {
+    return recoverChatAvailability(err?.statusCode || err?.response?.status, err?.data)
 }
 
 let pollTimer: ReturnType<typeof setInterval> | undefined
@@ -830,7 +867,7 @@ onMounted(() => {
     if (phase.value !== "offline") startChat()
     pollTimer = setInterval(() => {
         if (document.visibilityState !== "visible") return
-        if (phase.value === "offline" && panelOpen.value) checkOfflineChat()
+        if (phase.value === "offline" && panelOpen.value) refreshChatAvailability()
         else if (phase.value === "chat") loadSession(true)
     }, POLL_MS)
     window.addEventListener("focus", onVisible)
@@ -838,7 +875,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-    offlineCheck?.abort()
+    availabilityAbort?.abort()
     clearInterval(pollTimer)
     clearTimeout(bannerTimer)
     window.removeEventListener("keydown", onKeydown)
@@ -875,8 +912,14 @@ onBeforeUnmount(() => {
 
         <main ref="scroller" class="rp-scroll" aria-live="polite" @scroll.passive="onScroll">
             <div class="rp-col">
-                <ChatBubble :message="welcome" :bot-initial="botInitial" :bot-icon="botIcon" />
-                <template v-for="(m, i) in messages" :key="m._id">
+                <ChatBubble :message="welcome" :bot-initial="botInitial" :bot-icon="botIcon">
+                    <template v-if="offlineSupportEmail" #content>
+                        <p class="rp-offline-notice">
+                            {{ welcome.content }} You can email us at <a :href="`mailto:${encodeURIComponent(offlineSupportEmail).replace('%40', '@')}`">{{ offlineSupportEmail }}</a>.
+                        </p>
+                    </template>
+                </ChatBubble>
+                <template v-for="(m, i) in phase === 'offline' ? [] : messages" :key="m._id">
                     <ChatBubble :message="m" :bot-initial="botInitial" :bot-icon="botIcon" :grouped="i > 0 ? messages[i - 1]!.role === m.role && m.role !== 'user' : m.role === 'assistant'" @preview="previewFile = $event">
                         <ChatEmailCard
                             v-if="escalation && escalation.messageId === m._id && !preview && !ended && (escalation.doneEmail || !session?.visitorEmail || !session?.visitorName)"
@@ -1100,6 +1143,15 @@ onBeforeUnmount(() => {
     to {
         transform: rotate(360deg);
     }
+}
+.rp-offline-notice {
+    margin: 0;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+.rp-offline-notice a {
+    color: inherit;
+    text-decoration: underline;
 }
 /* Keeps an open sources overlay above the following messages */
 .rp .msg:has(.src-pop) {

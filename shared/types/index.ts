@@ -235,8 +235,10 @@ export interface ChatSession {
     humanHandledBy?: {userId?: string; name: string; via?: "admin" | "mcp"}
     /** The "team didn't take over, answer comes by email" notice was posted into this chat at this time, or a takeover ended: older open questions get no notice */
     emailFallbackAt?: Date
-    /** Last time the visitor had the chat open and visible */
+    /** Last time a visible visitor requested the transcript or sent a message */
     visitorSeenAt?: Date
+    /** Last visibility heartbeat sent without requesting the transcript */
+    visitorPresentAt?: Date
     visitorAway?: true
     adminReplyEmailPendingAt?: Date
     adminReplyEmailPendingId?: string

@@ -1,18 +1,20 @@
 import {expect, test} from "bun:test"
 import {runInNewContext} from "node:vm"
 import {createError} from "h3"
+import {chatAvailabilityError} from "../shared/utils/chat-availability"
 import {getChatProject, publicChatConfig, publicUploadConfig, requireChatProject} from "../server/utils/chat-public"
 import {allowedHostPatterns, frameAncestors} from "../server/utils/domains"
 
 test("a disabled chat keeps its iframe allowlist and config but rejects session requests", async () => {
     const globals = globalThis as typeof globalThis & Record<string, unknown>
     const id = "disabled-embed-fixture"
-    const project = {_id: id, title: "Demo", enabled: false, allowedDomains: ["https://allowed.example"]}
+    const project = {_id: id, title: "Demo", enabled: false, allowedDomains: ["https://allowed.example"], supportEmail: "help@example.test"}
     const headers = new Headers({"X-Frame-Options": "DENY"})
     const stubs = {
         defineEventHandler: (handler: unknown) => handler,
         getRequestPath: () => `/chat/${id}`,
         getRouterParam: () => id,
+        getRequestHeader: () => undefined,
         useCollections: async () => ({projects: {findOne: async ({_id}: {_id: string}) => (_id === id ? project : null)}}),
         useRuntimeConfig: () => ({public: {adminUrl: "https://admin.example"}}),
         urlOrigin: (url: string) => new URL(url).origin,
@@ -39,13 +41,28 @@ test("a disabled chat keeps its iframe allowlist and config but rejects session 
         expect(headers.get("x-frame-options")).toBeNull()
         expect(headers.get("content-security-policy")).toBe("frame-ancestors 'self' https://admin.example https://allowed.example")
         expect(await config(event)).toMatchObject({enabled: false, allowedHosts: ["allowed.example"]})
-        await expect(requireChatProject(event)).rejects.toMatchObject({statusCode: 404})
+        expect(headers.get("cache-control")).toBe("no-store")
+        await expect(requireChatProject(event)).rejects.toMatchObject({statusCode: 403, statusMessage: "Chat disabled", data: {code: "CHAT_DISABLED"}})
+        expect((await config(event)).supportEmail).toBe("help@example.test")
+        project.enabled = true
+        expect((await config(event)).supportEmail).toBeUndefined()
+        project.enabled = false
+        project.supportEmail = ""
+        expect((await config(event)).supportEmail).toBeUndefined()
     } finally {
         for (const [name, descriptor] of originals) {
             if (descriptor) Object.defineProperty(globals, name, descriptor)
             else delete globals[name]
         }
     }
+})
+
+test("an open chat rechecks its config for a disabled or missing project, not other request failures", () => {
+    expect(chatAvailabilityError(403, {data: {code: "CHAT_DISABLED"}})).toBe("disabled")
+    expect(chatAvailabilityError(404)).toBe("missing")
+    expect(chatAvailabilityError(403)).toBeUndefined()
+    expect(chatAvailabilityError(401)).toBeUndefined()
+    expect(chatAvailabilityError(503)).toBeUndefined()
 })
 
 test.each([false, true])("the open embed tracks viewport bounds and clears them while zoomed (email link=%p)", async (fromEmail) => {

@@ -76,7 +76,7 @@ down:
 # Update dependencies (within their semver ranges) and set new version
 update:
 	bun update
-	npm pkg set version=$(shell date '+%y.%-V%u.1%H%M')
+	npm pkg set version=$(shell date '+%g %V %u %H %M' | awk '{print $$1"."($$2+0)$$3"."($$4*100+$$5)}')
 	bun run check
 
 .PHONY: clean install build build-admin build-chat build-landing check typecheck test db dev dev-admin dev-chat dev-landing start docker-build up down update

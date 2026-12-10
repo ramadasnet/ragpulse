@@ -79,6 +79,8 @@ function isPresetActive(p: (typeof CHAT_THEME_PRESETS)[number]) {
 }
 
 function reset() {
+    iconUploadSeq++
+    iconUploading.value = false
     if (original.value) form.value = JSON.parse(original.value)
     agentIcon.value = originalAgentIcon.value
 }
@@ -87,19 +89,28 @@ function reset() {
 const toast = useToast()
 const iconInput = ref<HTMLInputElement | null>(null)
 const iconUploading = ref(false)
+let iconUploadSeq = 0
+
+function clearAgentIcon() {
+    iconUploadSeq++
+    iconUploading.value = false
+    agentIcon.value = ""
+}
 
 async function onAgentIconFile(e: Event) {
     const input = e.target as HTMLInputElement
     const file = input.files?.[0]
     input.value = ""
     if (!file) return
+    const seq = ++iconUploadSeq
     iconUploading.value = true
     try {
         const icon = await fileToIcon(file)
+        if (seq !== iconUploadSeq) return
         if (!icon) toast.error("Choose an image file of at most 5 MB")
         else agentIcon.value = icon
     } finally {
-        iconUploading.value = false
+        if (seq === iconUploadSeq) iconUploading.value = false
     }
 }
 
@@ -223,7 +234,7 @@ async function save() {
                             <div class="icon-row">
                                 <ProjectMark :title="form.botName" :icon="agentIcon || project?.icon" class="icon-preview" />
                                 <UiButton size="sm" :loading="iconUploading" @click="iconInput?.click()"><ImageUp :size="14" /> Upload image</UiButton>
-                                <UiButton v-if="agentIcon" size="sm" variant="ghost" @click="agentIcon = ''">Use project icon</UiButton>
+                                <UiButton v-if="agentIcon" size="sm" variant="ghost" @click="clearAgentIcon">Use project icon</UiButton>
                             </div>
                             <input ref="iconInput" type="file" accept="image/*" hidden @change="onAgentIconFile" />
                         </UiField>

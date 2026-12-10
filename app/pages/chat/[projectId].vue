@@ -71,7 +71,8 @@ const vars = computed(() => chatThemeVars(theme.value))
 const title = computed(() => titleOverride.value || config.value?.title || "Chat")
 const botName = computed(() => theme.value.botName || title.value)
 const botInitial = computed(() => (botName.value.trim()[0] || "A").toUpperCase())
-const botIcon = computed(() => config.value?.icon)
+const iconOverride = ref<string | null>(null)
+const botIcon = computed(() => (iconOverride.value === null ? config.value?.icon : iconOverride.value || undefined))
 
 useHead({
     title: computed(() => `${botName.value} · ${title.value}`),
@@ -707,6 +708,7 @@ function onMessage(e: MessageEvent) {
     if (e.origin !== adminOrigin || e.data?.type !== "ragpulse:theme") return
     if (e.data.theme && typeof e.data.theme === "object") themeOverride.value = e.data.theme
     if (typeof e.data.title === "string") titleOverride.value = e.data.title
+    if (typeof e.data.icon === "string") iconOverride.value = e.data.icon
 }
 
 // The widget was closed: clears the server-side presence flag so pending team answers get emailed

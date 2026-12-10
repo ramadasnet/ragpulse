@@ -223,7 +223,7 @@ When a project is created, its website's home page and stylesheets are analyzed 
 custom properties, buttons, links, page background) and the chat theme preset with the closest colours is selected,
 in light or dark mode like the website. It can be changed any time under **Appearance**. The website's favicon becomes
 the project icon, falling back to a two-letter mark when none is found; it can be changed under **Settings**. The chat shows
-the icon as the assistant's avatar.
+the icon as the assistant's avatar, or a different agent icon when one is set under **Appearance**.
 
 ### Knowledge
 

@@ -180,6 +180,8 @@ export const projectUpdateSchema = z
         allowedDomains: z.array(z.string().max(300)).max(50, "At most 50 allowed domains"),
         /** Image data URI; empty string resets the icon to the two-letter mark */
         icon: z.union([z.literal(""), iconSchema]),
+        /** Image data URI; empty string falls back to the project icon */
+        agentIcon: z.union([z.literal(""), iconSchema]),
         refreshIntervalHours: z.number().refine(isRefreshInterval, "Manual only (0) or 1 to 336 hours"),
         ingestDetail: z.enum(INGEST_DETAILS),
         escalationWebhook: escalationWebhookSchema,
@@ -253,6 +255,10 @@ export function buildProjectUpdate(project: Project, patch: ProjectUpdateInput):
         if (patch.icon) $set.icon = patch.icon
         else $unset.icon = ""
     }
+    if (patch.agentIcon !== undefined) {
+        if (patch.agentIcon) $set.agentIcon = patch.agentIcon
+        else $unset.agentIcon = ""
+    }
     if (patch.allowedDomains) {
         const normalized: string[] = []
         for (const raw of patch.allowedDomains) {
@@ -301,7 +307,7 @@ export async function listProjectSummaries(user: User) {
     const {projects, sources, faqs, chunks, sessions, questions} = await useCollections()
     const ids = accessibleProjectIds(user)
     const list = await projects
-        .find(ids ? {_id: {$in: ids}} : {})
+        .find(ids ? {_id: {$in: ids}} : {}, {projection: {agentIcon: 0}})
         .sort({createdAt: 1})
         .toArray()
     if (!list.length) return []

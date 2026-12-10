@@ -196,8 +196,8 @@ export function publicChatConfig(project: Project, settings: Pick<AppSettings, "
         title: project.title,
         website: project.website,
         theme: {...DEFAULT_THEME, ...project.theme, botName: project.theme?.botName || project.title},
-        /** Project icon URL (versioned so caches refresh when the project changes) */
-        icon: project.icon ? `/api/chat/${project._id}/icon?v=${new Date(project.updatedAt).getTime()}` : undefined,
+        /** Agent icon URL (custom agent icon, else the project icon; versioned so caches refresh when the project changes) */
+        icon: project.agentIcon || project.icon ? `/api/chat/${project._id}/icon?v=${new Date(project.updatedAt).getTime()}` : undefined,
         rateLimit: projectRateLimit(project, settings),
         hasSupport: !!project.supportEmail,
         supportEmail: project.enabled ? undefined : project.supportEmail || undefined,

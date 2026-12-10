@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {MessageSquare, Moon, Palette, PanelLeft, PanelRight, SlidersHorizontal, Sun} from "@lucide/vue"
+import {ImageUp, MessageSquare, Moon, Palette, PanelLeft, PanelRight, SlidersHorizontal, Sun} from "@lucide/vue"
 import type {ChatTheme, Project, ProjectPermission} from "#shared/types"
 
 type ProjectWithPerms = Project & {permissions: ProjectPermission[]}
@@ -18,17 +18,21 @@ const {data: project, error} = useFetch<ProjectWithPerms>(() => `/api/projects/$
 
 const form = ref<ChatTheme | null>(null)
 const original = ref("")
+const agentIcon = ref("")
+const originalAgentIcon = ref("")
 watch(
     project,
     (p) => {
         if (!p) return
         form.value = resolveChatTheme({...p.theme, botName: p.theme?.botName || p.title})
         original.value = JSON.stringify(form.value)
+        agentIcon.value = p.agentIcon || ""
+        originalAgentIcon.value = agentIcon.value
     },
     {immediate: true}
 )
 
-const dirty = computed(() => !!form.value && JSON.stringify(form.value) !== original.value)
+const dirty = computed(() => (!!form.value && JSON.stringify(form.value) !== original.value) || agentIcon.value !== originalAgentIcon.value)
 
 // Radio-group keyboard behaviour for the style tiles: one tab stop, arrow keys move and select
 const styleTiles = ref<HTMLButtonElement[]>([])
@@ -75,7 +79,39 @@ function isPresetActive(p: (typeof CHAT_THEME_PRESETS)[number]) {
 }
 
 function reset() {
+    iconUploadSeq++
+    iconUploading.value = false
     if (original.value) form.value = JSON.parse(original.value)
+    agentIcon.value = originalAgentIcon.value
+}
+
+// ----- Agent icon -----
+const toast = useToast()
+const iconInput = ref<HTMLInputElement | null>(null)
+const iconUploading = ref(false)
+let iconUploadSeq = 0
+
+function clearAgentIcon() {
+    iconUploadSeq++
+    iconUploading.value = false
+    agentIcon.value = ""
+}
+
+async function onAgentIconFile(e: Event) {
+    const input = e.target as HTMLInputElement
+    const file = input.files?.[0]
+    input.value = ""
+    if (!file) return
+    const seq = ++iconUploadSeq
+    iconUploading.value = true
+    try {
+        const icon = await fileToIcon(file)
+        if (seq !== iconUploadSeq) return
+        if (!icon) toast.error("Choose an image file of at most 5 MB")
+        else agentIcon.value = icon
+    } finally {
+        if (seq === iconUploadSeq) iconUploading.value = false
+    }
 }
 
 // ---------- Live preview ----------
@@ -86,9 +122,10 @@ const previewSrc = computed(() => `${chatBase}/chat/${projectId.value}?preview=1
 
 function postTheme() {
     if (!form.value || !frame.value?.contentWindow) return
-    frame.value.contentWindow.postMessage({type: "ragpulse:theme", theme: {...form.value}, title: project.value?.title}, chatOrigin)
+    frame.value.contentWindow.postMessage({type: "ragpulse:theme", theme: {...form.value}, title: project.value?.title, icon: agentIcon.value || project.value?.icon || ""}, chatOrigin)
 }
 watch(form, postTheme, {deep: true})
+watch(agentIcon, postTheme)
 
 function onMessage(e: MessageEvent) {
     if (e.origin === chatOrigin && e.source === frame.value?.contentWindow && e.data?.type === "ragpulse:ready") postTheme()
@@ -102,9 +139,9 @@ const previewStyle = computed(() => (form.value?.style === "auto" ? platformChat
 const launcherInk = computed(() => chatInkOn(form.value?.accent || "#000000"))
 
 async function save() {
-    if (!form.value || !valid.value) return
+    if (!form.value || !valid.value || iconUploading.value) return
     const theme = {...form.value, botName: form.value.botName.trim()}
-    const updated = await run(() => $fetch<ProjectWithPerms>(`/api/projects/${projectId.value}`, {method: "PATCH", body: {theme}}), "Appearance saved")
+    const updated = await run(() => $fetch<ProjectWithPerms>(`/api/projects/${projectId.value}`, {method: "PATCH", body: {theme, ...(agentIcon.value !== originalAgentIcon.value ? {agentIcon: agentIcon.value} : {})}}), "Appearance saved")
     if (updated) {
         project.value = updated
         refreshProjects().catch(() => {})
@@ -193,6 +230,14 @@ async function save() {
                 <UiCard title="Content">
                     <template #icon><MessageSquare :size="18" /></template>
                     <div class="stack" style="--gap: 14px">
+                        <UiField label="Agent icon" hint="Shown next to the agent's messages in the chat. Uses the project icon when not set.">
+                            <div class="icon-row">
+                                <ProjectMark :title="form.botName" :icon="agentIcon || project?.icon" class="icon-preview" />
+                                <UiButton size="sm" :loading="iconUploading" @click="iconInput?.click()"><ImageUp :size="14" /> Upload image</UiButton>
+                                <UiButton v-if="agentIcon" size="sm" variant="ghost" @click="clearAgentIcon">Use project icon</UiButton>
+                            </div>
+                            <input ref="iconInput" type="file" accept="image/*" hidden @change="onAgentIconFile" />
+                        </UiField>
                         <UiInput v-model="form.botName" label="Bot name" maxlength="60" :error="errors.botName" />
                         <UiTextarea v-model="form.welcomeMessage" label="Welcome message" :rows="3" maxlength="1000" hint="Shown as the first message. Markdown supported." />
                         <UiInput v-model="form.placeholder" label="Input placeholder" maxlength="120" />
@@ -233,7 +278,7 @@ async function save() {
                 <span class="dot warn" />
                 <span class="grow small">Unsaved changes</span>
                 <UiButton variant="ghost" size="sm" :disabled="saving" @click="reset">Discard</UiButton>
-                <UiButton variant="primary" size="sm" :loading="saving" :disabled="!valid" @click="save">Save changes</UiButton>
+                <UiButton variant="primary" size="sm" :loading="saving" :disabled="!valid || iconUploading" @click="save">Save changes</UiButton>
             </div>
         </Transition>
     </div>

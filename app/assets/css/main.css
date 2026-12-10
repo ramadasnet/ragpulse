@@ -32,6 +32,23 @@ hr {
     border-top: 1px solid var(--border);
     margin: 16px 0;
 }
+.icon-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.icon-preview {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    flex-shrink: 0;
+    background: linear-gradient(135deg, var(--accent), #5eead4);
+    color: var(--accent-ink);
+}
 /* ---------- Layout helpers ---------- */
 .stack {
     display: flex;

@@ -40,13 +40,13 @@ describe("startup settings", () => {
     })
 
     test("loads settings.json and RAG_ variables, replacing NUXT_ variables", async () => {
-        Object.assign(process.env, {RAG_smtp_pass: "token", RAG_public_adminUrl: "https://admin.example.com", RAG_sync_tickSeconds: "30", RAG_mongodb_uri: "", NUXT_SMTP_PASS: "old"})
+        Object.assign(process.env, {RAG_smtp_pass: "token", RAG_public_adminUrl: "https://portal.example.com", RAG_sync_tickSeconds: "30", RAG_mongodb_uri: "", NUXT_SMTP_PASS: "old"})
 
         await loadStartupSettings(root)
 
         expect(process.env.NUXT_SMTP_PASS).toBe("token")
         expect(process.env.NUXT_SMTP_HOST).toBe("smtp.mx.cloudflare.net")
-        expect(process.env.NUXT_PUBLIC_ADMIN_URL).toBe("https://admin.example.com")
+        expect(process.env.NUXT_PUBLIC_ADMIN_URL).toBe("https://portal.example.com")
         expect(process.env.NUXT_SYNC_TICK_SECONDS).toBe("30")
         expect(process.env.NUXT_MONGODB_URI).toBe("mongodb://127.0.0.1:27017/ragpulse?directConnection=true")
         expect(fetchSpy).not.toHaveBeenCalled()

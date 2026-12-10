@@ -16,7 +16,7 @@ test("a disabled chat keeps its iframe allowlist and config but rejects session 
         getRouterParam: () => id,
         getRequestHeader: () => undefined,
         useCollections: async () => ({projects: {findOne: async ({_id}: {_id: string}) => (_id === id ? project : null)}}),
-        useRuntimeConfig: () => ({public: {adminUrl: "https://admin.example"}}),
+        useRuntimeConfig: () => ({public: {adminUrl: "https://portal.example"}}),
         urlOrigin: (url: string) => new URL(url).origin,
         getAppSettings: async () => ({defaultRateLimit: 10}),
         setResponseHeaders: (_event: unknown, values: Record<string, string>) => {
@@ -39,7 +39,7 @@ test("a disabled chat keeps its iframe allowlist and config but rejects session 
         const event = {} as Parameters<typeof chatSecurity>[0]
         await chatSecurity(event)
         expect(headers.get("x-frame-options")).toBeNull()
-        expect(headers.get("content-security-policy")).toBe("frame-ancestors 'self' https://admin.example https://allowed.example")
+        expect(headers.get("content-security-policy")).toBe("frame-ancestors 'self' https://portal.example https://allowed.example")
         expect(await config(event)).toMatchObject({enabled: false, allowedHosts: ["allowed.example"]})
         expect(headers.get("cache-control")).toBe("no-store")
         await expect(requireChatProject(event)).rejects.toMatchObject({statusCode: 403, statusMessage: "Chat disabled", data: {code: "CHAT_DISABLED"}})

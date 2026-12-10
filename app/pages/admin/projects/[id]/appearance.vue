@@ -139,7 +139,7 @@ const previewStyle = computed(() => (form.value?.style === "auto" ? platformChat
 const launcherInk = computed(() => chatInkOn(form.value?.accent || "#000000"))
 
 async function save() {
-    if (!form.value || !valid.value) return
+    if (!form.value || !valid.value || iconUploading.value) return
     const theme = {...form.value, botName: form.value.botName.trim()}
     const updated = await run(() => $fetch<ProjectWithPerms>(`/api/projects/${projectId.value}`, {method: "PATCH", body: {theme, ...(agentIcon.value !== originalAgentIcon.value ? {agentIcon: agentIcon.value} : {})}}), "Appearance saved")
     if (updated) {
@@ -278,7 +278,7 @@ async function save() {
                 <span class="dot warn" />
                 <span class="grow small">Unsaved changes</span>
                 <UiButton variant="ghost" size="sm" :disabled="saving" @click="reset">Discard</UiButton>
-                <UiButton variant="primary" size="sm" :loading="saving" :disabled="!valid" @click="save">Save changes</UiButton>
+                <UiButton variant="primary" size="sm" :loading="saving" :disabled="!valid || iconUploading" @click="save">Save changes</UiButton>
             </div>
         </Transition>
     </div>

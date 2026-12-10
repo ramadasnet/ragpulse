@@ -1,5 +1,9 @@
 # Changelog
 
+## 26.504.2138
+
+- Added an optional **Agent icon** under **Appearance**, shown as the agent's avatar in the visitor chat instead of the project icon.
+
 ## 26.504.2013
 
 - Updated dependencies.

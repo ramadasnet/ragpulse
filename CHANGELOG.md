@@ -1,5 +1,10 @@
 # Changelog
 
+## 26.504.2013
+
+- Updated dependencies.
+- The setup guide uses `portal.example.com` as the sample admin hostname.
+
 ## 26.503.1521
 
 - Improved the readability of chat references in light and dark Glass themes.

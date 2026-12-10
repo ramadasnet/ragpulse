@@ -78,6 +78,8 @@ export interface Project {
     chatUrl?: string
     /** Project icon as a data URI (usually the website favicon). Falls back to the two-letter mark when unset. */
     icon?: string
+    /** Agent avatar in the visitor chat as a data URI. Unset = the project icon. */
+    agentIcon?: string
     systemInstructions: string
     /** Model id of the configured AI provider, e.g. `openrouter/free`. Empty = the default model of the Global Settings. */
     model: string

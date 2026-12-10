@@ -30,6 +30,19 @@ test("validates the admin reply cooldown and optional project chat URL", () => {
     expect(buildProjectUpdate(project, projectUpdateSchema.parse({chatUrl: ""})).$unset.chatUrl).toBe("")
 })
 
+test("project agentIcon validates, sets, resets and drives the public chat icon", () => {
+    Object.assign(globalThis, {allowedHostPatterns: () => []})
+    const project = {_id: "p1", updatedAt: new Date()} as Project
+    const uri = "data:image/png;base64,AAAA"
+    expect(buildProjectUpdate(project, projectUpdateSchema.parse({agentIcon: uri})).$set.agentIcon).toBe(uri)
+    expect(buildProjectUpdate(project, projectUpdateSchema.parse({agentIcon: ""})).$unset.agentIcon).toBe("")
+    expect(projectUpdateSchema.safeParse({agentIcon: "nope"}).success).toBe(false)
+    expect(publicChatConfig(project, {defaultRateLimit: 0}).icon).toBeUndefined()
+    expect(publicChatConfig({...project, icon: uri}, {defaultRateLimit: 0}).icon).toBeDefined()
+    const agentOnly = publicChatConfig({...project, agentIcon: uri}, {defaultRateLimit: 0}).icon
+    expect(agentOnly).toBe(`/api/chat/p1/icon?v=${project.updatedAt.getTime()}`)
+})
+
 test("only admins can change the email Chat URL", async () => {
     const project = {_id: "project", chatUrl: "https://example.test/support"} as Project
     let role = "assistant"

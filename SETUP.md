@@ -33,7 +33,7 @@ The images are public, built for `amd64` and `arm64`, and updated on every relea
 You will need:
 
 - **A Linux server** (or a Mac / Windows machine for testing) with at least 1 GB of RAM. Add 1 GB more if MongoDB runs on the same machine.
-- **Two hostnames** pointing at your server(s), for example `admin.example.com` and `chat.example.com`. They can be on the same machine.
+- **Two hostnames** pointing at your server(s), for example `portal.example.com` and `chat.example.com`. They can be on the same machine.
 - **HTTPS** in front of both apps. The admin session cookie is only accepted over HTTPS (or on `localhost`), so sign-in won't work over plain
   HTTP on a real domain. Section 6 shows how to set up HTTPS with Caddy.
 - **An AI provider API key.** The defaults use [OpenRouter](https://openrouter.ai/keys), which gives you chat and embedding models with a
@@ -130,15 +130,15 @@ mongosh "mongodb+srv://ragpulse:<password>@cluster0.abcde.mongodb.net/ragpulse" 
 
 Collect these before you configure anything. You'll need them in section 5.
 
-| What                  | How to get it                                                                                                                                                                                                                                                                                               |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **App secret**        | Run `openssl rand -base64 32`. It seals the admin session cookie and hashes visitor IPs. Keep it stable: changing it signs everyone out.                                                                                                                                                                    |
-| **MongoDB URI**       | From section 3.                                                                                                                                                                                                                                                                                             |
-| **AI provider key**   | For example an [OpenRouter API key](https://openrouter.ai/keys). You can also add or change keys later on **Global Settings → AI Providers**.                                                                                                                                                               |
-| **Admin emails**      | The email addresses of the first admins, comma separated. They must match the Google or Microsoft accounts they sign in with.                                                                                                                                                                               |
-| **Google sign-in**    | In Google Cloud, [create an OAuth client ID](https://support.google.com/cloud/answer/6158849) of type **Web application** ([details](https://developers.google.com/identity/protocols/oauth2/web-server)). Authorized redirect URI: `https://admin.example.com/auth/google`. Copy the client ID and secret. |
-| **Microsoft sign-in** | In Microsoft Entra ID, [register an application](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app) with a **Web** redirect URI `https://admin.example.com/auth/microsoft`, then create a client secret. Use tenant `common` for any account, or your tenant ID.            |
-| **SMTP** (optional)   | The default is [Cloudflare Email Service](https://developers.cloudflare.com/email-service/api/send-emails/smtp/): an API token with **Email Sending: Edit** and a sender address on a domain onboarded for Email Sending. Any other SMTP server works too.                                                  |
+| What                  | How to get it                                                                                                                                                                                                                                                                                                |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **App secret**        | Run `openssl rand -base64 32`. It seals the admin session cookie and hashes visitor IPs. Keep it stable: changing it signs everyone out.                                                                                                                                                                     |
+| **MongoDB URI**       | From section 3.                                                                                                                                                                                                                                                                                              |
+| **AI provider key**   | For example an [OpenRouter API key](https://openrouter.ai/keys). You can also add or change keys later on **Global Settings → AI Providers**.                                                                                                                                                                |
+| **Admin emails**      | The email addresses of the first admins, comma separated. They must match the Google or Microsoft accounts they sign in with.                                                                                                                                                                                |
+| **Google sign-in**    | In Google Cloud, [create an OAuth client ID](https://support.google.com/cloud/answer/6158849) of type **Web application** ([details](https://developers.google.com/identity/protocols/oauth2/web-server)). Authorized redirect URI: `https://portal.example.com/auth/google`. Copy the client ID and secret. |
+| **Microsoft sign-in** | In Microsoft Entra ID, [register an application](https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app) with a **Web** redirect URI `https://portal.example.com/auth/microsoft`, then create a client secret. Use tenant `common` for any account, or your tenant ID.            |
+| **SMTP** (optional)   | The default is [Cloudflare Email Service](https://developers.cloudflare.com/email-service/api/send-emails/smtp/): an API token with **Email Sending: Edit** and a sender address on a domain onboarded for Email Sending. Any other SMTP server works too.                                                   |
 
 You need at least one sign-in provider. Configure both if your team uses both.
 
@@ -176,7 +176,7 @@ chmod 600 .env
 Edit `.env` and fill in at least:
 
 ```bash
-RAG_public_adminUrl=https://admin.example.com
+RAG_public_adminUrl=https://portal.example.com
 RAG_public_chatUrl=https://chat.example.com
 RAG_appSecret=<output of openssl rand -base64 32>
 RAG_admin_emails=you@example.com
@@ -186,12 +186,12 @@ RAG_openrouter_apiKey=sk-or-...
 
 RAG_oauth_google_clientId=...
 RAG_oauth_google_clientSecret=...
-RAG_oauth_google_redirectURL=https://admin.example.com/auth/google
+RAG_oauth_google_redirectURL=https://portal.example.com/auth/google
 # and/or
 RAG_oauth_microsoft_clientId=...
 RAG_oauth_microsoft_clientSecret=...
 RAG_oauth_microsoft_tenant=common
-RAG_oauth_microsoft_redirectURL=https://admin.example.com/auth/microsoft
+RAG_oauth_microsoft_redirectURL=https://portal.example.com/auth/microsoft
 
 # Optional email
 RAG_smtp_pass=<Cloudflare API token or SMTP password>
@@ -212,11 +212,11 @@ Write a `settings.production.json` with only the values you want to change. It u
     "mongodb": {"uri": "mongodb+srv://ragpulse:<password>@cluster0.abcde.mongodb.net/ragpulse?retryWrites=true&w=majority"},
     "openrouter": {"apiKey": "sk-or-..."},
     "oauth": {
-        "google": {"clientId": "...", "clientSecret": "...", "redirectURL": "https://admin.example.com/auth/google"}
+        "google": {"clientId": "...", "clientSecret": "...", "redirectURL": "https://portal.example.com/auth/google"}
     },
     "smtp": {"pass": "...", "from": "Support <support@example.com>"},
     "public": {
-        "adminUrl": "https://admin.example.com",
+        "adminUrl": "https://portal.example.com",
         "chatUrl": "https://chat.example.com"
     }
 }
@@ -335,7 +335,7 @@ The ports above only listen on `127.0.0.1`, so a reverse proxy has to publish th
 HTTPS certificates automatically. Point both DNS names at the server, then use this `/etc/caddy/Caddyfile`:
 
 ```
-admin.example.com {
+portal.example.com {
     reverse_proxy 127.0.0.1:3000
 }
 
@@ -346,7 +346,7 @@ chat.example.com {
 
 ```bash
 sudo systemctl reload caddy
-curl -sI https://admin.example.com/login | head -1    # HTTP/2 200
+curl -sI https://portal.example.com/login | head -1    # HTTP/2 200
 curl -sI https://chat.example.com/embed.js | head -1  # HTTP/2 200
 ```
 
@@ -364,7 +364,7 @@ Each host runs one app. Both need the **same configuration** (same `.env`, setti
 MongoDB, which is why MongoDB Atlas is the easiest choice here. If you host MongoDB yourself, put it on a private network both hosts can
 reach, with authentication enabled. Don't expose it to the internet without credentials and TLS.
 
-**Admin host** (`admin.example.com`), `compose.yml`:
+**Admin host** (`portal.example.com`), `compose.yml`:
 
 ```yaml
 services:
@@ -420,17 +420,17 @@ Nobody can sign in unless they are listed as an admin or were invited.
 
 1. **First admins:** every address in `RAG_admin_emails` (or `admin.emails`) becomes an **Admin** on its first sign-in, and stays an admin
    while it is listed. The email must be the one on the Google or Microsoft account, and Google accounts must have a verified email.
-2. **Sign in:** open `https://admin.example.com/login` and pick Google or Microsoft. After signing in you land on the **Dashboard**.
+2. **Sign in:** open `https://portal.example.com/login` and pick Google or Microsoft. After signing in you land on the **Dashboard**.
 3. **Invite the rest of the team** from **Users → Invite user**:
     - **Admin:** full access to all projects, users, Global Settings and System.
     - **Assistant:** access to selected projects only, with per-project permissions (analytics, conversations, escalated questions,
       knowledge, settings).
 
-    With email configured, the invitee gets a message with the sign-in link. Otherwise send them `https://admin.example.com/login` yourself.
+    With email configured, the invitee gets a message with the sign-in link. Otherwise send them `https://portal.example.com/login` yourself.
     Invited users sign in with the same Google or Microsoft account email.
 
 If sign-in fails, the login page shows why: "This account has not been invited" means the email isn't listed or invited. A redirect error
-from Google or Microsoft means the redirect URI in the OAuth app doesn't exactly match `https://admin.example.com/auth/google` (or
+from Google or Microsoft means the redirect URI in the OAuth app doesn't exactly match `https://portal.example.com/auth/google` (or
 `/auth/microsoft`).
 
 ## 8. Create a project and test it
@@ -480,23 +480,23 @@ Then open **Global Settings → AI Providers**. Keys from the environment are te
     ```
 
 If all of this works, RAGPulse is set up. Optionally, create a personal token under **MCP & API** to connect your own bots and agents to
-`https://admin.example.com/mcp` (see [README.md](README.md#mcp)).
+`https://portal.example.com/mcp` (see [README.md](README.md#mcp)).
 
 ## 9. Troubleshooting
 
-| Symptom                                                    | Likely cause and fix                                                                                                                                                   |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Container restarts with `RAG_mongodb_uri is not set`       | The URI isn't reaching the container. Check `.env` is next to `compose.yml`, or that the settings file is mounted, or the Infisical secret name (`mongodb_uri`).       |
-| `Connection to ... failed` on startup                      | Atlas: add the server IP to the IP access list. Self-hosted: check host, port and firewall. Atlas Local needs `?directConnection=true`.                                |
-| "not primary" / "not a member" errors with Atlas Local     | The container was recreated and lost its replica set config. Stop it, remove the `mongo-data` and `mongo-config` volumes (this deletes the data) and start again.      |
-| Data shows up in a database called `test`                  | The MongoDB URI has no database name. Add `/ragpulse` after the host.                                                                                                  |
-| Sign-in loops back to the login page                       | The site isn't served over HTTPS, so the browser drops the session cookie. Put the admin behind HTTPS (or use `localhost` for testing).                                |
-| "This account has not been invited"                        | Add the email to `RAG_admin_emails` and restart, or invite it from **Users**.                                                                                          |
-| OAuth `redirect_uri_mismatch`                              | The redirect URI in Google or Microsoft must be exactly `https://admin.example.com/auth/google` or `/auth/microsoft`. Set `RAG_oauth_*_redirectURL` to the same value. |
-| **System** shows **In-app similarity (fallback)** on Atlas | Look for `Vector search unavailable` in the admin startup log: it includes the reason, such as a database user without permission to create search indexes.            |
-| The embedded chat doesn't load on your site                | The browser blocks it unless the site's domain is allowed. Add it under **Install → Allowed domains**.                                                                 |
-| Embed snippets or emails point to the wrong URL            | Set `RAG_public_adminUrl` and `RAG_public_chatUrl` on both apps and restart.                                                                                           |
-| Infisical secrets seem ignored                             | Secret names have no `RAG_` prefix (`mongodb_uri`, not `RAG_mongodb_uri`), and a non-empty `RAG_` variable in `.env` wins over Infisical.                              |
+| Symptom                                                    | Likely cause and fix                                                                                                                                                    |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Container restarts with `RAG_mongodb_uri is not set`       | The URI isn't reaching the container. Check `.env` is next to `compose.yml`, or that the settings file is mounted, or the Infisical secret name (`mongodb_uri`).        |
+| `Connection to ... failed` on startup                      | Atlas: add the server IP to the IP access list. Self-hosted: check host, port and firewall. Atlas Local needs `?directConnection=true`.                                 |
+| "not primary" / "not a member" errors with Atlas Local     | The container was recreated and lost its replica set config. Stop it, remove the `mongo-data` and `mongo-config` volumes (this deletes the data) and start again.       |
+| Data shows up in a database called `test`                  | The MongoDB URI has no database name. Add `/ragpulse` after the host.                                                                                                   |
+| Sign-in loops back to the login page                       | The site isn't served over HTTPS, so the browser drops the session cookie. Put the admin behind HTTPS (or use `localhost` for testing).                                 |
+| "This account has not been invited"                        | Add the email to `RAG_admin_emails` and restart, or invite it from **Users**.                                                                                           |
+| OAuth `redirect_uri_mismatch`                              | The redirect URI in Google or Microsoft must be exactly `https://portal.example.com/auth/google` or `/auth/microsoft`. Set `RAG_oauth_*_redirectURL` to the same value. |
+| **System** shows **In-app similarity (fallback)** on Atlas | Look for `Vector search unavailable` in the admin startup log: it includes the reason, such as a database user without permission to create search indexes.             |
+| The embedded chat doesn't load on your site                | The browser blocks it unless the site's domain is allowed. Add it under **Install → Allowed domains**.                                                                  |
+| Embed snippets or emails point to the wrong URL            | Set `RAG_public_adminUrl` and `RAG_public_chatUrl` on both apps and restart.                                                                                            |
+| Infisical secrets seem ignored                             | Secret names have no `RAG_` prefix (`mongodb_uri`, not `RAG_mongodb_uri`), and a non-empty `RAG_` variable in `.env` wins over Infisical.                               |
 
 Startup and sync errors are in `docker compose logs admin` and `docker compose logs chat`. Set `RAG_log_level=debug` for more detail.
 
@@ -513,7 +513,7 @@ settings reference.
 Before changing anything, ask me for the following in a single message and wait for my answers:
 1. Target: which machine(s) to install on (this one, or SSH hosts), and the OS.
 2. Layout: single host, or admin and chat on separate hosts.
-3. Public URLs for admin and chat (e.g. https://admin.example.com, https://chat.example.com), or localhost-only testing.
+3. Public URLs for admin and chat (e.g. https://portal.example.com, https://chat.example.com), or localhost-only testing.
 4. MongoDB: Atlas (default; I give you the connection string), Atlas Local in Docker, Community + mongot, or plain mongod.
 5. Configuration method: .env environment variables (default), settings.production.json, or Infisical.
 6. Admin emails, AI provider and its API key (default OpenRouter), Google and/or Microsoft OAuth client ID and secret,

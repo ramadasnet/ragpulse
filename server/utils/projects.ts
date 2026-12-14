@@ -119,7 +119,8 @@ export const escalationWebhookSchema = z.object({
                 .refine((v) => !/[\x00-\x1f\x7f]/u.test(v), "Invalid header value")
         )
         .refine((h) => Object.keys(h).length <= 20, "At most 20 headers"),
-    bodyTemplate: z.string().max(50_000)
+    bodyTemplate: z.string().max(50_000),
+    doNotSendEmails: z.boolean().default(false)
 })
 
 const modelSchema = z
@@ -272,9 +273,8 @@ export function buildProjectUpdate(project: Project, patch: ProjectUpdateInput):
     if (patch.escalationWebhook !== undefined) {
         const webhook = patch.escalationWebhook
         const template = webhook.bodyTemplate.trim()
-        // The untouched default template doesn't count as configured data: without a URL, headers
-        // or a custom template there is nothing to store (the settings UI pre-fills the default).
-        if (!webhook.url && !Object.keys(webhook.headers).length && (!template || template === DEFAULT_ESCALATION_WEBHOOK_BODY.trim())) $unset.escalationWebhook = ""
+        // The settings UI pre-fills the default template, which doesn't count as configured data.
+        if (!webhook.url && !webhook.doNotSendEmails && !Object.keys(webhook.headers).length && (!template || template === DEFAULT_ESCALATION_WEBHOOK_BODY.trim())) $unset.escalationWebhook = ""
         else $set.escalationWebhook = webhook
     }
     if (patch.theme) {

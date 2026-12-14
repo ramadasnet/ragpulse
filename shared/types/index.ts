@@ -46,6 +46,8 @@ export interface EscalationWebhook {
     headers: Record<string, string>
     /** JSON body template: `{{placeholder}}` renders a JSON value. Empty = the default body */
     bodyTemplate: string
+    /** When a webhook URL is set, notify support through the webhook instead of email. */
+    doNotSendEmails?: boolean
 }
 
 export interface ChatTheme {

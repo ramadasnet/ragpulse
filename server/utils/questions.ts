@@ -34,7 +34,7 @@ export async function waitForPendingSupportEmails(timeoutMs = 10_000): Promise<v
 }
 
 /**
- * Records a question the assistant could not answer and notifies the project's support email.
+ * Records a question the assistant could not answer and notifies the project's support team.
  * Re-uses an open question for the same message or issue in the same conversation. With `userSpecific` the question is not classified by the AI.
  */
 export async function createQuestion(params: {project: Project; session: ChatSession; question: string; reason: QuestionReason; messageId?: string; visitorEmail?: string; userSpecific?: boolean}): Promise<Question> {
@@ -88,7 +88,7 @@ export async function createQuestion(params: {project: Project; session: ChatSes
     await sessions.updateOne({_id: session._id}, {$inc: {unansweredCount: 1}})
     logger.info("Questions.create", `Question ${question._id}`, `Project ${project._id} "${project.title}"`, `Reason ${params.reason}`, `Session ${session._id}`)
 
-    if (project.supportEmail) {
+    if (project.supportEmail && !(project.escalationWebhook?.url && project.escalationWebhook.doNotSendEmails)) {
         const link = publicUrl("admin", `/admin/projects/${project._id}/questions?q=${question._id}`)
         const reasonLabel = {
             low_confidence: "The assistant could not answer confidently",
@@ -341,7 +341,7 @@ async function sendAnswerEmail(
 
 /**
  * Answers an open question: stores the answer, posts it into the chat session as an `agent` message
- * (unless `postToChat` is false, e.g. when it was already answered in the chat, or the conversation ended), adds the Q&A to the
+ * (unless the answer is already in chat, `postToChat` is false, or the conversation ended), adds the Q&A to the
  * project's FAQ (default unless the question is user specific, one entry per question, reusing the one learned from its finished conversation) and emails the visitor when they are not in the chat:
  * right away, or after the `answerEmailDelayMinutes` setting unless they open the chat meanwhile.
  */
@@ -355,7 +355,7 @@ export async function replyToQuestion(params: {
     answerFromChat?: boolean
     /** Rejects replying when the question is no longer open (prevents duplicate answers from automated agents) */
     onlyOpen?: boolean
-}): Promise<{question: Question; message?: ChatMessage; faq?: Faq; email: AnswerEmailStatus}> {
+}): Promise<{question: Question; message?: ChatMessage; alreadyInChat: boolean; faq?: Faq; email: AnswerEmailStatus}> {
     const {questions, sessions, messages, projects, faqs} = await useCollections()
     const answer = params.answer.trim()
     if (!answer) throw createError({statusCode: 400, statusMessage: "Answer cannot be empty"})
@@ -383,6 +383,7 @@ export async function replyToQuestion(params: {
     const session = await sessions.findOne({_id: question.sessionId}, {projection: {tokenHash: 1, visitorEmail: 1, learnedFaqId: 1, endedAt: 1, endReason: 1, lastMessageAt: 1, finishedAt: 1, visitorLanguage: 1, adminLanguage: 1}})
     let ended = !!session && (await sessionEnded(session))
     let message: ChatMessage | undefined
+    let alreadyInChat = false
     let counted = false
     // Puts a claimed question back in the open queue (and undoes the chat message) when a required write fails, so the reply can be retried
     const rollbackClaim = async () => {
@@ -397,7 +398,7 @@ export async function replyToQuestion(params: {
     try {
         // An ended conversation gets no new messages: the answer is only recorded (and emailed)
         if (params.postToChat !== false && !ended) {
-            message = {
+            const candidate: ChatMessage = {
                 _id: newId(),
                 projectId: question.projectId,
                 sessionId: question.sessionId,
@@ -408,8 +409,12 @@ export async function replyToQuestion(params: {
                 createdAt: now
             }
             try {
-                await commitSessionMessage(message)
-                translateMessageInBackground({project, sessionId: question.sessionId, messageId: message._id, targetLanguage: sessionVisitorTargetLanguage(session), content: answer})
+                const result = await commitSessionMessage(candidate, question.createdAt)
+                alreadyInChat = !result.posted
+                if (result.posted) {
+                    message = result.message
+                    translateMessageInBackground({project, sessionId: question.sessionId, messageId: message._id, targetLanguage: sessionVisitorTargetLanguage(session), content: answer})
+                }
             } catch (err: any) {
                 if (err?.statusCode !== 409) throw err
                 // The visitor ended the conversation during the translation: the answer is only recorded (and emailed)
@@ -440,7 +445,7 @@ export async function replyToQuestion(params: {
             update.visitorEmailDueAt = new Date(now.getTime() + delayMinutes * 60_000)
             delete $unset.visitorEmailDueAt
             email = "scheduled"
-        } else if (await sendAnswerEmail({...question, answer, answeredBy: params.author}, project, ended ? session : presence, !message && !!session?.finishedAt)) {
+        } else if (await sendAnswerEmail({...question, answer, answeredBy: params.author}, project, ended ? session : presence, !message && !alreadyInChat && !!session?.finishedAt)) {
             update.visitorNotifiedAt = now
             email = "sent"
         } else {
@@ -493,7 +498,7 @@ export async function replyToQuestion(params: {
     logger.info("Questions.reply", `Question ${question._id}`, `Project ${project._id}`, `By ${params.author.name} (${params.author.via})`, `Email: ${email}${faq ? `, FAQ ${faq._id}` : ""}`)
 
     const {visitorEmailDueAt, ...rest} = question
-    return {question: {...rest, ...update}, message, faq, email}
+    return {question: {...rest, ...update}, message, alreadyInChat, faq, email}
 }
 
 /**

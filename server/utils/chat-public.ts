@@ -143,24 +143,46 @@ export async function assertSessionNotEnded(session: Pick<ChatSession, "_id" | "
 /**
  * Commits a team message only while the conversation is open: the conditional session update is the atomic
  * commit point, so a message can never stay posted after the session's `endedAt` was set. The inserted
- * message is rolled back when the visitor ended the conversation in the meantime.
+ * message is rolled back when the visitor ended the conversation in the meantime. Identical answers
+ * already posted for the same escalation or visitor turn are returned without a new write.
  */
-export async function commitSessionMessage(message: ChatMessage): Promise<void> {
+export async function commitSessionMessage(message: ChatMessage, questionCreatedAt?: Date): Promise<{posted: boolean; message: ChatMessage}> {
     const {messages, sessions} = await useCollections()
+    if (message.role === "agent") {
+        const lastVisitor = questionCreatedAt ? null : await messages.findOne({sessionId: message.sessionId, role: "user"}, {sort: {createdAt: -1}, projection: {createdAt: 1}})
+        const since = questionCreatedAt ?? lastVisitor?.createdAt
+        const recent = {...(since ? {createdAt: {$gte: since}} : {}), ...(message.questionId ? {questionId: {$exists: false}} : {})}
+        const existing = await messages.findOne(
+            {
+                sessionId: message.sessionId,
+                role: {$in: ["agent", "assistant"]},
+                escalated: {$ne: true},
+                emailFallback: {$ne: true},
+                content: message.content,
+                ...(message.questionId ? {$or: [{questionId: message.questionId}, recent]} : recent)
+            },
+            {sort: {createdAt: -1}}
+        )
+        if (existing) return {posted: false, message: existing}
+    }
     await messages.insertOne(message)
     const adminReply = message.role === "agent" && message.author?.via === "admin" && !message.questionId
-    const res = await sessions.updateOne(
-        {_id: message.sessionId, endedAt: {$exists: false}},
-        {
-            $inc: {messageCount: 1},
-            $max: {lastMessageAt: message.createdAt, ...(adminReply ? {adminReplyEmailPendingAt: new Date()} : {})},
-            ...(adminReply ? {$set: {adminReplyEmailPendingId: message._id}} : {}),
-            $unset: {finishedAt: "", finishedBy: ""}
-        }
-    )
-    if (res.matchedCount) return
-    await messages.deleteOne({_id: message._id})
-    throw createError({statusCode: 409, statusMessage: "This conversation was ended by the visitor, it can't receive new messages"})
+    try {
+        const res = await sessions.updateOne(
+            {_id: message.sessionId, endedAt: {$exists: false}},
+            {
+                $inc: {messageCount: 1},
+                $max: {lastMessageAt: message.createdAt, ...(adminReply ? {adminReplyEmailPendingAt: new Date()} : {})},
+                ...(adminReply ? {$set: {adminReplyEmailPendingId: message._id}} : {}),
+                $unset: {finishedAt: "", finishedBy: ""}
+            }
+        )
+        if (!res.matchedCount) throw createError({statusCode: 409, statusMessage: "This conversation was ended by the visitor, it can't receive new messages"})
+        return {posted: true, message}
+    } catch (err) {
+        await messages.deleteOne({_id: message._id})
+        throw err
+    }
 }
 
 /** Reads and parses a JSON body, rejecting bodies larger than `maxBytes`. */

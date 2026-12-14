@@ -177,9 +177,10 @@ export function registerMcpSessionTools(server: McpServer, ctx: McpContext) {
                     author,
                     createdAt: new Date()
                 }
-                await commitSessionMessage(message)
-                if (project) translateMessageInBackground({project, sessionId: session._id, messageId: message._id, targetLanguage: sessionVisitorTargetLanguage(session), content})
+                const result = await commitSessionMessage(message)
                 if (claim_handling) await claimHumanHandling(session._id, author, {requireOpenQuestion: true})
+                if (!result.posted) return mcpOk("This reply is already in the visitor's chat.", {message: mcpMessageView(result.message)})
+                if (project) translateMessageInBackground({project, sessionId: session._id, messageId: message._id, targetLanguage: sessionVisitorTargetLanguage(session), content})
                 return mcpOk(`Message posted to session ${session._id} (${session.visitorName || "visitor"}).`, {message: mcpMessageView(message)})
             })
     )

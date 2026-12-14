@@ -21,6 +21,7 @@ const sid = computed(() => String(route.params.sid))
 const allowed = await guardProjectPage(projectId.value!, "sessions:read")
 const {can} = useMe()
 const {refreshOpenQuestions} = useProjects()
+const toast = useToast()
 const canReply = computed(() => can(projectId.value, "questions:reply"))
 const modifierKey = useModifierKey()
 
@@ -164,15 +165,14 @@ watch(answerDialog, (open) => {
 async function send() {
     const content = reply.value.trim()
     if (!content || !data.value) return
-    const message = await run(
-        () =>
-            $fetch<ChatMessage>(`/api/projects/${projectId.value}/sessions/${sid.value}/messages`, {
-                method: "POST",
-                body: {content}
-            }),
-        "Reply sent"
+    const response = await run(() =>
+        $fetch.raw<ChatMessage>(`/api/projects/${projectId.value}/sessions/${sid.value}/messages`, {
+            method: "POST",
+            body: {content}
+        })
     )
-    if (!message) return
+    if (!response) return
+    toast.success(response.status === 201 ? "Reply sent" : "This reply is already in the chat")
     reply.value = ""
     // Reload: the reply reopens a finished conversation and may hand it over to a human
     await refresh()

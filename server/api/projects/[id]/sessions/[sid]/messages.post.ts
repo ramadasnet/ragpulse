@@ -23,7 +23,13 @@ export default defineEventHandler(async (event) => {
         author,
         createdAt: new Date()
     }
-    await commitSessionMessage(message)
+    const result = await commitSessionMessage(message)
+    if (!result.posted) {
+        // A repeated reply still takes the chat over (e.g. the takeover failed on the first try). Only the existing reply's
+        // basic fields are returned: replying doesn't require reading the conversation.
+        await claimHumanHandling(session._id, author, {at: result.message.role === "agent" ? result.message.createdAt : message.createdAt})
+        return result.message
+    }
     translateMessageInBackground({project, sessionId: session._id, messageId: message._id, targetLanguage: sessionVisitorTargetLanguage(session), content})
     await claimHumanHandling(session._id, author, {at: message.createdAt})
     logger.info("Sessions.message", `Session ${session._id}`, `Project ${project._id}`, `Agent message by ${user.name} (${user.email})`)

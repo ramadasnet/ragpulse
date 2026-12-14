@@ -280,7 +280,7 @@ model can't answer confidently, the visitor asks to talk to a human (in any lang
 question becomes an **escalated question**: the visitor is asked for their name and email so the team can get back to them,
 the question is emailed to the project's support email and shows up in the admin inbox and over MCP. Projects can also get the
 event pushed to an HTTP endpoint: **Settings → Escalation webhook** POSTs the escalation as JSON, with an editable `{{placeholder}}` body template (project, chat URL, visitor,
-question and up to 500 conversation messages) and optional headers. Replies (from the admin UI or an agent via MCP) are posted
+question and up to 500 conversation messages) and optional headers. With a webhook URL set, **Do not send emails** turns off new escalation emails to support (off by default). Replies (from the admin UI or an agent via MCP) are posted
 into the visitor's chat and added to the project FAQ (once per question, with a link from the answered question to view or
 delete the entry). On escalation the decision model (**Global Settings**) also decides whether the question only concerns that visitor (their account, order or
 data): those are tagged **User specific** in the inbox and over MCP, and their answers are not added to the FAQ. Visitors who left an email only get it by email when they don't see it in the chat: the chat reports when it's

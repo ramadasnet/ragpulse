@@ -1,7 +1,7 @@
 import {afterEach, describe, expect, test} from "bun:test"
 import type {ChatMessage, ChatSession} from "../shared/types"
 import {escapeHtml, type MailOptions} from "../server/utils/mail"
-import {chatEmailUrl, requireChatSession, resumedChatToken} from "../server/utils/chat-public"
+import {chatEmailUrl, commitSessionMessage, requireChatSession, resumedChatToken} from "../server/utils/chat-public"
 import {claimHumanHandling, classifyUserSpecific, createQuestion, draftAnswerFromChat, extractEscalatedQuestion, replyToQuestion, sendDueAdminReplyEmails, sendDueAnswerEmails} from "../server/utils/questions"
 import {cleanFaqText} from "../server/utils/session-learning"
 import {ESCALATE_TOKEN, generateAnswer, HUMAN_TOKEN, toLlmHistory} from "../server/utils/rag"
@@ -30,8 +30,8 @@ const names = [
 ] as const
 const original = new Map(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
 const originalAppSecret = process.env.NUXT_APP_SECRET
-// Push notifications of escalations are fire-and-forget and never throw
-Object.assign(globalThis, {notifyProject: async () => {}})
+// Push notifications of escalations are fire-and-forget and never throw; the per-session reply lock is always free unless a test replaces it
+Object.assign(globalThis, {notifyProject: async () => {}, acquireLock: async () => true, releaseLock: async () => {}})
 
 afterEach(() => {
     for (const name of names) {
@@ -114,6 +114,35 @@ test.each([false, "reject", "unconfigured"])("escalation remains available when 
     expect(calls).toBe(outcome === "unconfigured" ? 0 : 1)
 })
 
+test.each([
+    ["https://example.test/hook", true, 0],
+    ["https://example.test/hook", false, 1],
+    ["https://example.test/hook", undefined, 1],
+    ["", true, 1]
+] as const)("escalation with webhook URL %j and email suppression %j sends %i emails", async (url, doNotSendEmails, expectedEmails) => {
+    const db = fakeDb()
+    let emails = 0
+    let webhooks = 0
+    mockEscalation(db, {
+        sendMail: async () => {
+            emails++
+            return true
+        },
+        sendEscalationWebhook: async () => {
+            webhooks++
+        }
+    })
+    await createQuestion({
+        project: {_id: "project", title: "Test", supportEmail: "support@example.test", escalationWebhook: {url, headers: {}, bodyTemplate: "", doNotSendEmails}} as any,
+        session: {_id: "session"} as ChatSession,
+        question: "Help",
+        reason: "user_request"
+    })
+    expect(db.questions).toHaveLength(1)
+    expect(emails).toBe(expectedEmails)
+    expect(webhooks).toBe(1)
+})
+
 /** In-memory questions, messages and sessions collections, enough for the escalation paths. */
 function fakeDb(messages: any[] = []) {
     const questions: any[] = []
@@ -170,6 +199,192 @@ function mockEscalation(db: ReturnType<typeof fakeDb>, extra: Record<string, unk
 const project = {_id: "project", title: "Test", supportEmail: "support@example.test", model: "test"} as any
 const session = {_id: "session", visitorName: "Visitor"} as any
 
+describe("repeated chat answers", () => {
+    const author = {name: "Support", via: "admin"} as const
+    const time = (offset: number) => new Date(Date.UTC(2026, 0, 1, 0, offset))
+    const question = {_id: "q1", projectId: project._id, sessionId: session._id, question: "How do I reset my password?", status: "open", createdAt: time(1)}
+    const answer = "Use the reset link."
+    const message = (id: string, role: ChatMessage["role"], content: string, offset: number, extra?: Partial<ChatMessage>): ChatMessage => ({
+        _id: id,
+        projectId: project._id,
+        sessionId: session._id,
+        role,
+        content,
+        createdAt: time(offset),
+        ...extra
+    })
+    const basic = ({_id, projectId, sessionId, role, content, createdAt}: ChatMessage) => ({_id, projectId, sessionId, role, content, createdAt})
+
+    afterEach(() => {
+        Object.assign(globalThis, {acquireLock: async () => true, releaseLock: async () => {}})
+    })
+
+    /** In-memory messages; `others` are the session's other questions, `failCount` makes the unanswered count update fail. */
+    function mockReplies(initial: ChatMessage[], options: {current?: any; others?: any[]; failCount?: boolean; slow?: boolean} = {}) {
+        const stored = [...initial]
+        const updates: any[] = []
+        const matches = (m: ChatMessage, filter: any): boolean =>
+            Object.entries(filter).every(([key, value]: [string, any]) => {
+                const field = m[key as keyof ChatMessage] as any
+                if (value?.$in) return value.$in.includes(field)
+                if (value?.$ne !== undefined) return field !== value.$ne
+                if (value?.$gte || value?.$lt) return (!value.$gte || field >= value.$gte) && (!value.$lt || field < value.$lt)
+                return field === value
+            })
+        const newest = (filter: unknown) => stored.filter((m) => matches(m, filter)).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        // Lets concurrent requests interleave between the duplicate check and the insert
+        const pause = () => (options.slow ? new Promise((resolve) => setTimeout(resolve, 5)) : Promise.resolve())
+        let ids = 0
+        Object.assign(globalThis, {
+            useCollections: async () => ({
+                questions: {
+                    findOne: async () => options.current ?? question,
+                    find: () => ({toArray: async () => options.others ?? []}),
+                    updateOne: async () => ({modifiedCount: 1}),
+                    countDocuments: async () => 0
+                },
+                sessions: {
+                    findOne: async () => null,
+                    updateOne: async (_: unknown, update: any) => {
+                        if (options.failCount && update.$inc?.unansweredCount === -1) throw new Error("write failed")
+                        updates.push(update)
+                        return {matchedCount: 1}
+                    }
+                },
+                messages: {
+                    findOne: async (filter: unknown) => newest(filter)[0] ?? null,
+                    find: (filter: unknown, findOptions?: {limit?: number}) => ({toArray: async () => (await pause(), newest(filter).slice(0, findOptions?.limit))}),
+                    insertOne: async (doc: ChatMessage) => (await pause(), stored.push(doc)),
+                    deleteOne: async ({_id}: {_id: string}) =>
+                        stored.splice(
+                            stored.findIndex((m) => m._id === _id),
+                            1
+                        )
+                },
+                projects: {findOne: async () => project}
+            }),
+            newId: () => `id${++ids}`,
+            getAppSettings: async () => ({})
+        })
+        return {stored, updates}
+    }
+
+    /** A reply lock shared by concurrent requests, like the locks collection. */
+    function mockLock() {
+        const held = new Map<string, string>()
+        Object.assign(globalThis, {
+            acquireLock: async (name: string, owner: string) => {
+                await Promise.resolve()
+                if (held.has(name) && held.get(name) !== owner) return false
+                held.set(name, owner)
+                return true
+            },
+            releaseLock: async (name: string, owner: string) => {
+                if (held.get(name) === owner) held.delete(name)
+            }
+        })
+    }
+
+    test.each([undefined, question._id])("records an escalation answer already in chat (previous question ID %j)", async (questionId) => {
+        const previous = message("prior", "agent", answer, 2, {questionId})
+        const {stored, updates} = mockReplies([previous, message("thanks", "user", "Thanks!", 3)])
+        const result = await replyToQuestion({questionId: question._id, answer: ` ${answer} `, author, addToFaq: false, notifyVisitor: false})
+        expect(result.question).toMatchObject({answer, status: "answered"})
+        expect(result.alreadyInChat).toBe(true)
+        expect(result.message).toBeUndefined()
+        expect(stored).toHaveLength(2)
+        expect(updates.filter((u) => u.$inc)).toEqual([{$inc: {unansweredCount: -1}}])
+    })
+
+    test("posts a distinct answer instead of blocking answers with matching visitor text or unrelated escalation replies", async () => {
+        const {stored} = mockReplies([message("before", "agent", answer, 0), message("visitor", "user", answer, 1), message("different-answer", "agent", "Check your inbox.", 2), message("different-question", "agent", answer, 3, {questionId: "q2"})])
+        const result = await replyToQuestion({questionId: question._id, answer, author, addToFaq: false, notifyVisitor: false})
+        expect(result.alreadyInChat).toBe(false)
+        expect(stored.at(-1)).toBe(result.message!)
+        expect(stored).toHaveLength(5)
+    })
+
+    test("deduplicates direct replies in the same visitor turn but allows them after another visitor message", async () => {
+        const {stored, updates} = mockReplies([])
+        const first = message("first", "agent", answer, 1, {author})
+        const repeat = message("repeat", "agent", answer, 2, {author: {name: "Agent", via: "mcp"}})
+        expect(await commitSessionMessage(first)).toEqual({posted: true, message: first})
+        expect(await commitSessionMessage(repeat)).toEqual({posted: false, message: basic(first)})
+        expect(updates).toHaveLength(1)
+        stored.push(message("visitor", "user", "What if I use a different browser?", 3))
+        const later = {...repeat, createdAt: time(4)}
+        expect(await commitSessionMessage(later)).toEqual({posted: true, message: later})
+        expect(stored).toEqual([first, expect.objectContaining({role: "user"}), later])
+        expect(updates).toHaveLength(2)
+    })
+
+    test("returns only the basic fields of the existing reply to a repeated reply", async () => {
+        const existing = message("prior", "assistant", answer, 1, {
+            sources: [{title: "Private doc", url: "https://example.test/private"}] as any,
+            attachments: [{uploadId: "u1", name: "secret.pdf", mime: "application/pdf", size: 10}],
+            author: {userId: "user1", name: "Support", via: "admin"},
+            questionId: "q9",
+            translations: {de: "Benutze den Link."},
+            model: "test"
+        })
+        mockReplies([existing])
+        const result = await commitSessionMessage(message("repeat", "agent", answer, 2, {author}))
+        expect(result).toEqual({posted: false, message: basic(existing)})
+    })
+
+    test("only repeats the latest reply: an earlier answer sent again after a different one is posted", async () => {
+        const {stored} = mockReplies([message("x", "agent", answer, 1, {author}), message("y", "agent", "Check your inbox.", 2, {author})])
+        const result = await commitSessionMessage(message("again", "agent", answer, 3, {author}))
+        expect(result.posted).toBe(true)
+        expect(stored.map((m) => m._id)).toEqual(["x", "y", "again"])
+    })
+
+    test.each([
+        ["after a new visitor turn", [message("visitor", "user", "It still fails.", 3)], true],
+        ["after a different follow-up", [message("follow-up", "agent", "Check your inbox.", 3, {questionId: question._id})], true],
+        ["right after the answer", [], false]
+    ] as const)("a follow-up to an answered question with the same text %s is posted: %p", async (_, later, posted) => {
+        const answered = {...question, status: "answered", answer}
+        const {stored} = mockReplies([message("answer", "agent", answer, 2, {questionId: question._id}), ...later], {current: answered})
+        const result = await replyToQuestion({questionId: question._id, answer, author, addToFaq: false, notifyVisitor: false})
+        expect(result.alreadyInChat).toBe(!posted)
+        expect(stored).toHaveLength(1 + later.length + (posted ? 1 : 0))
+    })
+
+    test.each([
+        ["the first of two open escalations", question, [{_id: "q2", createdAt: time(3)}], true],
+        ["the second of two open escalations", {...question, _id: "q2", createdAt: time(3)}, [{_id: "q1", createdAt: time(1)}], false],
+        ["an escalation repeated after a newer one", {...question, repeatedAt: [time(5)]}, [{_id: "q2", createdAt: time(3)}], false],
+        ["the newer escalation of a repeated one", {...question, _id: "q2", createdAt: time(3)}, [{_id: "q1", createdAt: time(1), repeatedAt: [time(5)]}], true]
+    ] as const)("an answer to %s, with the same unlinked reply in chat, is posted: %p", async (_, current, others, posted) => {
+        const {stored} = mockReplies([message("reply", "agent", answer, 6, {author})], {current, others: [...others]})
+        const result = await replyToQuestion({questionId: current._id, answer, author, addToFaq: false, notifyVisitor: false})
+        expect(result.alreadyInChat).toBe(!posted)
+        expect(stored).toHaveLength(posted ? 2 : 1)
+    })
+
+    test("concurrent identical replies are posted once", async () => {
+        mockLock()
+        const {stored, updates} = mockReplies([], {slow: true})
+        const results = await Promise.all([commitSessionMessage(message("a", "agent", answer, 1, {author})), commitSessionMessage(message("b", "agent", answer, 1, {author}))])
+        expect(results.map((r) => r.posted).sort()).toEqual([false, true])
+        expect(stored).toHaveLength(1)
+        expect(updates.filter((u) => u.$inc?.messageCount)).toHaveLength(1)
+    })
+
+    test("a direct reply never relies on a question answer that is rolled back", async () => {
+        mockLock()
+        const {stored, updates} = mockReplies([], {slow: true, failCount: true})
+        const direct = message("direct", "agent", answer, 2, {author})
+        const [reply, sent] = await Promise.allSettled([replyToQuestion({questionId: question._id, answer, author, addToFaq: false, notifyVisitor: false}), commitSessionMessage(direct)])
+        expect(reply.status).toBe("rejected")
+        expect(sent.status).toBe("fulfilled")
+        expect(stored).toEqual([direct])
+        const messageCount = updates.reduce((sum, u) => sum + (u.$inc?.messageCount ?? 0), 0)
+        expect(messageCount).toBe(1)
+    })
+})
+
 describe("visitor answer emails", () => {
     const question = {_id: "q1", projectId: "project", sessionId: "session", question: "How do I reset my password?", visitorEmail: "visitor@example.test", status: "open"}
     const author = {name: "  Sam & Co  ", via: "admin"} as const
@@ -180,16 +395,21 @@ describe("visitor answer emails", () => {
         async (_: unknown, {projection}: {projection: {finishedAt?: number}}) => ({finishedAt: projection.finishedAt && finished ? new Date() : undefined})
 
     test.each([
-        [true, false, false],
-        [true, true, true],
-        [false, false, true]
-    ])("immediate email for finished=%p and postToChat=%p has chat link: %p", async (finished, postToChat, hasLink) => {
+        [true, false, false, false],
+        [true, true, false, true],
+        [true, true, true, false],
+        [false, false, false, true]
+    ])("immediate email for finished=%p, postToChat=%p, alreadyInChat=%p has chat link: %p", async (finished, postToChat, alreadyInChat, hasLink) => {
         const sent: MailOptions[] = []
         Object.assign(globalThis, {
             useCollections: async () => ({
-                questions: {findOne: async () => ({...question, answeredBy: {name: "Previous responder", via: "admin"}}), updateOne: async () => ({modifiedCount: 1}), countDocuments: async () => 0},
+                questions: {findOne: async () => ({...question, answeredBy: {name: "Previous responder", via: "admin"}}), find: () => ({toArray: async () => []}), updateOne: async () => ({modifiedCount: 1}), countDocuments: async () => 0},
                 sessions: {findOne: findSession(finished), updateOne: async () => ({matchedCount: 1})},
-                messages: {insertOne: async () => {}},
+                messages: {
+                    findOne: async () => null,
+                    find: () => ({toArray: async () => (alreadyInChat ? [{_id: "prior", role: "agent", content: "Use the reset link.", createdAt: new Date()}] : [])}),
+                    insertOne: async () => {}
+                },
                 projects: {findOne: async () => ({...project, supportDisplayName: {useAdminName: true, customName: "Customer Care"}})}
             }),
             newId: () => "reply",
@@ -200,6 +420,7 @@ describe("visitor answer emails", () => {
             sendMail: async (mail: MailOptions) => (sent.push(mail), true)
         })
         const result = await replyToQuestion({questionId: question._id, answer: "Use the reset link.", author, addToFaq: false, postToChat})
+        expect(result.alreadyInChat).toBe(alreadyInChat)
         expect(result.email).toBe("sent")
         expect(sent).toHaveLength(1)
         expect(sent[0]!.text).toContain("— Sam & Co\nTest")
@@ -406,14 +627,15 @@ test.each([
     ["mcp", 0, {requireOpenQuestion: true}, false],
     ["mcp", 1, {requireOpenQuestion: true}, true]
 ] as const)("%s takes over a chat with %i open questions according to its claim policy", async (via, unansweredCount, options, claimed) => {
-    const chat: Pick<ChatSession, "_id" | "unansweredCount" | "humanHandledAt" | "humanHandledBy"> = {_id: "session", unansweredCount}
+    const chat: Pick<ChatSession, "_id" | "unansweredCount" | "humanHandledAt" | "humanHandledBy" | "finishedAt"> = {_id: "session", unansweredCount, finishedAt: new Date()}
     Object.assign(globalThis, {
         useCollections: async () => ({
             sessions: {
-                updateOne: async (filter: {_id: string; unansweredCount?: {$gt: number}; humanHandledAt: {$exists: boolean}}, update: {$set: typeof chat}) => {
+                updateOne: async (filter: {_id: string; unansweredCount?: {$gt: number}; humanHandledAt: {$exists: boolean}}, update: {$set: typeof chat; $unset: Record<string, "">}) => {
                     if (filter._id !== chat._id || filter.humanHandledAt.$exists !== (chat.humanHandledAt !== undefined)) return
                     if (filter.unansweredCount && !(chat.unansweredCount > filter.unansweredCount.$gt)) return
                     Object.assign(chat, update.$set)
+                    for (const key of Object.keys(update.$unset)) delete chat[key as keyof typeof chat]
                 }
             }
         })
@@ -424,10 +646,13 @@ test.each([
     if (!claimed) {
         expect(chat.humanHandledAt).toBeUndefined()
         expect(chat.humanHandledBy).toBeUndefined()
+        expect(chat.finishedAt).toBeInstanceOf(Date)
         return
     }
     const handledAt = chat.humanHandledAt
     expect(handledAt).toBeInstanceOf(Date)
+    // A taken over conversation is never left finished
+    expect(chat.finishedAt).toBeUndefined()
     await claimHumanHandling(chat._id, {userId: "user2", name: "Second responder", via}, options)
     expect(chat.humanHandledAt).toBe(handledAt)
     expect(chat.humanHandledBy).toEqual({userId: author.userId, name: author.name, via})
@@ -714,9 +939,9 @@ describe("user-specific questions", () => {
         const faqs: any[] = []
         Object.assign(globalThis, {
             useCollections: async () => ({
-                questions: {findOne: async () => question, updateOne: async () => ({modifiedCount: 1}), countDocuments: async () => 0},
+                questions: {findOne: async () => question, find: () => ({toArray: async () => []}), updateOne: async () => ({modifiedCount: 1}), countDocuments: async () => 0},
                 sessions: {findOne: async () => null, updateOne: async () => ({matchedCount: 1})},
-                messages: {insertOne: async () => {}},
+                messages: {findOne: async () => null, find: () => ({toArray: async () => []}), insertOne: async () => {}},
                 projects: {findOne: async () => project},
                 faqs: {insertOne: async (doc: any) => faqs.push(doc)}
             }),
@@ -787,7 +1012,7 @@ describe("user-specific questions", () => {
             useCollections: async () => ({
                 ...collections,
                 sessions: {...collections.sessions, updateOne: async () => ({matchedCount: 0})},
-                messages: {insertOne: async () => {}, deleteOne: async (filter: unknown) => deleted.push(filter)}
+                messages: {findOne: async () => null, find: () => ({toArray: async () => []}), insertOne: async () => {}, deleteOne: async (filter: unknown) => deleted.push(filter)}
             })
         })
         const result = await replyToQuestion({questionId: "q1", answer: "Use the reset link.", author, addToFaq: false, notifyVisitor: false})

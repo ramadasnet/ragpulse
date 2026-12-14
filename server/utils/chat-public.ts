@@ -140,27 +140,91 @@ export async function assertSessionNotEnded(session: Pick<ChatSession, "_id" | "
     throw createError({statusCode: 409, statusMessage: `This conversation ${why}, it can't receive new messages`})
 }
 
+/** Where a team reply looks for the same reply already in the chat: the team replies from `since` (and before `until`) that it `owns`. */
+export interface ReplyScope {
+    since?: Date
+    until?: Date
+    owns?: (reply: Pick<ChatMessage, "createdAt" | "questionId">) => boolean
+}
+
+const REPLY_LOCK_TTL_SECONDS = 30
+const REPLY_LOCK_WAIT_MS = 10_000
+
+/** Serializes team replies per session (across servers), so the duplicate check and the commit of a reply are atomic. */
+async function withSessionReplyLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
+    const name = `session-reply:${sessionId}`
+    const owner = newId()
+    const deadline = Date.now() + REPLY_LOCK_WAIT_MS
+    while (!(await acquireLock(name, owner, REPLY_LOCK_TTL_SECONDS))) {
+        if (Date.now() >= deadline) throw createError({statusCode: 503, statusMessage: "Another reply to this conversation is being posted, try again"})
+        await new Promise((resolve) => setTimeout(resolve, 50 + Math.random() * 100))
+    }
+    try {
+        return await fn()
+    } finally {
+        // An unreleased lock expires after its TTL
+        await releaseLock(name, owner).catch(() => {})
+    }
+}
+
+/**
+ * The latest team reply in the scope (by default the current visitor turn) when it has the same content as `message`.
+ * Only its basic fields are returned: callers that may reply aren't necessarily allowed to read the stored message.
+ */
+async function repeatedReply(message: ChatMessage, scope?: ReplyScope): Promise<ChatMessage | null> {
+    const {messages} = await useCollections()
+    const since = scope ? scope.since : (await messages.findOne({sessionId: message.sessionId, role: "user"}, {sort: {createdAt: -1}, projection: {createdAt: 1}}))?.createdAt
+    const createdAt = {...(since ? {$gte: since} : {}), ...(scope?.until ? {$lt: scope.until} : {})}
+    const replies = await messages
+        .find(
+            {sessionId: message.sessionId, role: {$in: ["agent", "assistant"]}, escalated: {$ne: true}, emailFallback: {$ne: true}, ...(Object.keys(createdAt).length ? {createdAt} : {})},
+            {sort: {createdAt: -1}, limit: scope?.owns ? 200 : 1, projection: {_id: 1, projectId: 1, sessionId: 1, role: 1, content: 1, questionId: 1, createdAt: 1}}
+        )
+        .toArray()
+    const latest = scope?.owns ? replies.find(scope.owns) : replies[0]
+    if (!latest || latest.content !== message.content) return null
+    return {_id: latest._id, projectId: latest.projectId, sessionId: latest.sessionId, role: latest.role, content: latest.content, createdAt: latest.createdAt}
+}
+
 /**
  * Commits a team message only while the conversation is open: the conditional session update is the atomic
  * commit point, so a message can never stay posted after the session's `endedAt` was set. The inserted
- * message is rolled back when the visitor ended the conversation in the meantime.
+ * message is rolled back when the visitor ended the conversation in the meantime, or when `afterCommit` fails.
+ * An `agent` message repeating the latest team reply in `scope` (default: the current visitor turn) is not posted:
+ * the existing reply's basic fields are returned instead. Agent replies are serialized per session, so concurrent
+ * identical replies post once and no other reply can rely on a message that is still being committed.
  */
-export async function commitSessionMessage(message: ChatMessage): Promise<void> {
-    const {messages, sessions} = await useCollections()
-    await messages.insertOne(message)
-    const adminReply = message.role === "agent" && message.author?.via === "admin" && !message.questionId
-    const res = await sessions.updateOne(
-        {_id: message.sessionId, endedAt: {$exists: false}},
-        {
-            $inc: {messageCount: 1},
-            $max: {lastMessageAt: message.createdAt, ...(adminReply ? {adminReplyEmailPendingAt: new Date()} : {})},
-            ...(adminReply ? {$set: {adminReplyEmailPendingId: message._id}} : {}),
-            $unset: {finishedAt: "", finishedBy: ""}
+export async function commitSessionMessage(message: ChatMessage, options: {scope?: ReplyScope; afterCommit?: () => Promise<void>} = {}): Promise<{posted: boolean; message: ChatMessage}> {
+    const commit = async (): Promise<{posted: boolean; message: ChatMessage}> => {
+        const {messages, sessions} = await useCollections()
+        if (message.role === "agent") {
+            const existing = await repeatedReply(message, options.scope)
+            if (existing) return {posted: false, message: existing}
         }
-    )
-    if (res.matchedCount) return
-    await messages.deleteOne({_id: message._id})
-    throw createError({statusCode: 409, statusMessage: "This conversation was ended by the visitor, it can't receive new messages"})
+        await messages.insertOne(message)
+        const adminReply = message.role === "agent" && message.author?.via === "admin" && !message.questionId
+        let counted = false
+        try {
+            const res = await sessions.updateOne(
+                {_id: message.sessionId, endedAt: {$exists: false}},
+                {
+                    $inc: {messageCount: 1},
+                    $max: {lastMessageAt: message.createdAt, ...(adminReply ? {adminReplyEmailPendingAt: new Date()} : {})},
+                    ...(adminReply ? {$set: {adminReplyEmailPendingId: message._id}} : {}),
+                    $unset: {finishedAt: "", finishedBy: ""}
+                }
+            )
+            if (!res.matchedCount) throw createError({statusCode: 409, statusMessage: "This conversation was ended by the visitor, it can't receive new messages"})
+            counted = true
+            await options.afterCommit?.()
+            return {posted: true, message}
+        } catch (err) {
+            await messages.deleteOne({_id: message._id})
+            if (counted) await sessions.updateOne({_id: message.sessionId}, {$inc: {messageCount: -1}})
+            throw err
+        }
+    }
+    return message.role === "agent" ? withSessionReplyLock(message.sessionId, commit) : commit()
 }
 
 /** Reads and parses a JSON body, rejecting bodies larger than `maxBytes`. */

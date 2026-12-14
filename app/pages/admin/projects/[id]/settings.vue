@@ -39,6 +39,7 @@ interface Form {
     refreshIntervalHours: number
     ingestDetail: IngestDetail
     webhookUrl: string
+    webhookDoNotSendEmails: boolean
     webhookHeaders: string
     webhookBody: string
 }
@@ -61,6 +62,7 @@ function toForm(p: Project): Form {
         refreshIntervalHours: p.refreshIntervalHours,
         ingestDetail: projectIngestDetail(p),
         webhookUrl: p.escalationWebhook?.url || "",
+        webhookDoNotSendEmails: p.escalationWebhook?.doNotSendEmails ?? false,
         webhookHeaders: Object.entries(p.escalationWebhook?.headers || {})
             .map(([name, value]) => `${name}: ${value}`)
             .join("\n"),
@@ -211,7 +213,7 @@ async function save() {
                 supportDisplayName: f.supportDisplayName,
                 refreshIntervalHours: Number(f.refreshIntervalHours),
                 ingestDetail: f.ingestDetail,
-                escalationWebhook: {url: f.webhookUrl.trim(), headers: parseHeaders(f.webhookHeaders), bodyTemplate: f.webhookBody}
+                escalationWebhook: {url: f.webhookUrl.trim(), headers: parseHeaders(f.webhookHeaders), bodyTemplate: f.webhookBody, doNotSendEmails: f.webhookDoNotSendEmails}
             }
         })
     })
@@ -445,6 +447,7 @@ async function deleteProject() {
                         :error="errors.webhookUrl"
                         hint="Receives a JSON POST when a question is escalated. Leave empty to disable. Private URLs need RAG_network_allowPrivateUrls=true."
                     />
+                    <UiToggle v-model="form.webhookDoNotSendEmails" label="Do not send emails" description="When a webhook URL is set, do not email support about new escalations. Replies to visitors can still be emailed." />
                     <UiTextarea
                         v-model="form.webhookHeaders"
                         label="Headers"

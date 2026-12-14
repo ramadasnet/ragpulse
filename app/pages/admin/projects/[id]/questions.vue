@@ -110,7 +110,7 @@ watch(
 
 // ----- Composer -----
 const answer = ref("")
-/** Human replies posted in the chat after the question: the answer is drafted from them and posted as the final reply */
+/** Human replies posted in the chat after the question: the answer is drafted from them */
 const chatReplies = ref(0)
 const suggestedAnswer = ref("")
 const drafting = ref(false)
@@ -148,7 +148,8 @@ const composerHint = computed(() => {
     const q = selected.value
     if (!q) return undefined
     const parts: string[] = []
-    if (setMode.value) parts.push(`${chatReplies.value === 1 ? "Taken from your reply" : `Composed from ${chatReplies.value} replies`} in the conversation, posted to the chat (if the conversation is still open) and saved as the answer.`)
+    if (setMode.value)
+        parts.push(`${chatReplies.value === 1 ? "Taken from your reply" : `Composed from ${chatReplies.value} replies`} in the conversation. Saved without posting again; an edited answer is posted only if the conversation is still open.`)
     else parts.push("Posted in the visitor's chat if the conversation is still open.")
     if (!q.faqId && q.status === "open") parts.push(q.userSpecific ? "Not added to the FAQ: the question is specific to this visitor." : "Added to the FAQ.")
     if (q.visitorEmail) parts.push(`Emailed to ${q.visitorEmail} only if they don't see it in the chat.`)
@@ -170,17 +171,18 @@ async function sendReply() {
     const q = selected.value
     const text = answer.value.trim()
     if (!q || !text) return
+    const answerFromChat = text === suggestedAnswer.value
     const res = await run(() =>
-        $fetch<{question: Question; message?: ChatMessage; faq?: Faq; email: AnswerEmailStatus}>(`${base.value}/${q._id}/reply`, {
+        $fetch<{question: Question; message?: ChatMessage; alreadyInChat: boolean; faq?: Faq; email: AnswerEmailStatus}>(`${base.value}/${q._id}/reply`, {
             method: "POST",
-            body: {answer: text, postToChat: true, answerFromChat: text === suggestedAnswer.value}
+            body: {answer: text, postToChat: !answerFromChat, answerFromChat}
         })
     )
     if (!res) return
     replace(res.question)
     answer.value = ""
     chatReplies.value = 0
-    const parts = [res.message ? "Reply sent" : "Answer set, not posted: the conversation ended"]
+    const parts = [res.message ? "Reply sent" : res.alreadyInChat || answerFromChat ? "Answer saved without reposting to chat" : "Answer set, not posted: the conversation ended"]
     if (res.faq) parts.push("added to FAQ")
     const emailText = {sent: "visitor emailed", scheduled: "visitor will be emailed unless they open the chat", seen: "visitor is in the chat, no email", failed: "email could not be sent", none: ""}[res.email]
     if (emailText) parts.push(emailText)

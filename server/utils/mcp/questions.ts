@@ -173,7 +173,13 @@ export function registerMcpQuestionTools(server: McpServer, ctx: McpContext) {
                     failed: "(email could not be sent - check SMTP settings)",
                     none: "(visitor not emailed)"
                 }[result.email]
-                const chatText = result.message ? "Answer posted to the visitor's chat" : post_to_chat === false ? "Answer recorded (not posted to the chat)" : "Answer recorded (the conversation ended, not posted to the chat)"
+                const chatText = result.message
+                    ? "Answer posted to the visitor's chat"
+                    : result.alreadyInChat
+                      ? "Answer recorded (already in the visitor's chat)"
+                      : post_to_chat === false
+                        ? "Answer recorded (not posted to the chat)"
+                        : "Answer recorded (the conversation ended, not posted to the chat)"
                 const parts = [chatText, emailText]
                 if (result.faq) parts.push(`; added to FAQ (id: ${result.faq._id})`)
                 return mcpOk(`${parts.join(" ")}.`, data)

@@ -1,6 +1,6 @@
 import type {AnswerEmailStatus, ChatMessage, ChatSession, Faq, Project, Question, QuestionReason} from "#shared/types"
 import {languageName} from "../../shared/utils/languages"
-import {chatEmailUrl, commitSessionMessage, publicChatMessage, supportReplyName} from "./chat-public"
+import {chatEmailUrl, commitSessionMessage, publicChatMessage, supportReplyName, type ReplyScope} from "./chat-public"
 import logger from "./logger"
 import {noticeTargetLanguage, resolveAutoTranslate, sessionVisitorTargetLanguage, translateMessageInBackground, translateText} from "./translation"
 
@@ -34,7 +34,7 @@ export async function waitForPendingSupportEmails(timeoutMs = 10_000): Promise<v
 }
 
 /**
- * Records a question the assistant could not answer and notifies the project's support email.
+ * Records a question the assistant could not answer and notifies the project's support team.
  * Re-uses an open question for the same message or issue in the same conversation. With `userSpecific` the question is not classified by the AI.
  */
 export async function createQuestion(params: {project: Project; session: ChatSession; question: string; reason: QuestionReason; messageId?: string; visitorEmail?: string; userSpecific?: boolean}): Promise<Question> {
@@ -88,7 +88,7 @@ export async function createQuestion(params: {project: Project; session: ChatSes
     await sessions.updateOne({_id: session._id}, {$inc: {unansweredCount: 1}})
     logger.info("Questions.create", `Question ${question._id}`, `Project ${project._id} "${project.title}"`, `Reason ${params.reason}`, `Session ${session._id}`)
 
-    if (project.supportEmail) {
+    if (project.supportEmail && !(project.escalationWebhook?.url && project.escalationWebhook.doNotSendEmails)) {
         const link = publicUrl("admin", `/admin/projects/${project._id}/questions?q=${question._id}`)
         const reasonLabel = {
             low_confidence: "The assistant could not answer confidently",
@@ -259,7 +259,7 @@ async function tagUserSpecific(project: Project, question: Question): Promise<bo
 }
 
 /**
- * Pauses the assistant when a team member replies, without replacing an existing human handler.
+ * Pauses the assistant when a team member replies, without replacing an existing human handler, and reopens a finished conversation.
  * The assistant resumes when the chat is given back to the agent or the last open question is resolved.
  * `at` stamps the takeover with the time of the reply that started it, so that reply counts as part of it.
  */
@@ -267,7 +267,8 @@ export async function claimHumanHandling(sessionId: string, author: ReplyAuthor,
     const {sessions} = await useCollections()
     await sessions.updateOne(
         {_id: sessionId, humanHandledAt: {$exists: false}, ...(options?.requireOpenQuestion ? {unansweredCount: {$gt: 0}} : {})},
-        {$set: {humanHandledAt: options?.at ?? new Date(), humanHandledBy: {userId: author.userId, name: author.name, via: author.via}}}
+        // A handled conversation is active: it never stays finished (finishing ends the takeover too)
+        {$set: {humanHandledAt: options?.at ?? new Date(), humanHandledBy: {userId: author.userId, name: author.name, via: author.via}}, $unset: {finishedAt: "", finishedBy: ""}}
     )
 }
 
@@ -341,7 +342,7 @@ async function sendAnswerEmail(
 
 /**
  * Answers an open question: stores the answer, posts it into the chat session as an `agent` message
- * (unless `postToChat` is false, e.g. when it was already answered in the chat, or the conversation ended), adds the Q&A to the
+ * (unless the answer is already in chat, `postToChat` is false, or the conversation ended), adds the Q&A to the
  * project's FAQ (default unless the question is user specific, one entry per question, reusing the one learned from its finished conversation) and emails the visitor when they are not in the chat:
  * right away, or after the `answerEmailDelayMinutes` setting unless they open the chat meanwhile.
  */
@@ -355,7 +356,7 @@ export async function replyToQuestion(params: {
     answerFromChat?: boolean
     /** Rejects replying when the question is no longer open (prevents duplicate answers from automated agents) */
     onlyOpen?: boolean
-}): Promise<{question: Question; message?: ChatMessage; faq?: Faq; email: AnswerEmailStatus}> {
+}): Promise<{question: Question; message?: ChatMessage; alreadyInChat: boolean; faq?: Faq; email: AnswerEmailStatus}> {
     const {questions, sessions, messages, projects, faqs} = await useCollections()
     const answer = params.answer.trim()
     if (!answer) throw createError({statusCode: 400, statusMessage: "Answer cannot be empty"})
@@ -383,21 +384,25 @@ export async function replyToQuestion(params: {
     const session = await sessions.findOne({_id: question.sessionId}, {projection: {tokenHash: 1, visitorEmail: 1, learnedFaqId: 1, endedAt: 1, endReason: 1, lastMessageAt: 1, finishedAt: 1, visitorLanguage: 1, adminLanguage: 1}})
     let ended = !!session && (await sessionEnded(session))
     let message: ChatMessage | undefined
+    let alreadyInChat = false
     let counted = false
-    // Puts a claimed question back in the open queue (and undoes the chat message) when a required write fails, so the reply can be retried
+    // Puts a claimed question back in the open queue when a required write fails, so the reply can be retried
+    // (commitSessionMessage already undid a chat message whose commit failed)
     const rollbackClaim = async () => {
         if (!claimed) return
         await questions.updateOne({_id: question._id, status: "answered", answeredAt: now}, {$set: {status: "open", updatedAt: new Date()}, $unset: {answer: "", answeredBy: "", answeredAt: ""}})
-        if (message) {
-            await messages.deleteOne({_id: message._id})
-            await sessions.updateOne({_id: question.sessionId}, {$inc: {messageCount: -1}})
-        }
         if (counted) await sessions.updateOne({_id: question.sessionId}, {$inc: {unansweredCount: 1}})
+    }
+    // No `> 0` guard: the counter can be briefly 0 while a concurrent createQuestion has inserted the question but not incremented yet
+    const countAnswer = async () => {
+        if (!claimed || counted) return
+        await sessions.updateOne({_id: question.sessionId}, {$inc: {unansweredCount: -1}})
+        counted = true
     }
     try {
         // An ended conversation gets no new messages: the answer is only recorded (and emailed)
         if (params.postToChat !== false && !ended) {
-            message = {
+            const candidate: ChatMessage = {
                 _id: newId(),
                 projectId: question.projectId,
                 sessionId: question.sessionId,
@@ -408,8 +413,15 @@ export async function replyToQuestion(params: {
                 createdAt: now
             }
             try {
-                await commitSessionMessage(message)
-                translateMessageInBackground({project, sessionId: question.sessionId, messageId: message._id, targetLanguage: sessionVisitorTargetLanguage(session), content: answer})
+                // The first answer is compared with the replies of this escalation, a follow-up with the current visitor turn.
+                // The answer is counted under the session's reply lock, so no other reply relies on a message that is rolled back.
+                const scope = claimed ? await escalationReplyScope(question) : undefined
+                const result = await commitSessionMessage(candidate, {scope, afterCommit: countAnswer})
+                alreadyInChat = !result.posted
+                if (result.posted) {
+                    message = result.message
+                    translateMessageInBackground({project, sessionId: question.sessionId, messageId: message._id, targetLanguage: sessionVisitorTargetLanguage(session), content: answer})
+                }
             } catch (err: any) {
                 if (err?.statusCode !== 409) throw err
                 // The visitor ended the conversation during the translation: the answer is only recorded (and emailed)
@@ -417,11 +429,7 @@ export async function replyToQuestion(params: {
                 ended = true
             }
         }
-        if (claimed) {
-            // No `> 0` guard: the counter can be briefly 0 while a concurrent createQuestion has inserted the question but not incremented yet
-            await sessions.updateOne({_id: question.sessionId}, {$inc: {unansweredCount: -1}})
-            counted = true
-        }
+        await countAnswer()
     } catch (err) {
         await rollbackClaim().catch((rollbackErr) => logger.error("Questions.reply", `Could not roll back claim of ${question._id}`, rollbackErr))
         throw err
@@ -493,7 +501,7 @@ export async function replyToQuestion(params: {
     logger.info("Questions.reply", `Question ${question._id}`, `Project ${project._id}`, `By ${params.author.name} (${params.author.via})`, `Email: ${email}${faq ? `, FAQ ${faq._id}` : ""}`)
 
     const {visitorEmailDueAt, ...rest} = question
-    return {question: {...rest, ...update}, message, faq, email}
+    return {question: {...rest, ...update}, message, alreadyInChat, faq, email}
 }
 
 /**
@@ -757,10 +765,8 @@ Rules:
 - Keep it concise, in the language of the conversation. Markdown is allowed.
 - Reply with the answer text only.`
 
-/**
- * Finds the messages and support agent replies that belong to this question.
- */
-async function chatAnswerTranscript(question: Question, includeAuthor = false) {
+/** The time window of a question's escalation, and which of its messages belong to it (a newer escalation takes them over). */
+async function escalationWindow(question: Question) {
     const {messages, questions} = await useCollections()
     const asked = question.messageId ? await messages.findOne({_id: question.messageId}, {projection: {createdAt: 1}}) : null
     const since = new Date(asked?.createdAt ?? question.createdAt)
@@ -779,7 +785,22 @@ async function chatAnswerTranscript(question: Question, includeAuthor = false) {
         return own
     }
     const last = marks.at(-1)
-    const createdAt = {$gte: since, ...(last && !last.own ? {$lt: new Date(last.at)} : {})}
+    return {since, until: last && !last.own ? new Date(last.at) : undefined, ownsAt}
+}
+
+/** The replies an answer to this escalation is compared with: its own and the unlinked ones attributed to it, like the chat answer transcript. */
+async function escalationReplyScope(question: Question): Promise<ReplyScope> {
+    const {since, until, ownsAt} = await escalationWindow(question)
+    return {since, until, owns: (m) => (!m.questionId || m.questionId === question._id) && ownsAt(m.createdAt)}
+}
+
+/**
+ * Finds the messages and support agent replies that belong to this question.
+ */
+async function chatAnswerTranscript(question: Question, includeAuthor = false) {
+    const {messages} = await useCollections()
+    const {since, until, ownsAt} = await escalationWindow(question)
+    const createdAt = {$gte: since, ...(until ? {$lt: until} : {})}
     const list = (
         await messages
             .find({sessionId: question.sessionId, createdAt}, {projection: {_id: 0, createdAt: 1, role: 1, questionId: 1, content: 1, ...(includeAuthor ? {author: 1, adminReplyEmailedAt: 1} : {})}})

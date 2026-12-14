@@ -1,5 +1,9 @@
 # Changelog
 
+## 26.511.2231
+
+- The installable admin app has a larger **adaptive icon**, so the logo fills the Android launcher shape properly.
+
 ## 26.511.2116
 
 - The admin dashboard shows when **AI usage** costs are unavailable or were reported for only some answers.

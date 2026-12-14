@@ -178,7 +178,9 @@ export function registerMcpSessionTools(server: McpServer, ctx: McpContext) {
                     createdAt: new Date()
                 }
                 const result = await commitSessionMessage(message)
+                // Also on a repeated reply; the takeover reopens a finished conversation, so it's never both handled and finished
                 if (claim_handling) await claimHumanHandling(session._id, author, {requireOpenQuestion: true})
+                // A repeated reply only returns the existing reply's basic fields: this tool doesn't require sessions:read
                 if (!result.posted) return mcpOk("This reply is already in the visitor's chat.", {message: mcpMessageView(result.message)})
                 if (project) translateMessageInBackground({project, sessionId: session._id, messageId: message._id, targetLanguage: sessionVisitorTargetLanguage(session), content})
                 return mcpOk(`Message posted to session ${session._id} (${session.visitorName || "visitor"}).`, {message: mcpMessageView(message)})

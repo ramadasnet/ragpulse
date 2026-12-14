@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import {Activity, ArrowUpRight, FolderKanban, Headphones, Inbox, MessagesSquare, RefreshCw} from "@lucide/vue"
+import {Activity, ArrowUpRight, FolderKanban, Headphones, Inbox, MessagesSquare, RefreshCw, Sparkles} from "@lucide/vue"
 
 useHead({title: "Dashboard · RAGPulse"})
 
 const {isAdmin} = useMe()
 const {data, error, status, refresh} = useFetch("/api/dashboard", {lazy: true, server: false})
+
+const NuxtLink = resolveComponent("NuxtLink")
 
 const syncStatus = {
     success: {label: "Success", tone: "success"},
@@ -29,11 +31,11 @@ const syncStatus = {
         </div>
         <template v-else>
             <section class="metrics" aria-label="Workspace totals" :aria-busy="status === 'pending'">
-                <NuxtLink to="/admin/projects" class="panel metric metric-link">
-                    <span class="metric-label"><FolderKanban :size="15" /> Projects <ArrowUpRight :size="13" class="metric-arrow" /></span>
-                    <strong>{{ formatNumber(data.projects.total) }}</strong>
-                    <span class="dim small">{{ formatNumber(data.projects.enabled) }} enabled</span>
-                </NuxtLink>
+                <component :is="isAdmin ? NuxtLink : 'div'" v-if="data.usage" v-bind="isAdmin ? {to: '/admin/system'} : {}" class="panel metric usage" :class="{'metric-link': isAdmin}">
+                    <span class="metric-label"><Sparkles :size="15" /> AI usage <ArrowUpRight v-if="isAdmin" :size="13" class="metric-arrow" /></span>
+                    <strong :title="`${formatNumber(data.usage.answers)} answers in the last ${data.usage.windowDays} days`">≈ {{ formatCost(data.usage.cost) }}</strong>
+                    <span class="dim small">{{ formatNumber(data.usage.tokens) }} tokens · last {{ data.usage.windowDays }} days</span>
+                </component>
                 <div v-if="data.questions" class="panel metric questions">
                     <span class="metric-label"><Inbox :size="15" /> Open questions</span>
                     <strong>{{ formatNumber(data.questions.total) }}</strong>
@@ -188,7 +190,8 @@ const syncStatus = {
 .human {
     --lane: var(--violet);
 }
-.syncs {
+.syncs,
+.usage {
     --lane: var(--accent);
 }
 .metric.syncs {

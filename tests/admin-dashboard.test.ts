@@ -10,7 +10,8 @@ function collection(rows: Record<string, unknown>[] = []) {
         project: mock((_projection: unknown) => cursor),
         toArray: async () => rows
     }
-    return {find: mock((_filter: unknown) => cursor), countDocuments, cursor}
+    const aggregate = mock((_pipeline: unknown) => ({toArray: async () => rows}))
+    return {find: mock((_filter: unknown) => cursor), countDocuments, aggregate, cursor}
 }
 
 test("dashboard scopes each activity feed and its totals to the matching project permission", async () => {
@@ -19,7 +20,7 @@ test("dashboard scopes each activity feed and its totals to the matching project
         projects: [
             {projectId: "support", permissions: ["questions:reply"]},
             {projectId: "chat", permissions: ["sessions:read"]},
-            {projectId: "docs", permissions: ["sources:manage"]},
+            {projectId: "docs", permissions: ["sources:manage", "analytics:read"]},
             {projectId: "deleted", permissions: ["questions:reply"]}
         ]
     } as User
@@ -35,7 +36,8 @@ test("dashboard scopes each activity feed and its totals to the matching project
             {_id: "r", projectId: "docs", sourceId: "docs-1", status: "failed"},
             {_id: "removed", projectId: "docs", sourceId: "removed-source", status: "success"}
         ]),
-        sources: collection([{_id: "docs-1", projectId: "docs", title: "Help center"}])
+        sources: collection([{_id: "docs-1", projectId: "docs", title: "Help center"}]),
+        messages: collection([{answers: 3, promptTokens: 1200, completionTokens: 300, cost: 0.02}])
     }
     const dashboard = await getDashboard(user, db as unknown as Parameters<typeof getDashboard>[1], {chatAutoCloseDays: 0, syncHistoryDays: 30})
 
@@ -50,6 +52,8 @@ test("dashboard scopes each activity feed and its totals to the matching project
     expect(db.questions.cursor.limit).toHaveBeenCalledWith(5)
     expect(db.sessions.cursor.limit).toHaveBeenCalledWith(5)
     expect(db.syncRuns.cursor.limit).toHaveBeenCalledWith(5)
+    expect(db.messages.aggregate.mock.calls[0]?.[0]).toContainEqual({$match: {projectId: {$in: ["docs"]}, createdAt: {$gte: expect.any(Date)}, role: "assistant", model: {$type: "string", $ne: ""}}})
+    expect(dashboard.usage).toEqual({windowDays: 7, answers: 3, tokens: 1500, cost: 0.02})
     expect(dashboard.projects).toEqual({total: 3, enabled: 2})
     expect(dashboard.questions?.items[0]?.projectTitle).toBe("Support")
     expect(dashboard.conversations?.items[0]?.projectTitle).toBe("Chat")
@@ -62,17 +66,20 @@ test("dashboard does not query activity when an assistant lacks the matching per
         questions: collection(),
         sessions: collection(),
         syncRuns: collection(),
-        sources: collection()
+        sources: collection(),
+        messages: collection()
     }
     const user = {role: "assistant", projects: [{projectId: "p", permissions: ["settings:edit"]}]} as User
     expect(await getDashboard(user, db as unknown as Parameters<typeof getDashboard>[1], {chatAutoCloseDays: 0, syncHistoryDays: 30})).toEqual({
         projects: {total: 1, enabled: 1},
         questions: null,
         conversations: null,
-        syncs: null
+        syncs: null,
+        usage: null
     })
     for (const activity of [db.questions, db.sessions, db.syncRuns, db.sources]) {
         expect(activity.find).not.toHaveBeenCalled()
         expect(activity.countDocuments).not.toHaveBeenCalled()
     }
+    expect(db.messages.aggregate).not.toHaveBeenCalled()
 })

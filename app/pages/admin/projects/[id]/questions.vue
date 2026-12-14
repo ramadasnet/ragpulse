@@ -508,11 +508,14 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
     gap: 14px;
     background: var(--bg-elev);
 }
-@media (max-width: 360px) {
+@media (max-width: 480px) {
     .tabs button {
-        padding-inline: 3px;
-        gap: 4px;
-        font-size: 12.5px;
+        flex: 1 1 0;
+        min-width: 0;
+        flex-direction: column;
+        gap: 3px;
+        padding-inline: 2px;
+        font-size: 13px;
     }
 }
 @media (max-width: 900px) {

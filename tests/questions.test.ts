@@ -293,16 +293,20 @@ describe("visitor answer emails", () => {
         async (_: unknown, {projection}: {projection: {finishedAt?: number}}) => ({finishedAt: projection.finishedAt && finished ? new Date() : undefined})
 
     test.each([
-        [true, false, false],
-        [true, true, true],
-        [false, false, true]
-    ])("immediate email for finished=%p and postToChat=%p has chat link: %p", async (finished, postToChat, hasLink) => {
+        [true, false, false, false],
+        [true, true, false, true],
+        [true, true, true, false],
+        [false, false, false, true]
+    ])("immediate email for finished=%p, postToChat=%p, alreadyInChat=%p has chat link: %p", async (finished, postToChat, alreadyInChat, hasLink) => {
         const sent: MailOptions[] = []
         Object.assign(globalThis, {
             useCollections: async () => ({
                 questions: {findOne: async () => ({...question, answeredBy: {name: "Previous responder", via: "admin"}}), updateOne: async () => ({modifiedCount: 1}), countDocuments: async () => 0},
                 sessions: {findOne: findSession(finished), updateOne: async () => ({matchedCount: 1})},
-                messages: {findOne: async () => null, insertOne: async () => {}},
+                messages: {
+                    findOne: async (filter: {role?: string | {$in?: string[]}}) => (alreadyInChat && typeof filter.role !== "string" ? {_id: "prior", role: "agent", content: "Use the reset link.", createdAt: new Date()} : null),
+                    insertOne: async () => {}
+                },
                 projects: {findOne: async () => ({...project, supportDisplayName: {useAdminName: true, customName: "Customer Care"}})}
             }),
             newId: () => "reply",
@@ -313,6 +317,7 @@ describe("visitor answer emails", () => {
             sendMail: async (mail: MailOptions) => (sent.push(mail), true)
         })
         const result = await replyToQuestion({questionId: question._id, answer: "Use the reset link.", author, addToFaq: false, postToChat})
+        expect(result.alreadyInChat).toBe(alreadyInChat)
         expect(result.email).toBe("sent")
         expect(sent).toHaveLength(1)
         expect(sent[0]!.text).toContain("— Sam & Co\nTest")

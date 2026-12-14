@@ -445,7 +445,7 @@ export async function replyToQuestion(params: {
             update.visitorEmailDueAt = new Date(now.getTime() + delayMinutes * 60_000)
             delete $unset.visitorEmailDueAt
             email = "scheduled"
-        } else if (await sendAnswerEmail({...question, answer, answeredBy: params.author}, project, ended ? session : presence, !message && !alreadyInChat && !!session?.finishedAt)) {
+        } else if (await sendAnswerEmail({...question, answer, answeredBy: params.author}, project, ended ? session : presence, !message && !!session?.finishedAt)) {
             update.visitorNotifiedAt = now
             email = "sent"
         } else {

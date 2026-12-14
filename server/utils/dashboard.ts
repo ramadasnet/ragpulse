@@ -58,7 +58,7 @@ export async function getDashboard(user: User, db: Pick<Collections, "projects" 
         syncIds.length ? db.syncRuns.countDocuments({...syncFilter, status: "failed", startedAt: {$gte: syncSince}}) : 0,
         usageIds.length
             ? db.messages
-                  .aggregate<{answers: number; promptTokens: number; completionTokens: number; cost: number}>([
+                  .aggregate<{answers: number; promptTokens: number; completionTokens: number; cost: number; costAnswers: number}>([
                       {$match: {projectId: {$in: usageIds}, createdAt: {$gte: since}, role: "assistant", model: {$type: "string", $ne: ""}}},
                       {
                           $group: {
@@ -66,7 +66,9 @@ export async function getDashboard(user: User, db: Pick<Collections, "projects" 
                               answers: {$sum: 1},
                               promptTokens: {$sum: {$ifNull: ["$usage.promptTokens", 0]}},
                               completionTokens: {$sum: {$ifNull: ["$usage.completionTokens", 0]}},
-                              cost: {$sum: {$ifNull: ["$usage.cost", 0]}}
+                              cost: {$sum: {$ifNull: ["$usage.cost", 0]}},
+                              // Providers may report tokens without a cost, so count the answers that did report one
+                              costAnswers: {$sum: {$cond: [{$isNumber: "$usage.cost"}, 1, 0]}}
                           }
                       }
                   ])
@@ -103,7 +105,8 @@ export async function getDashboard(user: User, db: Pick<Collections, "projects" 
                   windowDays: WINDOW_DAYS,
                   answers: usage[0]?.answers ?? 0,
                   tokens: (usage[0]?.promptTokens ?? 0) + (usage[0]?.completionTokens ?? 0),
-                  cost: usage[0]?.cost ?? 0
+                  cost: usage[0]?.cost ?? 0,
+                  costAnswers: usage[0]?.costAnswers ?? 0
               }
             : null
     }

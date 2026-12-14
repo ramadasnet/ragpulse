@@ -37,7 +37,7 @@ test("dashboard scopes each activity feed and its totals to the matching project
             {_id: "removed", projectId: "docs", sourceId: "removed-source", status: "success"}
         ]),
         sources: collection([{_id: "docs-1", projectId: "docs", title: "Help center"}]),
-        messages: collection([{answers: 3, promptTokens: 1200, completionTokens: 300, cost: 0.02}])
+        messages: collection([{answers: 3, promptTokens: 1200, completionTokens: 300, cost: 0.02, costAnswers: 2}])
     }
     const dashboard = await getDashboard(user, db as unknown as Parameters<typeof getDashboard>[1], {chatAutoCloseDays: 0, syncHistoryDays: 30})
 
@@ -52,8 +52,21 @@ test("dashboard scopes each activity feed and its totals to the matching project
     expect(db.questions.cursor.limit).toHaveBeenCalledWith(5)
     expect(db.sessions.cursor.limit).toHaveBeenCalledWith(5)
     expect(db.syncRuns.cursor.limit).toHaveBeenCalledWith(5)
-    expect(db.messages.aggregate.mock.calls[0]?.[0]).toContainEqual({$match: {projectId: {$in: ["docs"]}, createdAt: {$gte: expect.any(Date)}, role: "assistant", model: {$type: "string", $ne: ""}}})
-    expect(dashboard.usage).toEqual({windowDays: 7, answers: 3, tokens: 1500, cost: 0.02})
+    // The stub returns canned rows, so pin the stages and nested $usage.* paths the production aggregation depends on
+    expect(db.messages.aggregate.mock.calls[0]?.[0]).toEqual([
+        {$match: {projectId: {$in: ["docs"]}, createdAt: {$gte: expect.any(Date)}, role: "assistant", model: {$type: "string", $ne: ""}}},
+        {
+            $group: {
+                _id: null,
+                answers: {$sum: 1},
+                promptTokens: {$sum: {$ifNull: ["$usage.promptTokens", 0]}},
+                completionTokens: {$sum: {$ifNull: ["$usage.completionTokens", 0]}},
+                cost: {$sum: {$ifNull: ["$usage.cost", 0]}},
+                costAnswers: {$sum: {$cond: [{$isNumber: "$usage.cost"}, 1, 0]}}
+            }
+        }
+    ])
+    expect(dashboard.usage).toEqual({windowDays: 7, answers: 3, tokens: 1500, cost: 0.02, costAnswers: 2})
     expect(dashboard.projects).toEqual({total: 3, enabled: 2})
     expect(dashboard.questions?.items[0]?.projectTitle).toBe("Support")
     expect(dashboard.conversations?.items[0]?.projectTitle).toBe("Chat")

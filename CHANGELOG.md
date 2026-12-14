@@ -1,5 +1,11 @@
 # Changelog
 
+## 26.511.2116
+
+- The admin dashboard shows when **AI usage** costs are unavailable or were reported for only some answers.
+- Under **Usage by model**, the chart labels include the provider and the sort controls support arrow keys, Home and End.
+- Configuration health shows a single **Admin sign-in** check and lists the configured OAuth providers.
+
 ## 26.511.1421
 
 - The admin dashboard shows the estimated **AI usage** (tokens and cost) of the last 7 days instead of the projects count.

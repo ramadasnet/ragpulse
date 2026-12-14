@@ -8,6 +8,14 @@ const {data, error, status, refresh} = useFetch("/api/dashboard", {lazy: true, s
 
 const NuxtLink = resolveComponent("NuxtLink")
 
+/** Models can report tokens without a cost, so a 7-day cost that is missing for some answers is flagged as unavailable or partial */
+const usageCost = computed(() => {
+    const u = data.value?.usage
+    if (!u || u.costAnswers >= u.answers) return {value: `≈ ${formatCost(u?.cost ?? 0)}`, note: ""}
+    if (!u.costAnswers) return {value: formatCost(null), note: "Cost not reported by the models"}
+    return {value: `≥ ${formatCost(u.cost)}`, note: `Cost reported for ${formatNumber(u.costAnswers)} of ${formatNumber(u.answers)} answers`}
+})
+
 const syncStatus = {
     success: {label: "Success", tone: "success"},
     partial: {label: "Warnings", tone: "warning"},
@@ -33,8 +41,9 @@ const syncStatus = {
             <section class="metrics" aria-label="Workspace totals" :aria-busy="status === 'pending'">
                 <component :is="isAdmin ? NuxtLink : 'div'" v-if="data.usage" v-bind="isAdmin ? {to: '/admin/system'} : {}" class="panel metric usage" :class="{'metric-link': isAdmin}">
                     <span class="metric-label"><Sparkles :size="15" /> AI usage <ArrowUpRight v-if="isAdmin" :size="13" class="metric-arrow" /></span>
-                    <strong :title="`${formatNumber(data.usage.answers)} answers in the last ${data.usage.windowDays} days`">≈ {{ formatCost(data.usage.cost) }}</strong>
+                    <strong :title="`${formatNumber(data.usage.answers)} answers in the last ${data.usage.windowDays} days`">{{ usageCost.value }}</strong>
                     <span class="dim small">{{ formatNumber(data.usage.tokens) }} tokens · last {{ data.usage.windowDays }} days</span>
+                    <span v-if="usageCost.note" class="dim tiny">{{ usageCost.note }}</span>
                 </component>
                 <div v-if="data.questions" class="panel metric questions">
                     <span class="metric-label"><Inbox :size="15" /> Open questions</span>

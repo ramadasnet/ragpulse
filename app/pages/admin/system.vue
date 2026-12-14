@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {Activity, ArrowDown, Cpu, Database, FolderKanban, RefreshCw, Settings2, Sparkles} from "@lucide/vue"
 import {aiProviderInfo, EMBEDDING_PROVIDER_NAMES, splitModelId, type AiProviderId} from "#shared/utils/ai-providers"
+import {adminSignInHealth} from "#shared/utils/sign-in"
 
 interface EnabledProvider {
     id: AiProviderId
@@ -99,7 +100,6 @@ function modelLabel(id: string): {name: string; provider: string} {
 const checks = computed(() => {
     const c = data.value?.config
     if (!c) return []
-    const oauthAny = c.google || c.microsoft
     const embeddingProviders = c.aiProviders
         .filter((p) => p.embeddings)
         .map((p) => p.name)
@@ -124,8 +124,7 @@ const checks = computed(() => {
             level: c.smtp ? "ok" : "warn",
             hint: c.smtp ? "Escalations, replies and invites are emailed." : "Set RAG_smtp_pass (or CLOUDFLARE_API_TOKEN, only for the default Cloudflare SMTP server) and RAG_smtp_from to email support, visitors and invitees."
         },
-        {label: "Google sign-in", ok: c.google, level: c.google ? "ok" : oauthAny ? "warn" : "err", hint: c.google ? "Configured." : "Set RAG_oauth_google_clientId / RAG_oauth_google_clientSecret."},
-        {label: "Microsoft sign-in", ok: c.microsoft, level: c.microsoft ? "ok" : oauthAny ? "warn" : "err", hint: c.microsoft ? "Configured." : "Set RAG_oauth_microsoft_clientId / RAG_oauth_microsoft_clientSecret."},
+        {label: "Admin sign-in", ...adminSignInHealth(c)},
         {label: "Google Drive", ok: !!c.googleDrive, level: c.googleDrive ? "ok" : "warn", hint: c.googleDrive ? `Share folders with ${c.googleDrive} (Viewer) to index them.` : "Set RAG_googleDrive_serviceAccountKey to index Google Drive folders."},
         {label: "Admin URL", ok: !!c.adminUrl, level: c.adminUrl ? "ok" : "warn", hint: c.adminUrl || "Set RAG_public_adminUrl so links in emails and the MCP endpoint are absolute."},
         {label: "Chat URL", ok: !!c.chatUrl, level: c.chatUrl ? "ok" : "warn", hint: c.chatUrl || "Set RAG_public_chatUrl so embed snippets and chat links point to the chat instance."}

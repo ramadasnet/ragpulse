@@ -274,8 +274,7 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
                             <span class="tiny dim">{{ formatDate(selected.createdAt, true) }}</span>
                         </div>
                         <div class="row wrap" style="--gap: 6px">
-                            <UiButton v-if="selected.status === 'open'" size="sm" variant="ghost" :loading="statusAction.pending.value" @click="setStatus('dismissed')"> <XCircle :size="14" /> Dismiss </UiButton>
-                            <UiButton v-else-if="selected.status === 'dismissed'" size="sm" variant="ghost" :loading="statusAction.pending.value" @click="setStatus('open')"> <RotateCcw :size="14" /> Reopen </UiButton>
+                            <UiButton v-if="selected.status === 'dismissed'" size="sm" variant="ghost" :loading="statusAction.pending.value" @click="setStatus('open')"> <RotateCcw :size="14" /> Reopen </UiButton>
                         </div>
                     </header>
 
@@ -292,7 +291,7 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
                             <UiButton
                                 v-if="can(projectId, 'sessions:read')"
                                 size="sm"
-                                :variant="selected.visitorInChat ? 'primary' : 'secondary'"
+                                :variant="selected.visitorInChat ? 'primary' : 'accent'"
                                 :title="selected.visitorInChat ? 'The visitor is in the chat right now' : undefined"
                                 :to="`/admin/projects/${projectId}/conversations/${selected.sessionId}`"
                             >
@@ -330,7 +329,8 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
                             :hint="composerHint"
                             @keydown="onKeydown"
                         />
-                        <div class="row end">
+                        <div class="row end wrap" style="--gap: 8px">
+                            <UiButton v-if="selected.status === 'open'" variant="danger-outline" :loading="statusAction.pending.value" :disabled="pending" @click="setStatus('dismissed')"><XCircle :size="14" /> Dismiss</UiButton>
                             <UiButton type="submit" variant="primary" :loading="pending" :disabled="!answer.trim()">
                                 <template v-if="setMode"><Check :size="14" /> Set answer</template>
                                 <template v-else><Send :size="14" /> Send answer</template>
@@ -346,7 +346,7 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
 <style scoped>
 .tabs {
     display: flex;
-    gap: 4px;
+    gap: 0;
     border-bottom: 1px solid var(--border);
     margin-bottom: 16px;
     overflow-x: auto;
@@ -356,12 +356,12 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
 .tabs button {
     background: none;
     border: 0;
-    padding: 8px 12px 10px;
+    padding: 8px 6px 10px;
     color: var(--text-muted);
     font-weight: 500;
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 5px;
     border-bottom: 2px solid transparent;
     margin-bottom: -1px;
     white-space: nowrap;
@@ -375,7 +375,7 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
 }
 .tab-count {
     font-size: 11px;
-    padding: 0 7px;
+    padding: 0 5px;
     border-radius: 99px;
     background: var(--surface-2);
     color: var(--text-dim);
@@ -507,6 +507,16 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
     flex-direction: column;
     gap: 14px;
     background: var(--bg-elev);
+}
+@media (max-width: 480px) {
+    .tabs button {
+        flex: 1 1 0;
+        min-width: 0;
+        flex-direction: column;
+        gap: 3px;
+        padding-inline: 2px;
+        font-size: 13px;
+    }
 }
 @media (max-width: 900px) {
     .inbox {

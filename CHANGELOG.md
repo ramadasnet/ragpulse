@@ -1,5 +1,12 @@
 # Changelog
 
+## 26.511.1421
+
+- The admin dashboard shows the estimated **AI usage** (tokens and cost) of the last 7 days instead of the projects count.
+- **Usage by model** under System has a chart and can be sorted by answers, tokens or cost (answers by default).
+- The escalated question **Dismiss** button moved next to **Send answer**, and **Open conversation** uses the accent colour.
+- Tighter question status tabs, so they fit on small screens without scrolling.
+
 ## 26.504.2138
 
 - Added an optional **Agent icon** under **Appearance**, shown as the agent's avatar in the visitor chat instead of the project icon.

@@ -92,7 +92,7 @@ export default defineEventHandler(async (event) => {
                         cost: {$sum: {$ifNull: ["$usage.cost", 0]}}
                     }
                 },
-                {$sort: {cost: -1, answers: -1}}
+                {$sort: {answers: -1, cost: -1}}
             ])
             .toArray()
             .catch(() => [])

@@ -8,7 +8,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const WINDOW_DAYS = 7
 
 /** A bounded activity feed and totals, scoped to the permissions of each underlying project view. */
-export async function getDashboard(user: User, db: Pick<Collections, "projects" | "questions" | "sessions" | "syncRuns" | "sources">, settings: Pick<AppSettings, "chatAutoCloseDays" | "syncHistoryDays">) {
+export async function getDashboard(user: User, db: Pick<Collections, "projects" | "questions" | "sessions" | "syncRuns" | "sources" | "messages">, settings: Pick<AppSettings, "chatAutoCloseDays" | "syncHistoryDays">) {
     const visibleIds = accessibleProjectIds(user)
     const projects = await db.projects
         .find(visibleIds === null ? {} : {_id: {$in: visibleIds}})
@@ -18,6 +18,7 @@ export async function getDashboard(user: User, db: Pick<Collections, "projects" 
     const questionIds = scope("questions:reply")
     const sessionIds = scope("sessions:read")
     const syncIds = scope("sources:manage")
+    const usageIds = scope("analytics:read")
     const now = Date.now()
     const since = new Date(now - WINDOW_DAYS * DAY_MS)
     // Failed runs older than the sync history retention are already deleted, so the window can't be longer than it
@@ -29,7 +30,7 @@ export async function getDashboard(user: User, db: Pick<Collections, "projects" 
     const sessionFilter = {projectId: {$in: sessionIds}}
     const syncFilter = {projectId: {$in: syncIds}}
 
-    const [questions, openQuestions, conversations, conversations7d, humanHandled, syncs, failedSyncs7d] = await Promise.all([
+    const [questions, openQuestions, conversations, conversations7d, humanHandled, syncs, failedSyncs7d, usage] = await Promise.all([
         questionIds.length ? db.questions.find(openFilter).sort({createdAt: -1}).limit(RECENT_LIMIT).project<Pick<Question, "_id" | "projectId" | "question" | "createdAt">>({_id: 1, projectId: 1, question: 1, createdAt: 1}).toArray() : [],
         questionIds.length ? db.questions.countDocuments(openFilter) : 0,
         sessionIds.length
@@ -54,7 +55,23 @@ export async function getDashboard(user: User, db: Pick<Collections, "projects" 
         syncIds.length
             ? db.syncRuns.find(syncFilter).sort({startedAt: -1}).limit(RECENT_LIMIT).project<Pick<SyncRun, "_id" | "projectId" | "sourceId" | "status" | "startedAt">>({_id: 1, projectId: 1, sourceId: 1, status: 1, startedAt: 1}).toArray()
             : [],
-        syncIds.length ? db.syncRuns.countDocuments({...syncFilter, status: "failed", startedAt: {$gte: syncSince}}) : 0
+        syncIds.length ? db.syncRuns.countDocuments({...syncFilter, status: "failed", startedAt: {$gte: syncSince}}) : 0,
+        usageIds.length
+            ? db.messages
+                  .aggregate<{answers: number; promptTokens: number; completionTokens: number; cost: number}>([
+                      {$match: {projectId: {$in: usageIds}, createdAt: {$gte: since}, role: "assistant", model: {$type: "string", $ne: ""}}},
+                      {
+                          $group: {
+                              _id: null,
+                              answers: {$sum: 1},
+                              promptTokens: {$sum: {$ifNull: ["$usage.promptTokens", 0]}},
+                              completionTokens: {$sum: {$ifNull: ["$usage.completionTokens", 0]}},
+                              cost: {$sum: {$ifNull: ["$usage.cost", 0]}}
+                          }
+                      }
+                  ])
+                  .toArray()
+            : []
     ])
     const sources = syncs.length
         ? await db.sources
@@ -79,6 +96,14 @@ export async function getDashboard(user: User, db: Pick<Collections, "projects" 
                       const source = sourceById.get(item.sourceId)
                       return source?.projectId === item.projectId ? [{...item, title: source.title, projectTitle: titleById.get(item.projectId)}] : []
                   })
+              }
+            : null,
+        usage: usageIds.length
+            ? {
+                  windowDays: WINDOW_DAYS,
+                  answers: usage[0]?.answers ?? 0,
+                  tokens: (usage[0]?.promptTokens ?? 0) + (usage[0]?.completionTokens ?? 0),
+                  cost: usage[0]?.cost ?? 0
               }
             : null
     }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 const props = withDefaults(
     defineProps<{
-        variant?: "primary" | "secondary" | "ghost" | "danger" | "subtle"
+        variant?: "primary" | "secondary" | "ghost" | "danger" | "danger-outline" | "subtle" | "accent"
         size?: "sm" | "md" | "lg"
         to?: string
         href?: string
@@ -122,6 +122,23 @@ const tag = computed(() => (props.to ? resolveComponent("NuxtLink") : props.href
 }
 .btn-danger:hover:not(:disabled) {
     background: rgb(255 107 107 / 0.2);
+}
+.btn-danger-outline {
+    background: transparent;
+    color: var(--danger);
+    border-color: var(--danger);
+}
+.btn-danger-outline:hover:not(:disabled) {
+    background: var(--danger-soft);
+}
+.btn-accent {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: rgb(163 255 122 / 0.45);
+}
+.btn-accent:hover:not(:disabled) {
+    background: rgb(163 255 122 / 0.2);
+    border-color: var(--accent);
 }
 
 .is-loading {

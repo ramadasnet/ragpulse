@@ -13,7 +13,7 @@ const usageCost = computed(() => {
     const u = data.value?.usage
     if (!u || u.costAnswers >= u.answers) return {value: `≈ ${formatCost(u?.cost ?? 0)}`, note: ""}
     if (!u.costAnswers) return {value: formatCost(null), note: "Cost not reported by the models"}
-    return {value: `≥ ${formatCost(u.cost)}`, note: `Cost reported for ${formatNumber(u.costAnswers)} of ${formatNumber(u.answers)} answers`}
+    return {value: `≈ ${formatCost(u.cost)}+`, note: `Cost reported for ${formatNumber(u.costAnswers)} of ${formatNumber(u.answers)} answers`}
 })
 
 const syncStatus = {

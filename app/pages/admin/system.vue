@@ -75,6 +75,21 @@ function usageBars(u: ModelUsage): Array<{kind: string; width: number}> {
 }
 const sortState = (id: UsageSort) => (usageSort.value === id ? "descending" : "none")
 
+// Radio-group keyboard behaviour for the sort buttons: one tab stop, arrow keys move and select
+const usageSortButtons = ref<HTMLButtonElement[]>([])
+function onUsageSortKeydown(e: KeyboardEvent, index: number) {
+    const n = usageSorts.length
+    let next: number
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (index + 1) % n
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = (index - 1 + n) % n
+    else if (e.key === "Home") next = 0
+    else if (e.key === "End") next = n - 1
+    else return
+    e.preventDefault()
+    usageSort.value = usageSorts[next]!.id
+    usageSortButtons.value[next]?.focus()
+}
+
 /** Splits a stored model id into its display name and optional provider name. */
 function modelLabel(id: string): {name: string; provider: string} {
     const {provider, model} = splitModelId(id)
@@ -211,7 +226,20 @@ const vector = computed(() => {
                 <template #icon><Sparkles :size="18" /></template>
                 <template v-if="data.usageByModel.length" #actions>
                     <div class="segmented" role="radiogroup" aria-label="Sort models by">
-                        <button v-for="s in usageSorts" :key="s.id" type="button" role="radio" :aria-checked="usageSort === s.id" :class="{on: usageSort === s.id}" @click="usageSort = s.id">{{ s.label }}</button>
+                        <button
+                            v-for="(s, i) in usageSorts"
+                            :key="s.id"
+                            ref="usageSortButtons"
+                            type="button"
+                            role="radio"
+                            :aria-checked="usageSort === s.id"
+                            :tabindex="usageSort === s.id ? 0 : -1"
+                            :class="{on: usageSort === s.id}"
+                            @click="usageSort = s.id"
+                            @keydown="onUsageSortKeydown($event, i)"
+                        >
+                            {{ s.label }}
+                        </button>
                     </div>
                 </template>
                 <p v-if="!data.usageByModel.length" class="usage-empty muted small">No model usage yet.</p>
@@ -226,7 +254,9 @@ const vector = computed(() => {
                         </figcaption>
                         <ol class="usage-bars" :aria-label="`Models by ${usageSort}`">
                             <li v-for="u in usageRows" :key="u.model">
-                                <span class="usage-bar-label small truncate" :title="u.model">{{ modelLabel(u.model).name }}</span>
+                                <span class="usage-bar-label small truncate" :title="u.model"
+                                    >{{ modelLabel(u.model).name }}<template v-if="modelLabel(u.model).provider"> · {{ modelLabel(u.model).provider }}</template></span
+                                >
                                 <span class="usage-track" aria-hidden="true">
                                     <span v-for="bar in usageBars(u)" :key="bar.kind" class="usage-fill" :class="bar.kind" :style="{width: `${bar.width}%`}" />
                                 </span>

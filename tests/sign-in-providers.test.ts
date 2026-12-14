@@ -34,6 +34,7 @@ test("admin sign-in health is an error when neither Google nor Microsoft is conf
         const health = adminSignInHealth(providers)
         expect(health.ok).toBe(false)
         expect(health.level).toBe("err")
+        expect(health.hint).toContain("No OAuth sign-in provider is configured.")
         expect(health.hint).toContain("RAG_oauth_google_clientId")
         expect(health.hint).toContain("RAG_oauth_microsoft_clientId")
     }

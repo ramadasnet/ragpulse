@@ -148,7 +148,8 @@ const composerHint = computed(() => {
     const q = selected.value
     if (!q) return undefined
     const parts: string[] = []
-    if (setMode.value) parts.push(`${chatReplies.value === 1 ? "Taken from your reply" : `Composed from ${chatReplies.value} replies`} in the conversation. Saved without posting again unless you edit the answer.`)
+    if (setMode.value)
+        parts.push(`${chatReplies.value === 1 ? "Taken from your reply" : `Composed from ${chatReplies.value} replies`} in the conversation. Saved without posting again; an edited answer is posted only if the conversation is still open.`)
     else parts.push("Posted in the visitor's chat if the conversation is still open.")
     if (!q.faqId && q.status === "open") parts.push(q.userSpecific ? "Not added to the FAQ: the question is specific to this visitor." : "Added to the FAQ.")
     if (q.visitorEmail) parts.push(`Emailed to ${q.visitorEmail} only if they don't see it in the chat.`)

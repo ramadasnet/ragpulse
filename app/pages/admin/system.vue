@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {Activity, Cpu, Database, FolderKanban, RefreshCw, Settings2, Sparkles} from "@lucide/vue"
+import {Activity, ArrowDown, Cpu, Database, FolderKanban, RefreshCw, Settings2, Sparkles} from "@lucide/vue"
 import {aiProviderInfo, EMBEDDING_PROVIDER_NAMES, splitModelId, type AiProviderId} from "#shared/utils/ai-providers"
 
 interface EnabledProvider {
@@ -41,6 +41,39 @@ const {data, error, status, refresh} = useFetch<SystemStats>("/api/system/stats"
 const collections = computed(() => [...(data.value?.collections ?? [])].sort((a, b) => b.storageSize + b.indexSize - (a.storageSize + a.indexSize)))
 const maxProjectBytes = computed(() => Math.max(1, ...(data.value?.perProject.map((p) => p.estimatedBytes) ?? [1])))
 const maxCollectionBytes = computed(() => Math.max(1, ...collections.value.map((c) => c.storageSize + c.indexSize)))
+
+type UsageSort = "answers" | "tokens" | "cost"
+type ModelUsage = SystemStats["usageByModel"][number]
+
+const usageSorts: Array<{id: UsageSort; label: string}> = [
+    {id: "answers", label: "Answers"},
+    {id: "tokens", label: "Tokens"},
+    {id: "cost", label: "Cost"}
+]
+const usageSort = ref<UsageSort>("answers")
+const usageValue: Record<UsageSort, (u: ModelUsage) => number> = {
+    answers: (u) => u.answers,
+    tokens: (u) => u.promptTokens + u.completionTokens,
+    cost: (u) => u.cost
+}
+const usageFormat: Record<UsageSort, (value: number) => string> = {answers: (v) => formatNumber(v), tokens: (v) => formatNumber(v), cost: formatCost}
+const usageRows = computed(() => {
+    const value = usageValue[usageSort.value]
+    return [...(data.value?.usageByModel ?? [])].sort((a, b) => value(b) - value(a) || b.answers - a.answers || a.model.localeCompare(b.model))
+})
+const usageMax = computed(() => Math.max(Number.EPSILON, ...usageRows.value.map(usageValue[usageSort.value])))
+/** Bar segments of a model, as percentages of the top model: tokens split into input and output */
+function usageBars(u: ModelUsage): Array<{kind: string; width: number}> {
+    const max = usageMax.value
+    if (usageSort.value === "tokens") {
+        return [
+            {kind: "input", width: (u.promptTokens / max) * 100},
+            {kind: "output", width: (u.completionTokens / max) * 100}
+        ]
+    }
+    return [{kind: usageSort.value, width: (usageValue[usageSort.value](u) / max) * 100}]
+}
+const sortState = (id: UsageSort) => (usageSort.value === id ? "descending" : "none")
 
 /** Splits a stored model id into its display name and optional provider name. */
 function modelLabel(id: string): {name: string; provider: string} {
@@ -176,36 +209,67 @@ const vector = computed(() => {
 
             <UiCard title="Usage by model" title-id="usage-by-model-title" :pad="false">
                 <template #icon><Sparkles :size="18" /></template>
+                <template v-if="data.usageByModel.length" #actions>
+                    <div class="segmented" role="radiogroup" aria-label="Sort models by">
+                        <button v-for="s in usageSorts" :key="s.id" type="button" role="radio" :aria-checked="usageSort === s.id" :class="{on: usageSort === s.id}" @click="usageSort = s.id">{{ s.label }}</button>
+                    </div>
+                </template>
                 <p v-if="!data.usageByModel.length" class="usage-empty muted small">No model usage yet.</p>
-                <div v-else tabindex="0" role="region" aria-labelledby="usage-by-model-title" class="usage-wrap">
-                    <table class="table usage-table">
-                        <thead>
-                            <tr>
-                                <th scope="col">Model</th>
-                                <th scope="col" class="num">Answers</th>
-                                <th scope="col" class="num">Input</th>
-                                <th scope="col" class="num">Output</th>
-                                <th scope="col" class="num">Total tokens</th>
-                                <th scope="col" class="num">Cost</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr v-for="u in data.usageByModel" :key="u.model">
-                                <th scope="row">
-                                    <div class="model-cell">
-                                        <span class="mono small truncate" :title="u.model">{{ modelLabel(u.model).name }}</span>
-                                        <UiBadge v-if="modelLabel(u.model).provider" tone="neutral">{{ modelLabel(u.model).provider }}</UiBadge>
-                                    </div>
-                                </th>
-                                <td class="num">{{ formatNumber(u.answers) }}</td>
-                                <td class="num">{{ formatNumber(u.promptTokens) }}</td>
-                                <td class="num">{{ formatNumber(u.completionTokens) }}</td>
-                                <td class="num">{{ formatNumber(u.promptTokens + u.completionTokens) }}</td>
-                                <td class="num">{{ formatCost(u.cost) }}</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
+                <template v-else>
+                    <figure class="usage-chart">
+                        <figcaption class="usage-legend tiny muted">
+                            <template v-if="usageSort === 'tokens'">
+                                <span><i class="sw input" /> Input</span>
+                                <span><i class="sw output" /> Output</span>
+                            </template>
+                            <span v-else><i class="sw" :class="usageSort" /> {{ usageSorts.find((s) => s.id === usageSort)?.label }} per model</span>
+                        </figcaption>
+                        <ol class="usage-bars" :aria-label="`Models by ${usageSort}`">
+                            <li v-for="u in usageRows" :key="u.model">
+                                <span class="usage-bar-label small truncate" :title="u.model">{{ modelLabel(u.model).name }}</span>
+                                <span class="usage-track" aria-hidden="true">
+                                    <span v-for="bar in usageBars(u)" :key="bar.kind" class="usage-fill" :class="bar.kind" :style="{width: `${bar.width}%`}" />
+                                </span>
+                                <span class="usage-bar-value small">{{ usageFormat[usageSort](usageValue[usageSort](u)) }}</span>
+                            </li>
+                        </ol>
+                    </figure>
+                    <div tabindex="0" role="region" aria-labelledby="usage-by-model-title" class="usage-wrap">
+                        <table class="table usage-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Model</th>
+                                    <th scope="col" class="num" :aria-sort="sortState('answers')">
+                                        <button type="button" class="sort-btn" :class="{on: usageSort === 'answers'}" @click="usageSort = 'answers'">Answers <ArrowDown :size="12" aria-hidden="true" /></button>
+                                    </th>
+                                    <th scope="col" class="num">Input</th>
+                                    <th scope="col" class="num">Output</th>
+                                    <th scope="col" class="num" :aria-sort="sortState('tokens')">
+                                        <button type="button" class="sort-btn" :class="{on: usageSort === 'tokens'}" @click="usageSort = 'tokens'">Total tokens <ArrowDown :size="12" aria-hidden="true" /></button>
+                                    </th>
+                                    <th scope="col" class="num" :aria-sort="sortState('cost')">
+                                        <button type="button" class="sort-btn" :class="{on: usageSort === 'cost'}" @click="usageSort = 'cost'">Cost <ArrowDown :size="12" aria-hidden="true" /></button>
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="u in usageRows" :key="u.model">
+                                    <th scope="row">
+                                        <div class="model-cell">
+                                            <span class="mono small truncate" :title="u.model">{{ modelLabel(u.model).name }}</span>
+                                            <UiBadge v-if="modelLabel(u.model).provider" tone="neutral">{{ modelLabel(u.model).provider }}</UiBadge>
+                                        </div>
+                                    </th>
+                                    <td class="num" :class="{sorted: usageSort === 'answers'}">{{ formatNumber(u.answers) }}</td>
+                                    <td class="num">{{ formatNumber(u.promptTokens) }}</td>
+                                    <td class="num">{{ formatNumber(u.completionTokens) }}</td>
+                                    <td class="num" :class="{sorted: usageSort === 'tokens'}">{{ formatNumber(u.promptTokens + u.completionTokens) }}</td>
+                                    <td class="num" :class="{sorted: usageSort === 'cost'}">{{ formatCost(u.cost) }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </template>
             </UiCard>
 
             <UiCard title="Usage by project" :pad="false">
@@ -337,6 +401,136 @@ const vector = computed(() => {
 .usage-empty {
     padding: 20px var(--card-inset);
 }
+.segmented {
+    display: inline-flex;
+    padding: 3px;
+    gap: 3px;
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+.segmented button {
+    height: 26px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 12.5px;
+    font-weight: 500;
+    transition:
+        background 0.15s,
+        color 0.15s;
+}
+.segmented button:hover {
+    color: var(--text);
+}
+.segmented button.on {
+    background: var(--surface-3);
+    color: var(--text);
+}
+.usage-chart {
+    margin: 0;
+    padding: 14px var(--card-inset) 16px;
+    border-bottom: 1px solid var(--border);
+}
+.usage-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-bottom: 10px;
+}
+.usage-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.sw {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    background: var(--accent);
+}
+.sw.output,
+.usage-fill.output {
+    background: var(--violet);
+}
+.sw.cost,
+.usage-fill.cost {
+    background: var(--warning);
+}
+.usage-bars {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: minmax(0, max-content) minmax(80px, 1fr) max-content;
+    gap: 8px 12px;
+    align-items: center;
+}
+.usage-bars li {
+    display: contents;
+}
+.usage-bar-label {
+    max-width: 220px;
+    font-family: var(--font-mono);
+}
+.usage-bar-value {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+}
+.usage-track {
+    display: flex;
+    height: 10px;
+    border-radius: 5px;
+    background: var(--surface-2);
+    overflow: hidden;
+}
+.usage-fill {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.35s var(--ease);
+}
+.usage-fill + .usage-fill {
+    box-shadow: inset 1px 0 0 var(--bg-elev);
+}
+@media (prefers-reduced-motion: reduce) {
+    .usage-fill {
+        transition: none;
+    }
+}
+.sort-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+}
+.sort-btn svg {
+    opacity: 0;
+    transition: opacity 0.15s;
+}
+.sort-btn:hover,
+.sort-btn.on {
+    color: var(--text);
+}
+.sort-btn:hover svg {
+    opacity: 0.5;
+}
+.sort-btn.on svg {
+    opacity: 1;
+    color: var(--accent);
+}
+.usage-table td.sorted {
+    color: var(--text);
+    font-weight: 600;
+}
 .usage-wrap {
     overflow: auto;
     max-inline-size: 100%;
@@ -379,6 +573,11 @@ const vector = computed(() => {
     align-items: center;
     gap: 8px;
     min-width: 0;
+}
+@media (max-width: 520px) {
+    .usage-bar-label {
+        max-width: 110px;
+    }
 }
 @container (width < 600px) {
     .usage-wrap {

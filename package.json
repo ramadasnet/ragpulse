@@ -25,8 +25,11 @@
         "@modelcontextprotocol/sdk": "^1.32.2",
         "@mozilla/readability": "^0.6.0",
         "anyhow": "^4.0.0",
+        "countries-list": "^3.4.1",
         "dompurify": "^3.5.1",
         "fflate": "^0.8.4",
+        "geoip-country": "^5.0.202612121227",
+        "ipaddr.js": "^2.5.0",
         "linkedom": "^0.18.15",
         "marked": "^18.4.1",
         "mongodb": "^7.10.0",
@@ -43,6 +46,7 @@
     "devDependencies": {
         "@nuxt/kit": "^4.7.1",
         "@types/bun": "^1.4.5",
+        "@types/geoip-country": "^5.0.0",
         "@types/nodemailer": "^8.0.2",
         "@types/turndown": "^5.0.6",
         "prettier": "^3.10.2",
@@ -61,5 +65,5 @@
         "bracketSpacing": false,
         "printWidth": 250
     },
-    "version": "26.511.2231"
+    "version": "26.512.1430"
 }

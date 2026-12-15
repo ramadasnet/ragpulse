@@ -1,5 +1,9 @@
 # Changelog
 
+## 26.512.1430
+
+- Conversation details show the visitor's country when it can be detected from Cloudflare or a local IP lookup.
+
 ## 26.511.2231
 
 - The installable admin app has a larger **adaptive icon**, so the logo fills the Android launcher shape properly.

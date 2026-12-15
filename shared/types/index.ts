@@ -217,6 +217,8 @@ export interface ChatSession {
     projectId: string
     visitorName: string
     visitorEmail?: string
+    /** ISO 3166-1 alpha-2 country code detected when the conversation started. */
+    visitorCountry?: string
     tokenHash: string
     ipHash?: string
     userAgent?: string

@@ -110,6 +110,11 @@ export default defineNuxtConfig({
 
     nitro: {
         preset: landing ? "static" : "bun",
+        // Keep the GeoLite2 license alongside the database files traced into the standalone chat output.
+        ...(!landing &&
+            target !== "admin" && {
+                externals: {traceInclude: ["geoip-country/EULA", "geoip-country/LICENSE"]}
+            }),
         // Cloudflare Pages/Workers headers for the static landing build
         publicAssets: landing ? [{dir: "landing/public", baseURL: "/"}] : [],
         ...(landing && {

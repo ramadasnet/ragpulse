@@ -13,6 +13,6 @@ test.each(["2001:4860:4860::8888", "::ffff:8.8.8.8"])("looks up the country of %
     expect(await detectVisitorCountry(undefined, ip)).toBe("US")
 })
 
-test.each(["unknown", "127.0.0.1", "192.168.1.1", "::1", "fd00::1", "::ffff:10.0.0.1"])("leaves country unset for %s", async (ip) => {
+test.each(["unknown", "127.0.0.1", "192.168.1.1", "::1", "fd00::1", "::ffff:10.0.0.1", "fe80::1%eth0.100", "2001:4860:4860::8888%eth0-1"])("leaves country unset for %s", async (ip) => {
     expect(await detectVisitorCountry(undefined, ip)).toBeUndefined()
 })

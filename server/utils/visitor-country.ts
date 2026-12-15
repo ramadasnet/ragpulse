@@ -15,7 +15,7 @@ function countryCode(value?: string): string | undefined {
 export async function detectVisitorCountry(cloudflareCountry: string | undefined, ip: string): Promise<string | undefined> {
     const country = countryCode(cloudflareCountry)
     if (country) return country
-    if (!isIP(ip)) return
+    if (!isIP(ip) || !ipaddr.isValid(ip)) return
     const address = ipaddr.process(ip)
     if (address.range() !== "unicast") return
 

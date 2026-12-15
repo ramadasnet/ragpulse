@@ -24,6 +24,7 @@ const {refreshOpenQuestions} = useProjects()
 const toast = useToast()
 const canReply = computed(() => can(projectId.value, "questions:reply"))
 const modifierKey = useModifierKey()
+const countryNames = new Intl.DisplayNames(["en"], {type: "region"})
 
 const {data, error, status, refresh} = useFetch<Detail>(() => `/api/projects/${projectId.value}/sessions/${sid.value}`, {
     lazy: true,
@@ -388,6 +389,10 @@ function dayLabel(i: number): string | null {
                                 </div>
                                 <span v-else class="dim">Not provided</span>
                             </dd>
+                            <template v-if="data.session.visitorCountry">
+                                <dt>Visitor country</dt>
+                                <dd>{{ countryNames.of(data.session.visitorCountry) }}</dd>
+                            </template>
                             <dt>Origin</dt>
                             <dd class="break">{{ data.session.origin || "—" }}</dd>
                             <dt>Started</dt>

@@ -275,6 +275,16 @@ Projects without a preset use **Balanced**. Code summaries and vision results ar
 
 ### Conversations & escalation
 
+When a conversation starts, RAGPulse records the visitor's approximate country as an ISO 3166-1 alpha-2 code.
+It uses Cloudflare's `CF-IPCountry` header when available and falls back to a local lookup of the detected public IP address
+(including `X-Forwarded-For` from a reverse proxy). The lookup doesn't send visitor IPs to a third party. If the country
+can't be determined, it is left unset. The country appears in the admin conversation details and as `visitorCountry` in
+the admin API and MCP session responses.
+
+Only allow trusted proxies to supply these headers: prevent direct access to the app behind Cloudflare and have other
+reverse proxies strip client-supplied `CF-IPCountry` and set `X-Forwarded-For` themselves.
+The fallback includes GeoLite2 Data created by [MaxMind](https://www.maxmind.com/), shipped with `geoip-country`.
+
 Visitors just start chatting, no sign-up. Answers are generated from the retrieved knowledge only. When the
 model can't answer confidently, the visitor asks to talk to a human (in any language), or a visitor hits the rate limit, the
 question becomes an **escalated question**: the visitor is asked for their name and email so the team can get back to them,

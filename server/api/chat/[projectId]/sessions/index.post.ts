@@ -32,13 +32,16 @@ export default defineEventHandler(async (event) => {
 
     const token = randomToken()
     const now = new Date()
+    const ip = chatClientIp(event)
+    const visitorCountry = await detectVisitorCountry(getRequestHeader(event, "cf-ipcountry"), ip)
     const session: ChatSession = {
         _id: newId(),
         projectId: project._id,
         visitorName: (name || "").replace(/[\r\n\t]+/g, " "),
         visitorEmail: email ? email.toLowerCase() : undefined,
+        ...(visitorCountry && {visitorCountry}),
         tokenHash: sha256(token),
-        ipHash: hashIp(chatClientIp(event)),
+        ipHash: hashIp(ip),
         userAgent: getRequestHeader(event, "user-agent")?.slice(0, 300),
         origin,
         userMessageCount: 0,

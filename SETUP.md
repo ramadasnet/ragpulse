@@ -340,7 +340,10 @@ portal.example.com {
 }
 
 chat.example.com {
-    reverse_proxy 127.0.0.1:3001
+    reverse_proxy 127.0.0.1:3001 {
+        # Strip client-supplied CF-IPCountry (omit if Cloudflare sits in front of Caddy)
+        header_up -CF-IPCountry
+    }
 }
 ```
 
@@ -351,7 +354,7 @@ curl -sI https://chat.example.com/embed.js | head -1  # HTTP/2 200
 ```
 
 Any other reverse proxy (nginx, Traefik, a Cloudflare Tunnel, Dokploy, Coolify…) works too, as long as it forwards the original `Host`
-header and `X-Forwarded-Proto`. See [Caddy's reverse proxy quick start](https://caddyserver.com/docs/quick-starts/reverse-proxy) for more.
+header and `X-Forwarded-Proto`, sets `X-Forwarded-For`, and strips client-supplied `CF-IPCountry` when not behind Cloudflare. See [Caddy's reverse proxy quick start](https://caddyserver.com/docs/quick-starts/reverse-proxy) for more.
 
 > **Just trying it out locally?** Skip the domains and HTTPS: set `RAG_public_adminUrl=http://localhost:3000` and
 > `RAG_public_chatUrl=http://localhost:3001`, use `http://localhost:3000/auth/google` as the OAuth redirect URI, and open

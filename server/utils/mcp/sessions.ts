@@ -21,6 +21,7 @@ export function mcpSessionView(s: ChatSession, autoCloseDays?: number) {
         projectId: s.projectId,
         visitorName: s.visitorName,
         visitorEmail: s.visitorEmail,
+        visitorCountry: s.visitorCountry,
         origin: s.origin,
         messageCount: s.messageCount,
         userMessageCount: s.userMessageCount,

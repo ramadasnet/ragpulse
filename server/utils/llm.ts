@@ -249,6 +249,7 @@ export async function chatCompletion(opts: ChatCompletionOptions): Promise<{cont
 async function requestChatCompletion(opts: ChatCompletionOptions): Promise<{content: string; usage?: LlmUsage; truncated?: boolean}> {
     const {provider: s, model} = resolveModel(await getAppSettings(), opts.model)
     await guardProvider(s)
+    opts.signal?.throwIfAborted()
     let success = false
     let usage: LlmUsage | undefined
     try {
@@ -310,6 +311,7 @@ export async function* streamChatCompletion(opts: ChatCompletionOptions): AsyncG
 async function* requestChatStream(opts: ChatCompletionOptions): AsyncGenerator<ChatStreamEvent> {
     const {provider: s, model} = resolveModel(await getAppSettings(), opts.model)
     await guardProvider(s)
+    opts.signal?.throwIfAborted()
     let success = false
     let usage: LlmUsage | undefined
     try {

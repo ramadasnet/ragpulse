@@ -69,6 +69,23 @@ test("records a decision call, reasoning retry, and fallback separately", async 
     expect(calls[2]?.usage).toEqual({promptTokens: 5, completionTokens: 2, cost: 0})
 })
 
+test("records a request aborted in flight but not the retry with its expired signal", async () => {
+    const controller = new AbortController()
+    fetchMock.mockImplementation(async (_url, init) => {
+        init?.signal?.throwIfAborted()
+        controller.abort()
+        init?.signal?.throwIfAborted()
+        throw new Error("Expected the request to be aborted")
+    })
+    const opts = {messages: [], signal: controller.signal, log: {action: "Questions.dedupe", context: []}}
+    // The question comparison retries with the project model on the same signal.
+    const retry = chatCompletion({...opts, model: "openrouter:decision"}).catch(() => chatCompletion({...opts, model: "openai:chat"}))
+    await expect(retry).rejects.toMatchObject({name: "AbortError"})
+
+    expect(calls.map(({model, success}) => [model, success])).toEqual([["openrouter:decision", false]])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
 test("links only the successful answer stream to the saved message", async () => {
     fetchMock.mockResolvedValueOnce(Response.json({}, {status: 500}))
     fetchMock.mockResolvedValueOnce(new Response('data: {"choices":[{"delta":{"content":"hello"}}]}\ndata: {"usage":{"prompt_tokens":4,"completion_tokens":1}}\ndata: [DONE]\n'))

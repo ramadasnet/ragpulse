@@ -69,11 +69,13 @@ function unfence(text: string): string {
     return /^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i.exec(text)?.[1]?.trim() ?? text
 }
 
-async function visionToMarkdown(model: string, file: BinaryFile, preset: VisionPreset): Promise<string> {
+async function visionToMarkdown(model: string, file: BinaryFile, preset: VisionPreset, projectId?: string): Promise<string> {
     const isPdf = file.mime === "application/pdf"
     const data = `data:${file.mime};base64,${Buffer.from(file.bytes).toString("base64")}`
     const {content} = await chatCompletion({
         model,
+        projectId,
+        log: {action: "Ingest.transcribe", context: projectId ? [`Project ${projectId}`] : []},
         temperature: 0,
         maxTokens: isPdf ? preset.pdfTokens : preset.imageTokens,
         messages: [
@@ -89,7 +91,7 @@ async function visionToMarkdown(model: string, file: BinaryFile, preset: VisionP
 }
 
 /** Creates the PDF/image extractor for one source sync (the vision budget is per sync). */
-export function createBinaryExtractor(detail: IngestDetail = "balanced"): (file: BinaryFile) => Promise<ExtractResult> {
+export function createBinaryExtractor(detail: IngestDetail = "balanced", projectId?: string): (file: BinaryFile) => Promise<ExtractResult> {
     const preset = VISION_PRESETS[detail]
     const config = useRuntimeConfig()
     const model = String(config.vision.model || "").trim()
@@ -110,7 +112,7 @@ export function createBinaryExtractor(detail: IngestDetail = "balanced"): (file:
         // Thrown, so previously indexed versions are kept until a later sync gets to them
         if (used >= maxPerSync) throw new Error(`vision limit of ${maxPerSync} files per sync reached, continues on the next sync`)
         used++
-        const markdown = await visionToMarkdown(model, file, preset)
+        const markdown = await visionToMarkdown(model, file, preset, projectId)
         const now = new Date()
         await extractions.updateOne({_id: key}, {$set: {markdown, usedAt: now}, $setOnInsert: {createdAt: now}}, {upsert: true})
         return result(markdown, title)

@@ -95,6 +95,6 @@ export async function searchChunks(projectId: string, queryVector: number[], opt
 
 /** Embeds the query and searches the project's knowledge. */
 export async function searchKnowledge(projectId: string, query: string, opts: SearchOptions = {}): Promise<SearchHit[]> {
-    const {vector, key} = await embedQuery(query)
+    const {vector, key} = await embedQuery(query, projectId)
     return searchChunks(projectId, vector, {...opts, embeddingModel: key})
 }

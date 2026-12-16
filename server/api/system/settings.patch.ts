@@ -73,7 +73,7 @@ export default defineEventHandler(async (event) => {
             // Try the model before switching (against the provider of this patch), and learn its vector size
             let vector: number[] | undefined
             try {
-                const {embeddings} = await createEmbeddings(["RAGPulse embedding model check"], {model, dimensions: requested ?? undefined, settings: candidate})
+                const {embeddings} = await createEmbeddings(["RAGPulse embedding model check"], {model, dimensions: requested ?? undefined, settings: candidate, purpose: "Settings.testEmbedding"})
                 vector = embeddings[0]
             } catch (err: any) {
                 throw createError({statusCode: 400, statusMessage: `Could not use embedding model "${model}": ${err?.statusMessage || err?.message || err}`.slice(0, 300)})

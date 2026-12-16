@@ -151,6 +151,7 @@ async function findDuplicateQuestion(project: Project, sessionId: string, text: 
                 maxTokens: 128,
                 noReasoning: true,
                 signal,
+                projectId: project._id,
                 log: {action: "Questions.dedupe", context: [`Session ${sessionId}`, `Project ${project._id}`]},
                 messages: [
                     {
@@ -218,6 +219,7 @@ export async function classifyUserSpecific(project: Project, question: string, q
             maxTokens: 2000,
             noReasoning: id !== chatModel,
             signal: AbortSignal.timeout(30_000),
+            projectId: project._id,
             log: {action: "Questions.classify", context: [`Question ${questionId ?? "new"}`, `Project ${project._id}`]},
             messages: [
                 {role: "system", content: USER_SPECIFIC_PROMPT},
@@ -651,6 +653,7 @@ export async function extractEscalatedQuestion(project: Project, history: ChatMe
             temperature: 0,
             maxTokens: 200,
             signal: AbortSignal.timeout(30_000),
+            projectId: project._id,
             log: {action: "Questions.extract", context: [`Session ${userMessage.sessionId}`, `Project ${project._id}`]},
             messages: [
                 {role: "system", content: questionExtractPrompt(enabled ? languageName(defaultLanguage) : undefined)},
@@ -847,6 +850,7 @@ export async function draftAnswerFromChat(question: Question, project: Project):
             temperature: 0.2,
             maxTokens: 1200,
             signal: AbortSignal.timeout(60_000),
+            projectId: project._id,
             log: {action: "Questions.draft", context: [`Question ${question._id}`, `Session ${question.sessionId}`, `Project ${project._id}`, `${replies.length} replies`]},
             messages: [
                 {role: "system", content: DRAFT_PROMPT},

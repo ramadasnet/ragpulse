@@ -1,6 +1,6 @@
 // Scheduler: periodically syncs sources that are due, and immediately when a sync is requested.
 // Re-embeds stored chunks after an embedding model change.
-// Also closes chat sessions without messages for the configured number of days, deletes chat sessions older than the configured retention period, old escalated questions and old sync history,
+// Also closes chat sessions without messages for the configured number of days, deletes chat sessions older than the configured retention period, old escalated questions, old sync history and old AI usage records,
 // sends the delayed answer emails of visitors who did not see the answer in the chat,
 // and posts the "answer comes by email" notice into escalated chats nobody took over in time.
 // MongoDB locks make sure only one instance runs each job at a time.
@@ -10,6 +10,7 @@ const LOCK_NAME = "scheduler"
 const RETENTION_LOCK_NAME = "chat-retention"
 const HISTORY_LOCK_NAME = "sync-history-retention"
 const QUESTION_LOCK_NAME = "question-retention"
+const AI_USAGE_LOCK_NAME = "ai-usage-retention"
 const AUTO_CLOSE_LOCK_NAME = "chat-auto-close"
 const EMAIL_LOCK_NAME = "answer-emails"
 const FALLBACK_LOCK_NAME = "email-fallbacks"
@@ -26,6 +27,7 @@ export default defineNitroPlugin((nitroApp) => {
     const config = useRuntimeConfig()
     const tickMs = Math.max(10, Number(config.sync.tickSeconds) || 60) * 1000
     const retentionDays = chatSessionRetentionDays(config.chat.sessionRetentionDays)
+    const aiUsageDays = aiUsageRetentionDays(config.ai.usageRetentionDays)
     let running = false
     let sendingEmails = false
     let rerun = false
@@ -81,6 +83,16 @@ export default defineNitroPlugin((nitroApp) => {
         }
     }
 
+    async function purgeAiUsage() {
+        if (closed || !aiUsageDays) return
+        try {
+            const deleted = await withLock(async () => purgeOldAiCalls(await useCollections(), aiUsageDays), AI_USAGE_LOCK_NAME)
+            if (deleted) logger.info("Scheduler.retention", `Deleted ${deleted} AI usage record(s) older than ${aiUsageDays} day(s)`)
+        } catch (err: any) {
+            logger.error("Scheduler.retention", "AI usage cleanup failed", err)
+        }
+    }
+
     async function closeInactiveSessions() {
         if (closed) return
         try {
@@ -133,6 +145,7 @@ export default defineNitroPlugin((nitroApp) => {
         await purgeChatSessions()
         await purgeQuestions()
         await purgeSyncHistory()
+        await purgeAiUsage()
     }
 
     async function tick() {

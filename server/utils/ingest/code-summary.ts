@@ -119,7 +119,9 @@ function repoContext(repo: RepoContext): string {
 }
 
 /** Creates the code summarizer for one source sync (the summary budget is per sync). Returns undefined when disabled. */
-export function createCodeSummarizer(model: string, opts: {detail?: IngestDetail; maxPerSync?: number; signal?: AbortSignal; log?: (msg: string) => void} = {}) {
+export function createCodeSummarizer(model: string, opts: {projectId?: string; detail?: IngestDetail; maxPerSync?: number; signal?: AbortSignal; log?: (msg: string) => void} = {}) {
+    const {projectId} = opts
+    const logContext = projectId ? [`Project ${projectId}`] : []
     const summaryModel = model.trim()
     if (!summaryModel) return undefined
     const maxPerSync = Math.max(0, opts.maxPerSync ?? 500)
@@ -163,6 +165,8 @@ export function createCodeSummarizer(model: string, opts: {detail?: IngestDetail
                 try {
                     const {content} = await chatCompletion({
                         model: summaryModel,
+                        projectId,
+                        log: {action: "Ingest.summarizeFile", context: logContext},
                         temperature: 0,
                         maxTokens: preset.fileTokens,
                         signal: opts.signal,
@@ -234,6 +238,8 @@ export function createCodeSummarizer(model: string, opts: {detail?: IngestDetail
         try {
             const {content} = await chatCompletion({
                 model: summaryModel,
+                projectId,
+                log: {action: "Ingest.summarizeRepository", context: logContext},
                 temperature: 0.1,
                 maxTokens: preset.overviewTokens,
                 signal: opts.signal,

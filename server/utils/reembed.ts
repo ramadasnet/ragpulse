@@ -39,6 +39,7 @@ export async function reembedStaleChunks(opts: {timeBudgetMs?: number} = {}): Pr
             hashes.map((h) => byHash.get(h)!),
             {
                 model: settings.embeddingModel,
+                purpose: "Ingest.reembed",
                 dimensions: settings.embeddingDimensionsParam ? settings.embeddingDimensions : undefined
             }
         )

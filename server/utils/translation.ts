@@ -65,6 +65,7 @@ export async function detectLanguage(params: {text: string; project: Pick<Projec
                 noReasoning: true,
                 signal: AbortSignal.timeout(DETECT_TIMEOUT_MS),
                 session: params.sessionId,
+                projectId: params.project._id,
                 log: {action: "Chat.detectLanguage", context: [params.sessionId ? `Session ${params.sessionId}` : `Project ${params.project._id}`]},
                 messages: [
                     {
@@ -106,6 +107,7 @@ export async function translateText(params: {text: string; targetLanguage: strin
             noReasoning: true,
             signal: AbortSignal.timeout(TRANSLATE_TIMEOUT_MS),
             session: params.sessionId,
+            projectId: params.project._id,
             log: {action: "Chat.translate", context: [params.sessionId ? `Session ${params.sessionId}` : `Project ${params.project._id}`, `Lang ${params.targetLanguage}`]},
             messages: [
                 {

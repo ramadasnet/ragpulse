@@ -2,6 +2,7 @@ import {MongoClient, type Db, type Collection} from "mongodb"
 import {randomBytes} from "node:crypto"
 import type {ApiToken, ChatMessage, ChatSession, Chunk, DocumentRecord, Faq, Project, PushDevice, Question, Source, SyncRun, Upload, User} from "#shared/types"
 import type {SettingsDoc} from "./settings"
+import type {LlmUsage} from "./llm"
 import logger from "./logger"
 
 export interface LockDoc {
@@ -26,6 +27,17 @@ export interface ExtractionDoc {
     usedAt: Date
 }
 
+/** Usage metadata for a single provider request. */
+export interface AiCall {
+    model: string
+    purpose: string
+    projectId?: string
+    messageId?: string
+    createdAt: Date
+    success: boolean
+    usage?: LlmUsage
+}
+
 export interface Collections {
     users: Collection<User>
     projects: Collection<Project>
@@ -35,6 +47,7 @@ export interface Collections {
     chunks: Collection<Chunk>
     sessions: Collection<ChatSession>
     messages: Collection<ChatMessage>
+    aiCalls: Collection<AiCall>
     questions: Collection<Question>
     apiTokens: Collection<ApiToken>
     syncRuns: Collection<SyncRun>
@@ -96,6 +109,7 @@ async function connect(): Promise<DbState> {
         chunks: db.collection<Chunk>("chunks"),
         sessions: db.collection<ChatSession>("sessions"),
         messages: db.collection<ChatMessage>("messages"),
+        aiCalls: db.collection<AiCall>("aiCalls"),
         questions: db.collection<Question>("questions"),
         apiTokens: db.collection<ApiToken>("apiTokens"),
         syncRuns: db.collection<SyncRun>("syncRuns"),
@@ -140,6 +154,9 @@ async function ensureIndexes(c: Collections) {
         c.sessions.createIndex({adminReplyEmailPendingAt: 1}, {sparse: true}),
         c.messages.createIndex({sessionId: 1, createdAt: 1}),
         c.messages.createIndex({projectId: 1, createdAt: -1}),
+        c.aiCalls.createIndex({messageId: 1}, {sparse: true, unique: true}),
+        // AI usage retention cleanup and the System stats usage window
+        c.aiCalls.createIndex({createdAt: 1}),
         c.questions.createIndex({projectId: 1, status: 1, createdAt: -1}),
         c.questions.createIndex({sessionId: 1}),
         // Escalated question retention cleanup

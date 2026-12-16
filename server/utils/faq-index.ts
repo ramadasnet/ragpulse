@@ -33,7 +33,7 @@ export async function indexFaq(faq: Faq): Promise<void> {
     const hash = sha256(content)
     const existing = await chunks.findOne({documentId: faq._id, sourceType: "faq"}, {projection: {hash: 1}})
     if (existing?.hash === hash) return
-    const {embeddings, key} = await createEmbeddings([content])
+    const {embeddings, key} = await createEmbeddings([content], {purpose: "Faqs.embed", projectId: faq.projectId})
     await chunks.deleteMany({documentId: faq._id, sourceType: "faq"})
     await chunks.insertOne({
         _id: newId(),

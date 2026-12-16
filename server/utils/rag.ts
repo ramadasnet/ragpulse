@@ -219,6 +219,7 @@ export async function* generateAnswer(params: {project: Project; session: ChatSe
     let full = ""
     let sent = 0
     let usage: LlmUsage | undefined
+    const messageId = newId()
     for await (const ev of streamChatCompletion({
         model,
         temperature: project.temperature,
@@ -226,6 +227,8 @@ export async function* generateAnswer(params: {project: Project; session: ChatSe
         maxTokens: 1000,
         signal: AbortSignal.timeout(120_000),
         session: session._id,
+        projectId: project._id,
+        messageId,
         log: {action: "Chat.answer", context: [`Session ${session._id}`, `Project ${project._id}`]}
     })) {
         if (ev.type === "usage") {
@@ -263,7 +266,7 @@ export async function* generateAnswer(params: {project: Project; session: ChatSe
     const visitorTarget = noticeTargetLanguage(session)
     const translations = !answer && visitorTarget ? await translateMessageForTarget({project, sessionId: session._id, targetLanguage: visitorTarget, content: escalationText(project, humanRequested)}) : undefined
     const message: ChatMessage = {
-        _id: newId(),
+        _id: messageId,
         projectId: project._id,
         sessionId: session._id,
         role: "assistant",

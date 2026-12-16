@@ -1,7 +1,18 @@
 import type {Db} from "mongodb"
 import {AI_PROVIDERS} from "#shared/utils/ai-providers"
+import logger from "../../utils/logger"
+import {aiUsageCutoff, aiUsageRetentionDays} from "../../utils/ai-usage-retention"
 
-const COLLECTIONS = ["projects", "sources", "faqs", "documents", "chunks", "sessions", "messages", "questions", "users", "apiTokens", "syncRuns", "locks", "extractions", "settings"] as const
+const COLLECTIONS = ["projects", "sources", "faqs", "documents", "chunks", "sessions", "messages", "aiCalls", "questions", "users", "apiTokens", "syncRuns", "locks", "extractions", "settings"] as const
+
+interface UsageTotals {
+    calls: number
+    failures: number
+    promptTokens: number
+    completionTokens: number
+    cost: number
+    costReports: number
+}
 
 interface CollectionStat {
     name: string
@@ -55,6 +66,10 @@ export default defineEventHandler(async (event) => {
     const db = await useDb()
     const config = useRuntimeConfig()
     const {projects, sources, messages: messagesCol} = await useCollections()
+    // AI call records older than the retention are deleted, so usage covers the same window for every purpose
+    const usageRetentionDays = aiUsageRetentionDays(config.ai.usageRetentionDays)
+    const usageSince = aiUsageCutoff(usageRetentionDays)
+    const inWindow = usageSince ? {createdAt: {$gte: usageSince}} : {}
 
     const [settings, embedding, dbStats, collections, projectList, chunks, documents, sessions, messages, schedulerRows, nextDue, usageByModel] = await Promise.all([
         getAppSettings(),
@@ -79,23 +94,48 @@ export default defineEventHandler(async (event) => {
             .limit(1)
             .toArray()
             .catch(() => []),
-        // Chat answers are the model calls stored with their usage, so only models that answered appear
         messagesCol
-            .aggregate<{_id: string; answers: number; promptTokens: number; completionTokens: number; cost: number}>([
-                {$match: {role: "assistant", model: {$type: "string", $ne: ""}}},
+            .aggregate<UsageTotals & {_id: string; purposes: Array<UsageTotals & {purpose: string}>}>([
+                {$match: {role: "assistant", model: {$type: "string", $ne: ""}, ...inWindow}},
+                // Keep historical answers (and answers whose call record could not be saved or is already deleted).
+                // Only call records inside the window count as recorded: an answer saved just after the cutoff for a call
+                // started just before it is counted here instead, so each answer is counted exactly once.
+                {$lookup: {from: "aiCalls", localField: "_id", foreignField: "messageId", pipeline: [{$match: inWindow}, {$project: {_id: 1}}], as: "recorded"}},
+                {$match: {"recorded.0": {$exists: false}}},
+                {$project: {model: 1, usage: 1, purpose: {$literal: "Chat.answer"}, success: {$literal: true}}},
+                {$unionWith: {coll: "aiCalls", pipeline: [{$match: inWindow}]}},
                 {
                     $group: {
-                        _id: "$model",
-                        answers: {$sum: 1},
-                        promptTokens: {$sum: {$ifNull: ["$usage.promptTokens", 0]}},
-                        completionTokens: {$sum: {$ifNull: ["$usage.completionTokens", 0]}},
-                        cost: {$sum: {$ifNull: ["$usage.cost", 0]}}
+                        _id: {model: "$model", purpose: "$purpose"},
+                        calls: {$sum: 1},
+                        failures: {$sum: {$cond: ["$success", 0, 1]}},
+                        promptTokens: {$sum: "$usage.promptTokens"},
+                        completionTokens: {$sum: "$usage.completionTokens"},
+                        cost: {$sum: "$usage.cost"},
+                        costReports: {$sum: {$cond: [{$isNumber: "$usage.cost"}, 1, 0]}}
                     }
                 },
-                {$sort: {answers: -1, cost: -1}}
+                {$sort: {calls: -1, "_id.purpose": 1}},
+                {$project: {purpose: "$_id.purpose", calls: 1, failures: 1, promptTokens: 1, completionTokens: 1, cost: 1, costReports: 1}},
+                {
+                    $group: {
+                        _id: "$_id.model",
+                        calls: {$sum: "$calls"},
+                        failures: {$sum: "$failures"},
+                        promptTokens: {$sum: "$promptTokens"},
+                        completionTokens: {$sum: "$completionTokens"},
+                        cost: {$sum: "$cost"},
+                        costReports: {$sum: "$costReports"},
+                        purposes: {$push: {purpose: "$purpose", calls: "$calls", failures: "$failures", promptTokens: "$promptTokens", completionTokens: "$completionTokens", cost: "$cost", costReports: "$costReports"}}
+                    }
+                }
             ])
             .toArray()
-            .catch(() => [])
+            .catch((err) => {
+                // The other diagnostics must still load when the usage query fails
+                logger.warn("System.stats", "Could not aggregate model usage", String(err?.message || err))
+                return null
+            })
     ])
 
     const avg = (name: string) => collections.find((c) => c.name === name)?.avgObjSize ?? 0
@@ -138,7 +178,10 @@ export default defineEventHandler(async (event) => {
         embeddingDimensions: settings.embeddingDimensions,
         embedding,
         perProject,
-        usageByModel: usageByModel.map(({_id, ...u}) => ({model: _id, ...u})),
+        usageByModel: (usageByModel ?? []).map(({_id, ...u}) => ({model: _id, ...u})),
+        usageError: usageByModel === null,
+        /** Days usage covers, 0 when it covers all time */
+        usageRetentionDays,
         config: {
             aiProvider: enabledProviders.length > 0,
             // Indexing and retrieval need embeddings, which not every provider has

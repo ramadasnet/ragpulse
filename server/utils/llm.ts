@@ -273,7 +273,7 @@ async function requestChatCompletion(opts: ChatCompletionOptions): Promise<{cont
             return {content: data?.choices?.[0]?.message?.content ?? "", usage, ...(truncated ? {truncated} : {})}
         }
     } finally {
-        await recordAiCall({model: opts.model, purpose: opts.log.action, projectId: opts.projectId, success, usage})
+        await recordAiCall({model: `${s.id}:${model}`, purpose: opts.log.action, projectId: opts.projectId, success, usage})
     }
     return requestChatCompletion({...opts, noReasoning: false})
 }
@@ -319,7 +319,7 @@ async function* requestChatStream(opts: ChatCompletionOptions): AsyncGenerator<C
         }
         success = true
     } finally {
-        await recordAiCall({model: opts.model, purpose: opts.log.action, projectId: opts.projectId, messageId: success ? opts.messageId : undefined, success, usage})
+        await recordAiCall({model: `${s.id}:${model}`, purpose: opts.log.action, projectId: opts.projectId, messageId: success ? opts.messageId : undefined, success, usage})
     }
 }
 
@@ -427,7 +427,7 @@ export async function createEmbeddings(texts: string[], opts: EmbeddingOptions):
                     break
                 }
             } finally {
-                await recordAiCall({model, purpose: opts.purpose, projectId: opts.projectId, success, usage})
+                await recordAiCall({model: `${s.id}:${providerModel}`, purpose: opts.purpose, projectId: opts.projectId, success, usage})
             }
             await new Promise((r) => setTimeout(r, Math.min(60_000, retryAfter)))
         }

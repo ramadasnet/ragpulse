@@ -8,7 +8,7 @@ const {chatCompletion, createEmbeddings, recordAiCall, streamChatCompletion} = a
 const globals = ["fetch", "useRuntimeConfig", "getAppSettings", "useCollections", "createError", "embeddingKey"] as const
 const savedGlobals = globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
 const calls: AiCall[] = []
-const fetchMock = mock<() => Promise<Response>>()
+const fetchMock = mock<(url: string, init?: RequestInit) => Promise<Response>>()
 const settings = {
     aiProviders: {openrouter: {apiKey: "test"}, openai: {apiKey: "test"}},
     fallbackModel: "openai:fallback",
@@ -33,6 +33,19 @@ afterEach(() => {
         if (descriptor) Object.defineProperty(globalThis, name, descriptor)
         else Reflect.deleteProperty(globalThis, name)
     }
+})
+
+test("records explicit and unprefixed ids for the same provider model under one key", async () => {
+    fetchMock.mockImplementation(async () => Response.json({choices: [{message: {content: "yes"}}]}))
+    const opts = {messages: [], log: {action: "Chat.translate", context: []}}
+    await chatCompletion({...opts, model: "vendor/model"})
+    await chatCompletion({...opts, model: "openrouter:vendor/model"})
+
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, JSON.parse(String(init?.body)).model])).toEqual([
+        ["https://openrouter.ai/api/v1/chat/completions", "vendor/model"],
+        ["https://openrouter.ai/api/v1/chat/completions", "vendor/model"]
+    ])
+    expect(calls.map(({model}) => model)).toEqual(["openrouter:vendor/model", "openrouter:vendor/model"])
 })
 
 test("records a decision call, reasoning retry, and fallback separately", async () => {

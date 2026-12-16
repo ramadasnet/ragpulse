@@ -1,5 +1,6 @@
 import type {Db} from "mongodb"
 import {AI_PROVIDERS} from "#shared/utils/ai-providers"
+import logger from "../../utils/logger"
 
 const COLLECTIONS = ["projects", "sources", "faqs", "documents", "chunks", "sessions", "messages", "aiCalls", "questions", "users", "apiTokens", "syncRuns", "locks", "extractions", "settings"] as const
 
@@ -123,6 +124,11 @@ export default defineEventHandler(async (event) => {
                 }
             ])
             .toArray()
+            .catch((err) => {
+                // The other diagnostics must still load when the usage query fails
+                logger.warn("System.stats", "Could not aggregate model usage", String(err?.message || err))
+                return null
+            })
     ])
 
     const avg = (name: string) => collections.find((c) => c.name === name)?.avgObjSize ?? 0
@@ -165,7 +171,8 @@ export default defineEventHandler(async (event) => {
         embeddingDimensions: settings.embeddingDimensions,
         embedding,
         perProject,
-        usageByModel: usageByModel.map(({_id, ...u}) => ({model: _id, ...u})),
+        usageByModel: (usageByModel ?? []).map(({_id, ...u}) => ({model: _id, ...u})),
+        usageError: usageByModel === null,
         config: {
             aiProvider: enabledProviders.length > 0,
             // Indexing and retrieval need embeddings, which not every provider has

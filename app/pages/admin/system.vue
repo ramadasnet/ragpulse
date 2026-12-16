@@ -28,6 +28,8 @@ interface SystemStats {
     embedding: {model: string; total: number; current: number}
     perProject: Array<{projectId: string; title: string; chunks: number; documents: number; sessions: number; messages: number; estimatedBytes: number}>
     usageByModel: Array<UsageTotals & {model: string; purposes: Array<UsageTotals & {purpose: string}>}>
+    /** The usage query failed: usageByModel is empty but not because nothing was used */
+    usageError: boolean
     config: {
         aiProvider: boolean
         embeddingProvider: boolean
@@ -271,7 +273,8 @@ const vector = computed(() => {
                         </button>
                     </div>
                 </template>
-                <p v-if="!data.usageByModel.length" class="usage-empty muted small">No model usage yet.</p>
+                <p v-if="data.usageError" class="usage-empty muted small">Model usage is unavailable: it could not be loaded.</p>
+                <p v-else-if="!data.usageByModel.length" class="usage-empty muted small">No model usage yet.</p>
                 <template v-else>
                     <figure class="usage-chart">
                         <figcaption class="usage-legend tiny muted">

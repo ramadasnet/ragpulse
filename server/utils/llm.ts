@@ -1,6 +1,7 @@
 // Thin LLM client: chat completions (streaming and not) and embeddings over the OpenAI-compatible API of the
 // provider of each model (Global Settings → AI Providers). Model ids are `provider:model`, see shared/utils/ai-providers.
 import {randomUUID} from "node:crypto"
+import type {AiCall} from "./db"
 import {parseRetryAfter} from "./ingest/throttle"
 import logger from "./logger"
 import {assertPublicHost} from "./public-url"
@@ -30,8 +31,11 @@ export interface ChatCompletionOptions {
     signal?: AbortSignal
     /** Conversation id, sent to OpenCode for routing and prompt caching */
     session?: string
+    projectId?: string
+    /** Assistant message this stream can produce. Only set on a successful stream's usage record. */
+    messageId?: string
     /** Logs the call (model, duration, outcome, token usage) under `action` with the ids in `context`. The texts are never logged. */
-    log?: {action: string; context: string[]}
+    log: {action: string; context: string[]}
 }
 
 /** `model` is sent when the fallback model takes over, before any of its text */
@@ -158,6 +162,16 @@ function mapUsage(u: any): LlmUsage | undefined {
     }
 }
 
+/** Stores request metadata without making AI responses depend on the usage write. */
+async function recordAiCall(call: Omit<AiCall, "createdAt">): Promise<void> {
+    try {
+        const {aiCalls} = await useCollections()
+        await aiCalls.insertOne({...call, createdAt: new Date()}, {timeoutMS: 2000, ignoreUndefined: true})
+    } catch {
+        logger.warn("AI.usage", "Could not record request", call.purpose, call.model)
+    }
+}
+
 async function failFromResponse(res: Response, what: string, providerName = "AI provider"): Promise<never> {
     let detail = ""
     try {
@@ -171,7 +185,6 @@ async function failFromResponse(res: Response, what: string, providerName = "AI 
 
 /** Logs a completion requested with `opts.log`: model, duration, success or failure and token usage, never the texts. */
 function logCompletion(opts: ChatCompletionOptions, startedAt: number, outcome: {usage?: LlmUsage} | {error: unknown}) {
-    if (!opts.log) return
     const {action, context} = opts.log
     const took = `${Date.now() - startedAt} ms`
     if ("error" in outcome) {
@@ -193,7 +206,7 @@ async function fallbackOptions(opts: ChatCompletionOptions): Promise<ChatComplet
     return fallbackModel && fallbackModel !== opts.model ? {...opts, model: fallbackModel} : undefined
 }
 
-/** Non streaming chat completion, logged when `opts.log` is set. Retried once with the fallback model when it fails. */
+/** Non-streaming chat completion. Retried once with the fallback model when it fails. */
 export async function chatCompletion(opts: ChatCompletionOptions): Promise<{content: string; usage?: LlmUsage; truncated?: boolean}> {
     const startedAt = Date.now()
     try {
@@ -220,28 +233,37 @@ export async function chatCompletion(opts: ChatCompletionOptions): Promise<{cont
 async function requestChatCompletion(opts: ChatCompletionOptions): Promise<{content: string; usage?: LlmUsage; truncated?: boolean}> {
     const {provider: s, model} = resolveModel(await getAppSettings(), opts.model)
     await guardProvider(s)
-    const res = await fetch(`${s.baseUrl}/chat/completions`, {
-        redirect: s.id === "custom" ? "error" : "follow",
-        method: "POST",
-        headers: headers(s, opts.session),
-        signal: opts.signal ?? AbortSignal.timeout(CHAT_TIMEOUT_MS),
-        body: JSON.stringify(chatBody(s, model, opts, false))
-    })
-    // Some OpenRouter models refuse to skip their reasoning (only OpenRouter gets noReasoning)
-    if (res.status === 400 && opts.noReasoning && s.id === "openrouter") {
-        await res.body?.cancel().catch(() => {})
-        return requestChatCompletion({...opts, noReasoning: false})
+    let success = false
+    let usage: LlmUsage | undefined
+    try {
+        const res = await fetch(`${s.baseUrl}/chat/completions`, {
+            redirect: s.id === "custom" ? "error" : "follow",
+            method: "POST",
+            headers: headers(s, opts.session),
+            signal: opts.signal ?? AbortSignal.timeout(CHAT_TIMEOUT_MS),
+            body: JSON.stringify(chatBody(s, model, opts, false))
+        })
+        // Some OpenRouter models refuse to skip their reasoning (only OpenRouter gets noReasoning)
+        if (res.status === 400 && opts.noReasoning && s.id === "openrouter") {
+            await res.body?.cancel().catch(() => {})
+        } else {
+            if (!res.ok) await failFromResponse(res, "chat completion", s.name)
+            const data: any = await res.json()
+            usage = mapUsage(data?.usage)
+            if (data?.error) throw createError({statusCode: 502, statusMessage: `${s.name}: ${data.error.message || "unknown error"}`})
+            // `length`: the output hit `maxTokens`, so the content is cut off
+            const truncated = data?.choices?.[0]?.finish_reason === "length"
+            success = true
+            return {content: data?.choices?.[0]?.message?.content ?? "", usage, ...(truncated ? {truncated} : {})}
+        }
+    } finally {
+        await recordAiCall({model: opts.model, purpose: opts.log.action, projectId: opts.projectId, success, usage})
     }
-    if (!res.ok) await failFromResponse(res, "chat completion", s.name)
-    const data: any = await res.json()
-    if (data?.error) throw createError({statusCode: 502, statusMessage: `${s.name}: ${data.error.message || "unknown error"}`})
-    // `length`: the output hit `maxTokens`, so the content is cut off
-    const truncated = data?.choices?.[0]?.finish_reason === "length"
-    return {content: data?.choices?.[0]?.message?.content ?? "", usage: mapUsage(data?.usage), ...(truncated ? {truncated} : {})}
+    return requestChatCompletion({...opts, noReasoning: false})
 }
 
 /**
- * Streaming chat completion, yields text deltas and (at the end) usage. Logged when `opts.log` is set.
+ * Streaming chat completion, yields text deltas and (at the end) usage.
  * Retried with the fallback model when it fails before any text was streamed, announced by a `model` event.
  */
 export async function* streamChatCompletion(opts: ChatCompletionOptions): AsyncGenerator<ChatStreamEvent> {
@@ -272,6 +294,21 @@ export async function* streamChatCompletion(opts: ChatCompletionOptions): AsyncG
 async function* requestChatStream(opts: ChatCompletionOptions): AsyncGenerator<ChatStreamEvent> {
     const {provider: s, model} = resolveModel(await getAppSettings(), opts.model)
     await guardProvider(s)
+    let success = false
+    let usage: LlmUsage | undefined
+    try {
+        for await (const ev of readChatStream(s, model, opts)) {
+            if (ev.type === "usage") usage = ev.usage
+            yield ev
+        }
+        success = true
+    } finally {
+        await recordAiCall({model: opts.model, purpose: opts.log.action, projectId: opts.projectId, messageId: success ? opts.messageId : undefined, success, usage})
+    }
+}
+
+/** Reads the provider's streaming chat response. */
+async function* readChatStream(s: AiProvider, model: string, opts: ChatCompletionOptions): AsyncGenerator<ChatStreamEvent> {
     const res = await fetch(`${s.baseUrl}/chat/completions`, {
         redirect: s.id === "custom" ? "error" : "follow",
         method: "POST",
@@ -284,34 +321,40 @@ async function* requestChatStream(opts: ChatCompletionOptions): AsyncGenerator<C
     const reader = res.body!.getReader()
     const decoder = new TextDecoder()
     let buffer = ""
-    while (true) {
-        const {done, value} = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, {stream: true})
-        let nl: number
-        while ((nl = buffer.indexOf("\n")) !== -1) {
-            const line = buffer.slice(0, nl).trim()
-            buffer = buffer.slice(nl + 1)
-            // Comments (": OPENROUTER PROCESSING") and empty lines are keep-alives
-            if (!line.startsWith("data:")) continue
-            const payload = line.slice(5).trim()
-            if (payload === "[DONE]") return
-            let data: any
-            try {
-                data = JSON.parse(payload)
-            } catch {
-                continue
+    try {
+        while (true) {
+            const {done, value} = await reader.read()
+            if (done) break
+            buffer += decoder.decode(value, {stream: true})
+            let nl: number
+            while ((nl = buffer.indexOf("\n")) !== -1) {
+                const line = buffer.slice(0, nl).trim()
+                buffer = buffer.slice(nl + 1)
+                // Comments (": OPENROUTER PROCESSING") and empty lines are keep-alives
+                if (!line.startsWith("data:")) continue
+                const payload = line.slice(5).trim()
+                if (payload === "[DONE]") return
+                let data: any
+                try {
+                    data = JSON.parse(payload)
+                } catch {
+                    continue
+                }
+                if (data?.error) throw createError({statusCode: 502, statusMessage: `${s.name}: ${data.error.message || "stream error"}`})
+                const text = data?.choices?.[0]?.delta?.content
+                if (text) yield {type: "delta", text}
+                const usage = mapUsage(data?.usage)
+                if (usage) yield {type: "usage", usage}
             }
-            if (data?.error) throw createError({statusCode: 502, statusMessage: `${s.name}: ${data.error.message || "stream error"}`})
-            const text = data?.choices?.[0]?.delta?.content
-            if (text) yield {type: "delta", text}
-            const usage = mapUsage(data?.usage)
-            if (usage) yield {type: "usage", usage}
         }
+    } finally {
+        void reader.cancel().catch(() => {})
     }
 }
 
 export interface EmbeddingOptions {
+    purpose: string
+    projectId?: string
     /** Defaults to the embedding model of the workspace settings */
     model?: string
     /** Requested vector size, sent as `dimensions`. Defaults to the settings; undefined = the model's native size. */
@@ -321,7 +364,7 @@ export interface EmbeddingOptions {
 }
 
 /** Embeds texts with the configured (or given) embedding model. Batches automatically. */
-export async function createEmbeddings(texts: string[], opts: EmbeddingOptions = {}): Promise<{embeddings: number[][]; model: string; key: string; tokens: number}> {
+export async function createEmbeddings(texts: string[], opts: EmbeddingOptions): Promise<{embeddings: number[][]; model: string; key: string; tokens: number}> {
     const app = opts.settings ?? (await getAppSettings())
     let model = opts.model
     let dimensions = opts.dimensions
@@ -340,36 +383,45 @@ export async function createEmbeddings(texts: string[], opts: EmbeddingOptions =
         let attempt = 0
         while (true) {
             await guardProvider(s)
-            const res = await fetch(`${s.baseUrl}/embeddings`, {
-                redirect: s.id === "custom" ? "error" : "follow",
-                method: "POST",
-                headers: headers(s),
-                signal: AbortSignal.timeout(EMBEDDINGS_TIMEOUT_MS),
-                body: JSON.stringify({model: providerModel, input: batch, ...(dimensions ? {dimensions} : {})})
-            })
-            if ((res.status === 429 || res.status >= 500) && attempt < 3) {
-                attempt++
-                const retryAfter = parseRetryAfter(res.headers.get("retry-after"))
-                await res.body?.cancel().catch(() => {})
-                await new Promise((r) => setTimeout(r, Math.min(60_000, retryAfter ?? 1000 * 2 ** attempt)))
-                continue
+            let success = false
+            let usage: LlmUsage | undefined
+            let retryAfter = 0
+            try {
+                const res = await fetch(`${s.baseUrl}/embeddings`, {
+                    redirect: s.id === "custom" ? "error" : "follow",
+                    method: "POST",
+                    headers: headers(s),
+                    signal: AbortSignal.timeout(EMBEDDINGS_TIMEOUT_MS),
+                    body: JSON.stringify({model: providerModel, input: batch, ...(dimensions ? {dimensions} : {})})
+                })
+                if ((res.status === 429 || res.status >= 500) && attempt < 3) {
+                    attempt++
+                    retryAfter = parseRetryAfter(res.headers.get("retry-after")) ?? 1000 * 2 ** attempt
+                    await res.body?.cancel().catch(() => {})
+                } else {
+                    if (!res.ok) await failFromResponse(res, "embeddings", s.name)
+                    const data: any = await res.json()
+                    usage = mapUsage(data?.usage && {...data.usage, prompt_tokens: data.usage.prompt_tokens || data.usage.total_tokens})
+                    if (data?.error) throw createError({statusCode: 502, statusMessage: `${s.name} embeddings: ${data.error.message || "unknown error"}`.slice(0, 300)})
+                    if (!Array.isArray(data?.data) || data.data.length !== batch.length) throw createError({statusCode: 502, statusMessage: `${s.name} embeddings: invalid response`})
+                    const sorted = [...data.data].sort((a: any, b: any) => a.index - b.index)
+                    for (const item of sorted) embeddings.push(item.embedding)
+                    tokens += usage?.promptTokens ?? 0
+                    success = true
+                    break
+                }
+            } finally {
+                await recordAiCall({model, purpose: opts.purpose, projectId: opts.projectId, success, usage})
             }
-            if (!res.ok) await failFromResponse(res, "embeddings", s.name)
-            const data: any = await res.json()
-            if (data?.error) throw createError({statusCode: 502, statusMessage: `${s.name} embeddings: ${data.error.message || "unknown error"}`.slice(0, 300)})
-            if (!Array.isArray(data?.data) || data.data.length !== batch.length) throw createError({statusCode: 502, statusMessage: `${s.name} embeddings: invalid response`})
-            const sorted = [...data.data].sort((a: any, b: any) => a.index - b.index)
-            for (const item of sorted) embeddings.push(item.embedding)
-            tokens += Number(data?.usage?.prompt_tokens || data?.usage?.total_tokens || 0)
-            break
+            await new Promise((r) => setTimeout(r, Math.min(60_000, retryAfter)))
         }
     }
     return {embeddings, model, key: key ?? embeddingKey({embeddingModel: model, embeddingDimensions: embeddings[0]?.length ?? 0}), tokens}
 }
 
 /** Embeds a search query, returning the vector and its embedding key (`model#dimensions`). */
-export async function embedQuery(text: string): Promise<{vector: number[]; key: string}> {
-    const {embeddings, key} = await createEmbeddings([text])
+export async function embedQuery(text: string, projectId: string): Promise<{vector: number[]; key: string}> {
+    const {embeddings, key} = await createEmbeddings([text], {purpose: "Search.embed", projectId})
     return {vector: embeddings[0]!, key}
 }
 

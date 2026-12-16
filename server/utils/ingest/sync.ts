@@ -163,7 +163,7 @@ export async function syncSource(sourceId: string): Promise<SyncResult> {
                 try {
                     const {embeddings} = await createEmbeddings(
                         missing.map((m) => m.content),
-                        {model: settings.embeddingModel, dimensions: embeddingDimensions}
+                        {model: settings.embeddingModel, dimensions: embeddingDimensions, purpose: "Ingest.embed", projectId: source.projectId}
                     )
                     missing.forEach((m, i) => {
                         if (embeddings[i]) vectors.set(m.hash, embeddings[i]!)
@@ -281,8 +281,8 @@ export async function syncSource(sourceId: string): Promise<SyncResult> {
             throttle: sharedUrlThrottle,
             signal,
             log,
-            extractBinary: createBinaryExtractor(detail),
-            summarizeCode: createCodeSummarizer(settings.codeSummaryModel, {detail, maxPerSync: Number(useRuntimeConfig().codeSummary.maxPerSync) || 0, signal, log}),
+            extractBinary: createBinaryExtractor(detail, source.projectId),
+            summarizeCode: createCodeSummarizer(settings.codeSummaryModel, {projectId: source.projectId, detail, maxPerSync: Number(useRuntimeConfig().codeSummary.maxPerSync) || 0, signal, log}),
             knownVersions: new Map(existing.flatMap((d) => (d.version ? [[d.ref, d.version] as const] : []))),
             knownUpdatedAt: new Map(existing.map((d) => [d.ref, new Date(d.updatedAt).getTime()])),
             onDocument,

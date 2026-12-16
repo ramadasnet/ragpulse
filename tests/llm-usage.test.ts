@@ -1,0 +1,91 @@
+import {afterEach, beforeEach, expect, mock, test} from "bun:test"
+import type {AiCall} from "../server/utils/db"
+
+mock.module("#shared/utils/ai-providers", () => import("../shared/utils/ai-providers.ts"))
+const {chatCompletion, createEmbeddings, streamChatCompletion} = await import("../server/utils/llm")
+
+const globals = ["fetch", "useRuntimeConfig", "getAppSettings", "useCollections", "createError", "embeddingKey"] as const
+const savedGlobals = globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+const calls: AiCall[] = []
+const fetchMock = mock<() => Promise<Response>>()
+const settings = {
+    aiProviders: {openrouter: {apiKey: "test"}, openai: {apiKey: "test"}},
+    fallbackModel: "openai:fallback",
+    embeddingModel: "openai:embed"
+}
+
+beforeEach(() => {
+    calls.length = 0
+    fetchMock.mockReset()
+    Object.assign(globalThis, {
+        fetch: fetchMock,
+        useRuntimeConfig: () => ({openrouter: {}, public: {}}),
+        getAppSettings: async () => settings,
+        useCollections: async () => ({aiCalls: {insertOne: async (call: AiCall) => calls.push(call)}}),
+        createError: (opts: {statusCode: number}) => Object.assign(new Error("Request failed"), opts),
+        embeddingKey: () => "openai:embed#1"
+    })
+})
+
+afterEach(() => {
+    for (const [name, descriptor] of savedGlobals) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+        else Reflect.deleteProperty(globalThis, name)
+    }
+})
+
+test("records a decision call, reasoning retry, and fallback separately", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, {status: 400}))
+    fetchMock.mockResolvedValueOnce(Response.json({}, {status: 500}))
+    fetchMock.mockResolvedValueOnce(Response.json({choices: [{message: {content: "yes"}}], usage: {prompt_tokens: 5, completion_tokens: 2, cost: 0}}))
+    const result = await chatCompletion({
+        model: "openrouter:jev",
+        messages: [{role: "user", content: "not stored"}],
+        noReasoning: true,
+        projectId: "p",
+        log: {action: "Questions.classify", context: []}
+    })
+    expect(result.content).toBe("yes")
+    expect(calls.map(({model, success}) => [model, success])).toEqual([
+        ["openrouter:jev", false],
+        ["openrouter:jev", false],
+        ["openai:fallback", true]
+    ])
+    expect(calls.every((call) => call.purpose === "Questions.classify" && call.projectId === "p" && call.createdAt instanceof Date)).toBe(true)
+    expect(calls[2]?.usage).toEqual({promptTokens: 5, completionTokens: 2, cost: 0})
+})
+
+test("links only the successful answer stream to the saved message", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({}, {status: 500}))
+    fetchMock.mockResolvedValueOnce(new Response('data: {"choices":[{"delta":{"content":"hello"}}]}\ndata: {"usage":{"prompt_tokens":4,"completion_tokens":1}}\ndata: [DONE]\n'))
+    const events = []
+    for await (const event of streamChatCompletion({
+        model: "openrouter:chat",
+        messages: [],
+        messageId: "answer",
+        log: {action: "Chat.answer", context: []}
+    }))
+        events.push(event)
+
+    expect(events.map(({type}) => type)).toEqual(["model", "delta", "usage"])
+    expect(calls.map(({model, messageId, success}) => [model, messageId, success])).toEqual([
+        ["openrouter:chat", undefined, false],
+        ["openai:fallback", "answer", true]
+    ])
+    expect(calls[1]?.usage?.promptTokens).toBe(4)
+})
+
+test("counts embedding retries and keeps provider-reported usage per batch", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, {status: 429, headers: {"Retry-After": "0"}}))
+    fetchMock.mockResolvedValueOnce(Response.json({data: Array.from({length: 64}, (_, index) => ({index, embedding: [1]})), usage: {total_tokens: 64}}))
+    fetchMock.mockResolvedValueOnce(Response.json({data: [{index: 0, embedding: [1]}]}))
+    const result = await createEmbeddings(Array(65).fill("test"), {purpose: "Ingest.embed", projectId: "p"})
+
+    expect(result.tokens).toBe(64)
+    expect(result.embeddings).toHaveLength(65)
+    expect(calls.map(({success, usage}) => [success, usage?.promptTokens])).toEqual([
+        [false, undefined],
+        [true, 64],
+        [true, undefined]
+    ])
+})

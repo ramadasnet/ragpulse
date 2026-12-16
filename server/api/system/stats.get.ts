@@ -1,7 +1,16 @@
 import type {Db} from "mongodb"
 import {AI_PROVIDERS} from "#shared/utils/ai-providers"
 
-const COLLECTIONS = ["projects", "sources", "faqs", "documents", "chunks", "sessions", "messages", "questions", "users", "apiTokens", "syncRuns", "locks", "extractions", "settings"] as const
+const COLLECTIONS = ["projects", "sources", "faqs", "documents", "chunks", "sessions", "messages", "aiCalls", "questions", "users", "apiTokens", "syncRuns", "locks", "extractions", "settings"] as const
+
+interface UsageTotals {
+    calls: number
+    failures: number
+    promptTokens: number
+    completionTokens: number
+    cost: number
+    costReports: number
+}
 
 interface CollectionStat {
     name: string
@@ -79,23 +88,41 @@ export default defineEventHandler(async (event) => {
             .limit(1)
             .toArray()
             .catch(() => []),
-        // Chat answers are the model calls stored with their usage, so only models that answered appear
         messagesCol
-            .aggregate<{_id: string; answers: number; promptTokens: number; completionTokens: number; cost: number}>([
+            .aggregate<UsageTotals & {_id: string; purposes: Array<UsageTotals & {purpose: string}>}>([
                 {$match: {role: "assistant", model: {$type: "string", $ne: ""}}},
+                // Keep historical answers (and answers whose call record could not be saved).
+                {$lookup: {from: "aiCalls", localField: "_id", foreignField: "messageId", as: "recorded"}},
+                {$match: {"recorded.0": {$exists: false}}},
+                {$project: {model: 1, usage: 1, purpose: {$literal: "Chat.answer"}, success: {$literal: true}}},
+                {$unionWith: "aiCalls"},
                 {
                     $group: {
-                        _id: "$model",
-                        answers: {$sum: 1},
-                        promptTokens: {$sum: {$ifNull: ["$usage.promptTokens", 0]}},
-                        completionTokens: {$sum: {$ifNull: ["$usage.completionTokens", 0]}},
-                        cost: {$sum: {$ifNull: ["$usage.cost", 0]}}
+                        _id: {model: "$model", purpose: "$purpose"},
+                        calls: {$sum: 1},
+                        failures: {$sum: {$cond: ["$success", 0, 1]}},
+                        promptTokens: {$sum: "$usage.promptTokens"},
+                        completionTokens: {$sum: "$usage.completionTokens"},
+                        cost: {$sum: "$usage.cost"},
+                        costReports: {$sum: {$cond: [{$isNumber: "$usage.cost"}, 1, 0]}}
                     }
                 },
-                {$sort: {answers: -1, cost: -1}}
+                {$sort: {calls: -1, "_id.purpose": 1}},
+                {$project: {purpose: "$_id.purpose", calls: 1, failures: 1, promptTokens: 1, completionTokens: 1, cost: 1, costReports: 1}},
+                {
+                    $group: {
+                        _id: "$_id.model",
+                        calls: {$sum: "$calls"},
+                        failures: {$sum: "$failures"},
+                        promptTokens: {$sum: "$promptTokens"},
+                        completionTokens: {$sum: "$completionTokens"},
+                        cost: {$sum: "$cost"},
+                        costReports: {$sum: "$costReports"},
+                        purposes: {$push: {purpose: "$purpose", calls: "$calls", failures: "$failures", promptTokens: "$promptTokens", completionTokens: "$completionTokens", cost: "$cost", costReports: "$costReports"}}
+                    }
+                }
             ])
             .toArray()
-            .catch(() => [])
     ])
 
     const avg = (name: string) => collections.find((c) => c.name === name)?.avgObjSize ?? 0

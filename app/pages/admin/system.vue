@@ -10,6 +10,15 @@ interface EnabledProvider {
     verified: boolean
 }
 
+interface UsageTotals {
+    calls: number
+    failures: number
+    promptTokens: number
+    completionTokens: number
+    cost: number
+    costReports: number
+}
+
 interface SystemStats {
     db: {name: string; dataSize: number; storageSize: number; indexSize: number; collections: number; objects: number}
     collections: Array<{name: string; count: number; size: number; storageSize: number; indexSize: number}>
@@ -18,7 +27,7 @@ interface SystemStats {
     embeddingDimensions: number
     embedding: {model: string; total: number; current: number}
     perProject: Array<{projectId: string; title: string; chunks: number; documents: number; sessions: number; messages: number; estimatedBytes: number}>
-    usageByModel: Array<{model: string; answers: number; promptTokens: number; completionTokens: number; cost: number}>
+    usageByModel: Array<UsageTotals & {model: string; purposes: Array<UsageTotals & {purpose: string}>}>
     config: {
         aiProvider: boolean
         embeddingProvider: boolean
@@ -43,24 +52,45 @@ const collections = computed(() => [...(data.value?.collections ?? [])].sort((a,
 const maxProjectBytes = computed(() => Math.max(1, ...(data.value?.perProject.map((p) => p.estimatedBytes) ?? [1])))
 const maxCollectionBytes = computed(() => Math.max(1, ...collections.value.map((c) => c.storageSize + c.indexSize)))
 
-type UsageSort = "answers" | "tokens" | "cost"
+type UsageSort = "calls" | "tokens" | "cost"
 type ModelUsage = SystemStats["usageByModel"][number]
 
+const purposeLabels: Record<string, string> = {
+    "Chat.answer": "Chat answers",
+    "Chat.detectLanguage": "Language detection",
+    "Chat.translate": "Translations",
+    "Faqs.embed": "FAQ embeddings",
+    "Faqs.parse": "FAQ parsing",
+    "Ingest.embed": "Source embeddings",
+    "Ingest.reembed": "Re-embedding",
+    "Ingest.summarizeFile": "Code summaries",
+    "Ingest.summarizeRepository": "Repository summaries",
+    "Ingest.transcribe": "Source transcription",
+    "Questions.classify": "Question classification",
+    "Questions.dedupe": "Question deduplication",
+    "Questions.draft": "Answer drafts",
+    "Questions.extract": "Question extraction",
+    "Search.embed": "Search embeddings",
+    "Session.learn": "FAQ learning",
+    "Settings.testEmbedding": "Embedding model tests",
+    "Uploads.guard": "Upload checks",
+    "Uploads.vision": "Upload transcription and checks"
+}
+
 const usageSorts: Array<{id: UsageSort; label: string}> = [
-    {id: "answers", label: "Answers"},
+    {id: "calls", label: "Calls"},
     {id: "tokens", label: "Tokens"},
     {id: "cost", label: "Cost"}
 ]
-const usageSort = ref<UsageSort>("answers")
+const usageSort = ref<UsageSort>("calls")
 const usageValue: Record<UsageSort, (u: ModelUsage) => number> = {
-    answers: (u) => u.answers,
+    calls: (u) => u.calls,
     tokens: (u) => u.promptTokens + u.completionTokens,
     cost: (u) => u.cost
 }
-const usageFormat: Record<UsageSort, (value: number) => string> = {answers: (v) => formatNumber(v), tokens: (v) => formatNumber(v), cost: formatCost}
 const usageRows = computed(() => {
     const value = usageValue[usageSort.value]
-    return [...(data.value?.usageByModel ?? [])].sort((a, b) => value(b) - value(a) || b.answers - a.answers || a.model.localeCompare(b.model))
+    return [...(data.value?.usageByModel ?? [])].sort((a, b) => value(b) - value(a) || b.calls - a.calls || a.model.localeCompare(b.model))
 })
 const usageMax = computed(() => Math.max(Number.EPSILON, ...usageRows.value.map(usageValue[usageSort.value])))
 /** Bar segments of a model, as percentages of the top model: tokens split into input and output */
@@ -259,7 +289,7 @@ const vector = computed(() => {
                                 <span class="usage-track" aria-hidden="true">
                                     <span v-for="bar in usageBars(u)" :key="bar.kind" class="usage-fill" :class="bar.kind" :style="{width: `${bar.width}%`}" />
                                 </span>
-                                <span class="usage-bar-value small">{{ usageFormat[usageSort](usageValue[usageSort](u)) }}</span>
+                                <span class="usage-bar-value small">{{ usageSort === "cost" ? formatCost(u.costReports ? u.cost : null) : formatNumber(usageValue[usageSort](u)) }}</span>
                             </li>
                         </ol>
                     </figure>
@@ -268,8 +298,8 @@ const vector = computed(() => {
                             <thead>
                                 <tr>
                                     <th scope="col">Model</th>
-                                    <th scope="col" class="num" :aria-sort="sortState('answers')">
-                                        <button type="button" class="sort-btn" :class="{on: usageSort === 'answers'}" @click="usageSort = 'answers'">Answers <ArrowDown :size="12" aria-hidden="true" /></button>
+                                    <th scope="col" class="num" :aria-sort="sortState('calls')">
+                                        <button type="button" class="sort-btn" :class="{on: usageSort === 'calls'}" @click="usageSort = 'calls'">Calls <ArrowDown :size="12" aria-hidden="true" /></button>
                                     </th>
                                     <th scope="col" class="num">Input</th>
                                     <th scope="col" class="num">Output</th>
@@ -279,6 +309,7 @@ const vector = computed(() => {
                                     <th scope="col" class="num" :aria-sort="sortState('cost')">
                                         <button type="button" class="sort-btn" :class="{on: usageSort === 'cost'}" @click="usageSort = 'cost'">Cost <ArrowDown :size="12" aria-hidden="true" /></button>
                                     </th>
+                                    <th scope="col">Purpose</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -289,15 +320,30 @@ const vector = computed(() => {
                                             <UiBadge v-if="modelLabel(u.model).provider" tone="neutral">{{ modelLabel(u.model).provider }}</UiBadge>
                                         </div>
                                     </th>
-                                    <td class="num" :class="{sorted: usageSort === 'answers'}">{{ formatNumber(u.answers) }}</td>
+                                    <td class="num" :class="{sorted: usageSort === 'calls'}">{{ formatNumber(u.calls) }}</td>
                                     <td class="num">{{ formatNumber(u.promptTokens) }}</td>
                                     <td class="num">{{ formatNumber(u.completionTokens) }}</td>
                                     <td class="num" :class="{sorted: usageSort === 'tokens'}">{{ formatNumber(u.promptTokens + u.completionTokens) }}</td>
-                                    <td class="num" :class="{sorted: usageSort === 'cost'}">{{ formatCost(u.cost) }}</td>
+                                    <td class="num" :class="{sorted: usageSort === 'cost'}">{{ formatCost(u.costReports ? u.cost : null) }}</td>
+                                    <td class="usage-purpose">
+                                        <details>
+                                            <summary class="small">{{ u.purposes.length === 1 ? (purposeLabels[u.purposes[0]!.purpose] ?? u.purposes[0]!.purpose) : `${formatNumber(u.purposes.length)} purposes` }}</summary>
+                                            <ul class="usage-purposes small">
+                                                <li v-for="p in u.purposes" :key="p.purpose">
+                                                    <strong>{{ purposeLabels[p.purpose] ?? p.purpose }}</strong>
+                                                    <span class="muted tiny">
+                                                        {{ formatNumber(p.calls) }} {{ p.calls === 1 ? "call" : "calls" }}<template v-if="p.failures">, {{ formatNumber(p.failures) }} failed</template> ·
+                                                        {{ formatNumber(p.promptTokens + p.completionTokens) }} tokens<template v-if="p.costReports"> · {{ formatCost(p.cost) }}</template>
+                                                    </span>
+                                                </li>
+                                            </ul>
+                                        </details>
+                                    </td>
                                 </tr>
                             </tbody>
                         </table>
                     </div>
+                    <p class="usage-empty muted small">Includes retries and failed requests. Tokens and costs are totals reported by providers. Before all-call tracking, only saved chat answers are counted.</p>
                 </template>
             </UiCard>
 
@@ -569,7 +615,7 @@ const vector = computed(() => {
 .usage-table {
     border-collapse: separate;
     border-spacing: 0;
-    --label-2: "Answers";
+    --label-2: "Calls";
     --label-3: "Input";
     --label-4: "Output";
     --label-5: "Total tokens";
@@ -602,6 +648,19 @@ const vector = computed(() => {
     align-items: center;
     gap: 8px;
     min-width: 0;
+}
+.usage-purpose summary {
+    cursor: pointer;
+}
+.usage-purposes {
+    list-style: none;
+    padding: 0;
+    margin: 8px 0 0;
+    display: grid;
+    gap: 6px;
+}
+.usage-purposes span {
+    display: block;
 }
 @media (max-width: 520px) {
     .usage-bar-label {
@@ -672,6 +731,10 @@ const vector = computed(() => {
     }
     .usage-table td:nth-child(6)::before {
         content: var(--label-6);
+    }
+    .usage-table td.usage-purpose {
+        display: block;
+        text-align: left;
     }
 }
 .projects {

@@ -61,6 +61,7 @@ async function describeFile(project: Project, session: ChatSession, mime: string
             maxTokens: 4000,
             signal: AbortSignal.timeout(VISION_TIMEOUT_MS),
             session: session._id,
+            projectId: project._id,
             log: {action: "Uploads.vision", context: [`Session ${session._id}`, `Project ${project._id}`]},
             messages: [
                 {role: "system", content: VISION_PROMPT},
@@ -124,6 +125,7 @@ function askGuard(project: Project, session: ChatSession, opts: {model: string; 
         maxTokens: 2000,
         noReasoning: opts.noReasoning,
         signal: AbortSignal.timeout(opts.timeoutMs),
+        projectId: project._id,
         log: {action: "Uploads.guard", context: [`Session ${session._id}`, `Project ${project._id}`]},
         messages: [
             {role: "system", content: opts.prompt},

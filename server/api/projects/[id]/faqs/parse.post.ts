@@ -22,6 +22,8 @@ export default defineEventHandler(async (event) => {
 
     const res = await chatCompletion({
         model: await projectModel(project),
+        projectId: project._id,
+        log: {action: "Faqs.parse", context: [`Project ${project._id}`]},
         temperature: 0,
         maxTokens: 8000,
         signal: AbortSignal.timeout(120_000),

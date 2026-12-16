@@ -1,5 +1,9 @@
 # Changelog
 
+## 26.513.1747
+
+- System statistics track AI calls by model and purpose, including decision-model calls, translations, upload checks, embeddings, and retries. Saved chat answers still count toward historical usage.
+
 ## 26.512.1430
 
 - Conversation details show the visitor's country when it can be detected from Cloudflare or a local IP lookup.

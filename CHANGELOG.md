@@ -2,7 +2,7 @@
 
 ## 26.513.1747
 
-- System statistics track AI calls by model and purpose, including decision-model calls, translations, upload checks, embeddings, and retries. Saved chat answers still count toward historical usage.
+- System statistics track AI calls by model and purpose, including decision-model calls, translations, upload checks, embeddings, and retries. Saved chat answers still count toward historical usage; older non-chat calls were not stored and can't be recovered.
 
 ## 26.512.1430
 

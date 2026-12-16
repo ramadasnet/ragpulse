@@ -1,8 +1,9 @@
-import {afterEach, beforeEach, expect, mock, test} from "bun:test"
+import {afterEach, beforeEach, expect, mock, spyOn, test} from "bun:test"
 import type {AiCall} from "../server/utils/db"
+import logger from "../server/utils/logger"
 
 mock.module("#shared/utils/ai-providers", () => import("../shared/utils/ai-providers.ts"))
-const {chatCompletion, createEmbeddings, streamChatCompletion} = await import("../server/utils/llm")
+const {chatCompletion, createEmbeddings, recordAiCall, streamChatCompletion} = await import("../server/utils/llm")
 
 const globals = ["fetch", "useRuntimeConfig", "getAppSettings", "useCollections", "createError", "embeddingKey"] as const
 const savedGlobals = globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
@@ -88,4 +89,28 @@ test("counts embedding retries and keeps provider-reported usage per batch", asy
         [true, 64],
         [true, undefined]
     ])
+})
+
+test("a stalled usage write is abandoned after the timeout and logged, not thrown", async () => {
+    const warn = spyOn(logger, "warn").mockImplementation(() => logger)
+    Object.assign(globalThis, {useCollections: async () => ({aiCalls: {insertOne: () => new Promise(() => {})}})})
+    try {
+        const startedAt = Date.now()
+        await expect(recordAiCall({model: "openai:chat", purpose: "Chat.answer", success: true}, 20)).resolves.toBeUndefined()
+        expect(Date.now() - startedAt).toBeLessThan(1000)
+        expect(warn).toHaveBeenCalledWith("AI.usage", "Could not record request", "Chat.answer", "openai:chat", "Timed out after 20 ms")
+    } finally {
+        warn.mockRestore()
+    }
+})
+
+test("a failed usage write is logged, not thrown", async () => {
+    const warn = spyOn(logger, "warn").mockImplementation(() => logger)
+    Object.assign(globalThis, {useCollections: async () => ({aiCalls: {insertOne: async () => Promise.reject(new Error("write failed"))}})})
+    try {
+        await expect(recordAiCall({model: "openai:chat", purpose: "Chat.answer", success: false})).resolves.toBeUndefined()
+        expect(warn).toHaveBeenCalledWith("AI.usage", "Could not record request", "Chat.answer", "openai:chat", "write failed")
+    } finally {
+        warn.mockRestore()
+    }
 })

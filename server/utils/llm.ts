@@ -162,13 +162,29 @@ function mapUsage(u: any): LlmUsage | undefined {
     }
 }
 
-/** Stores request metadata without making AI responses depend on the usage write. */
-async function recordAiCall(call: Omit<AiCall, "createdAt">): Promise<void> {
-    try {
+/** How long a usage write may delay an AI response. The driver ignores `timeoutMS`, so this is enforced here. */
+const RECORD_TIMEOUT_MS = 2000
+
+/** Stores request metadata without making AI responses depend on the usage write: failures and slow writes are logged, never thrown. */
+export async function recordAiCall(call: Omit<AiCall, "createdAt">, timeoutMs = RECORD_TIMEOUT_MS): Promise<void> {
+    const write = (async () => {
         const {aiCalls} = await useCollections()
-        await aiCalls.insertOne({...call, createdAt: new Date()}, {timeoutMS: 2000, ignoreUndefined: true})
-    } catch {
-        logger.warn("AI.usage", "Could not record request", call.purpose, call.model)
+        await aiCalls.insertOne({...call, createdAt: new Date()}, {ignoreUndefined: true})
+    })()
+    // A write that fails after the timeout must not become an unhandled rejection
+    write.catch(() => {})
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    try {
+        await Promise.race([
+            write,
+            new Promise<never>((_, reject) => {
+                timeout = setTimeout(() => reject(new Error(`Timed out after ${timeoutMs} ms`)), timeoutMs)
+            })
+        ])
+    } catch (err: any) {
+        logger.warn("AI.usage", "Could not record request", call.purpose, call.model, String(err?.message || err))
+    } finally {
+        clearTimeout(timeout)
     }
 }
 

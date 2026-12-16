@@ -50,7 +50,9 @@
         // Expected default language code of users and admins (can be changed on the Settings page)
         "defaultLanguage": "en",
         // Model for AI auto-translation of incoming chat messages (empty = the project's model; can be changed on the Settings page)
-        "translationModel": ""
+        "translationModel": "",
+        // Days the scheduler keeps the usage record of each AI request (System → Usage by model covers this window, 0 keeps them forever)
+        "usageRetentionDays": 180
     },
     "chat": {
         // Default chat model of projects without their own (can be changed on the Settings page)

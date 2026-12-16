@@ -155,6 +155,8 @@ async function ensureIndexes(c: Collections) {
         c.messages.createIndex({sessionId: 1, createdAt: 1}),
         c.messages.createIndex({projectId: 1, createdAt: -1}),
         c.aiCalls.createIndex({messageId: 1}, {sparse: true, unique: true}),
+        // AI usage retention cleanup and the System stats usage window
+        c.aiCalls.createIndex({createdAt: 1}),
         c.questions.createIndex({projectId: 1, status: 1, createdAt: -1}),
         c.questions.createIndex({sessionId: 1}),
         // Escalated question retention cleanup

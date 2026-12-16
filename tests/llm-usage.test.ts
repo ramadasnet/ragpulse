@@ -1,6 +1,7 @@
-import {afterEach, beforeEach, expect, mock, spyOn, test} from "bun:test"
+import {afterEach, beforeEach, describe, expect, mock, spyOn, test} from "bun:test"
 import type {AiCall} from "../server/utils/db"
 import logger from "../server/utils/logger"
+import {aiUsageCutoff, aiUsageRetentionDays, purgeOldAiCalls} from "../server/utils/ai-usage-retention"
 
 mock.module("#shared/utils/ai-providers", () => import("../shared/utils/ai-providers.ts"))
 const {chatCompletion, createEmbeddings, recordAiCall, streamChatCompletion} = await import("../server/utils/llm")
@@ -143,4 +144,46 @@ test("a failed usage write is logged, not thrown", async () => {
     } finally {
         warn.mockRestore()
     }
+})
+
+describe("AI usage retention", () => {
+    const now = new Date("2026-06-01T00:00:00Z")
+    const daysAgo = (days: number) => new Date(now.getTime() - days * 24 * 3600 * 1000)
+
+    function aiCalls(docs: Array<Pick<AiCall, "purpose" | "createdAt">>) {
+        return {
+            docs,
+            deleteMany: async (filter: any) => {
+                const before = docs.length
+                docs.splice(0, docs.length, ...docs.filter((d) => !(d.createdAt < filter.createdAt.$lt)))
+                return {deletedCount: before - docs.length}
+            }
+        }
+    }
+
+    test("parses the retention period", () => {
+        expect(aiUsageRetentionDays(undefined)).toBe(180)
+        expect(aiUsageRetentionDays("")).toBe(180)
+        expect(aiUsageRetentionDays("abc")).toBe(180)
+        expect(aiUsageRetentionDays(-5)).toBe(180)
+        expect(aiUsageRetentionDays("30")).toBe(30)
+        expect(aiUsageRetentionDays(0)).toBe(0)
+    })
+
+    test("deletes call records older than the retention period", async () => {
+        const c = aiCalls([
+            {purpose: "old", createdAt: daysAgo(200)},
+            {purpose: "edge", createdAt: daysAgo(180)},
+            {purpose: "recent", createdAt: daysAgo(1)}
+        ])
+        expect(await purgeOldAiCalls({aiCalls: c} as any, 180, now)).toBe(1)
+        expect(c.docs.map((d) => d.purpose)).toEqual(["edge", "recent"])
+    })
+
+    test("keeps every call record when disabled", async () => {
+        const c = aiCalls([{purpose: "old", createdAt: daysAgo(5000)}])
+        expect(await purgeOldAiCalls({aiCalls: c} as any, 0, now)).toBe(0)
+        expect(aiUsageCutoff(0, now)).toBeUndefined()
+        expect(c.docs).toHaveLength(1)
+    })
 })

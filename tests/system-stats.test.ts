@@ -31,17 +31,22 @@ afterEach(() => {
 
 const cursor = (rows: unknown[]) => ({toArray: async () => rows, sort: () => cursor(rows), limit: () => cursor(rows)})
 
-function setup(usage: () => Promise<unknown[]>) {
+function setup(usage: () => Promise<unknown[]>, usageRetentionDays: unknown = 180, pipelines: any[][] = []) {
     const collection = {aggregate: () => cursor([]), estimatedDocumentCount: async () => 0}
     Object.assign(globals, {
         defineEventHandler: (handler: unknown) => handler,
         requireAdmin: async () => ({}),
         useDb: async () => ({databaseName: "test", stats: async () => ({}), collection: () => collection, command: async () => ({})}),
-        useRuntimeConfig: () => ({googleDrive: {}, oauth: {}, public: {}}),
+        useRuntimeConfig: () => ({googleDrive: {}, oauth: {}, public: {}, ai: {usageRetentionDays}}),
         useCollections: async () => ({
             projects: {find: () => cursor([{_id: "p", title: "Project"}])},
             sources: {aggregate: () => cursor([{_id: "idle", n: 2}]), find: () => cursor([])},
-            messages: {aggregate: () => ({toArray: usage})}
+            messages: {
+                aggregate: (pipeline: any[]) => {
+                    pipelines.push(pipeline)
+                    return {toArray: usage}
+                }
+            }
         }),
         getAppSettings: async () => ({embeddingModel: "openai:embed", embeddingDimensions: 1, aiProviders: {}}),
         embeddingStatus: async () => ({model: "openai:embed", total: 0, current: 0}),
@@ -77,4 +82,31 @@ test("a failed usage query keeps the other diagnostics and flags usage as unavai
     } finally {
         warn.mockRestore()
     }
+})
+
+test("usage covers the AI call retention window for saved answers and call records alike", async () => {
+    const pipelines: any[][] = []
+    setup(async () => [], 30, pipelines)
+    const before = Date.now()
+    const {default: handler} = await import("../server/api/system/stats.get")
+    const stats: any = await (handler as any)({})
+    expect(stats.usageRetentionDays).toBe(30)
+    const [pipeline] = pipelines
+    const since: Date = pipeline![0].$match.createdAt.$gte
+    expect(Math.abs(before - 30 * 24 * 3600 * 1000 - since.getTime())).toBeLessThan(5000)
+    // Saved answers only fall back when no call record inside the window exists, and only windowed records are added
+    const lookup = pipeline!.find((s) => s.$lookup)!.$lookup
+    expect(lookup.pipeline[0]).toEqual({$match: {createdAt: {$gte: since}}})
+    expect(pipeline!.find((s) => s.$unionWith)!.$unionWith).toEqual({coll: "aiCalls", pipeline: [{$match: {createdAt: {$gte: since}}}]})
+})
+
+test("usage covers all time when AI call records are kept forever", async () => {
+    const pipelines: any[][] = []
+    setup(async () => [], 0, pipelines)
+    const {default: handler} = await import("../server/api/system/stats.get")
+    const stats: any = await (handler as any)({})
+    expect(stats.usageRetentionDays).toBe(0)
+    const [pipeline] = pipelines
+    expect(pipeline![0].$match.createdAt).toBeUndefined()
+    expect(pipeline!.find((s) => s.$unionWith)!.$unionWith).toEqual({coll: "aiCalls", pipeline: [{$match: {}}]})
 })

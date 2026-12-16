@@ -30,6 +30,8 @@ interface SystemStats {
     usageByModel: Array<UsageTotals & {model: string; purposes: Array<UsageTotals & {purpose: string}>}>
     /** The usage query failed: usageByModel is empty but not because nothing was used */
     usageError: boolean
+    /** Days usage covers (older AI call records are deleted), 0 when it covers all time */
+    usageRetentionDays: number
     config: {
         aiProvider: boolean
         embeddingProvider: boolean
@@ -56,6 +58,11 @@ const maxCollectionBytes = computed(() => Math.max(1, ...collections.value.map((
 
 type UsageSort = "calls" | "tokens" | "cost"
 type ModelUsage = SystemStats["usageByModel"][number]
+
+const usageWindow = computed(() => {
+    const days = data.value?.usageRetentionDays ?? 0
+    return days > 0 ? `last ${days} day${days === 1 ? "" : "s"}` : ""
+})
 
 const purposeLabels: Record<string, string> = {
     "Chat.answer": "Chat answers",
@@ -253,7 +260,7 @@ const vector = computed(() => {
                 </UiCard>
             </div>
 
-            <UiCard title="Usage by model" title-id="usage-by-model-title" :pad="false">
+            <UiCard :title="usageWindow ? `Usage by model (${usageWindow})` : 'Usage by model'" title-id="usage-by-model-title" :pad="false">
                 <template #icon><Sparkles :size="18" /></template>
                 <template v-if="data.usageByModel.length" #actions>
                     <div class="segmented" role="radiogroup" aria-label="Sort models by">
@@ -274,7 +281,7 @@ const vector = computed(() => {
                     </div>
                 </template>
                 <p v-if="data.usageError" class="usage-empty muted small">Model usage is unavailable: it could not be loaded.</p>
-                <p v-else-if="!data.usageByModel.length" class="usage-empty muted small">No model usage yet.</p>
+                <p v-else-if="!data.usageByModel.length" class="usage-empty muted small">{{ usageWindow ? `No model usage in the ${usageWindow}.` : "No model usage yet." }}</p>
                 <template v-else>
                     <figure class="usage-chart">
                         <figcaption class="usage-legend tiny muted">
@@ -346,7 +353,10 @@ const vector = computed(() => {
                             </tbody>
                         </table>
                     </div>
-                    <p class="usage-empty muted small">Includes retries and failed requests. Tokens and costs are totals reported by providers. Before all-call tracking, only saved chat answers are counted.</p>
+                    <p class="usage-empty muted small">
+                        {{ usageWindow ? `Covers the ${usageWindow}: older AI call records are deleted.` : "Covers all time." }} Includes retries and failed requests. Tokens and costs are totals reported by providers. Before all-call tracking, only
+                        saved chat answers are counted.
+                    </p>
                 </template>
             </UiCard>
 

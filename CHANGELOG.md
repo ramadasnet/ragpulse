@@ -3,6 +3,7 @@
 ## 26.513.1747
 
 - System statistics track AI calls by model and purpose, including decision-model calls, translations, upload checks, embeddings, and retries. Saved chat answers still count toward historical usage; older non-chat calls were not stored and can't be recovered.
+- AI call records are kept for 180 days (`RAG_ai_usageRetentionDays`, `0` keeps them forever), and System statistics show model usage for that window.
 
 ## 26.512.1430
 

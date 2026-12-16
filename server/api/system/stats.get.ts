@@ -1,6 +1,7 @@
 import type {Db} from "mongodb"
 import {AI_PROVIDERS} from "#shared/utils/ai-providers"
 import logger from "../../utils/logger"
+import {aiUsageCutoff, aiUsageRetentionDays} from "../../utils/ai-usage-retention"
 
 const COLLECTIONS = ["projects", "sources", "faqs", "documents", "chunks", "sessions", "messages", "aiCalls", "questions", "users", "apiTokens", "syncRuns", "locks", "extractions", "settings"] as const
 
@@ -65,6 +66,10 @@ export default defineEventHandler(async (event) => {
     const db = await useDb()
     const config = useRuntimeConfig()
     const {projects, sources, messages: messagesCol} = await useCollections()
+    // AI call records older than the retention are deleted, so usage covers the same window for every purpose
+    const usageRetentionDays = aiUsageRetentionDays(config.ai.usageRetentionDays)
+    const usageSince = aiUsageCutoff(usageRetentionDays)
+    const inWindow = usageSince ? {createdAt: {$gte: usageSince}} : {}
 
     const [settings, embedding, dbStats, collections, projectList, chunks, documents, sessions, messages, schedulerRows, nextDue, usageByModel] = await Promise.all([
         getAppSettings(),
@@ -91,12 +96,14 @@ export default defineEventHandler(async (event) => {
             .catch(() => []),
         messagesCol
             .aggregate<UsageTotals & {_id: string; purposes: Array<UsageTotals & {purpose: string}>}>([
-                {$match: {role: "assistant", model: {$type: "string", $ne: ""}}},
-                // Keep historical answers (and answers whose call record could not be saved).
-                {$lookup: {from: "aiCalls", localField: "_id", foreignField: "messageId", as: "recorded"}},
+                {$match: {role: "assistant", model: {$type: "string", $ne: ""}, ...inWindow}},
+                // Keep historical answers (and answers whose call record could not be saved or is already deleted).
+                // Only call records inside the window count as recorded: an answer saved just after the cutoff for a call
+                // started just before it is counted here instead, so each answer is counted exactly once.
+                {$lookup: {from: "aiCalls", localField: "_id", foreignField: "messageId", pipeline: [{$match: inWindow}, {$project: {_id: 1}}], as: "recorded"}},
                 {$match: {"recorded.0": {$exists: false}}},
                 {$project: {model: 1, usage: 1, purpose: {$literal: "Chat.answer"}, success: {$literal: true}}},
-                {$unionWith: "aiCalls"},
+                {$unionWith: {coll: "aiCalls", pipeline: [{$match: inWindow}]}},
                 {
                     $group: {
                         _id: {model: "$model", purpose: "$purpose"},
@@ -173,6 +180,8 @@ export default defineEventHandler(async (event) => {
         perProject,
         usageByModel: (usageByModel ?? []).map(({_id, ...u}) => ({model: _id, ...u})),
         usageError: usageByModel === null,
+        /** Days usage covers, 0 when it covers all time */
+        usageRetentionDays,
         config: {
             aiProvider: enabledProviders.length > 0,
             // Indexing and retrieval need embeddings, which not every provider has

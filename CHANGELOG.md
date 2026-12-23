@@ -1,5 +1,10 @@
 # Changelog
 
+## 26.523.1233
+
+- Escalated questions can be **deleted** from the inbox. The conversation and any FAQ entry created from the answer are kept.
+- The **FAQ** list no longer scrolls sideways when an entry has long words, links, code or tables.
+
 ## 26.513.1747
 
 - System statistics track AI calls by model and purpose, including decision-model calls, translations, upload checks, embeddings, and retries. Saved chat answers still count toward historical usage; older non-chat calls were not stored and can't be recovered.

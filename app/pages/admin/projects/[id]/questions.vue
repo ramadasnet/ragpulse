@@ -162,6 +162,7 @@ const composerHint = computed(() => {
 const {run, pending} = useAction()
 const statusAction = useAction()
 const deleteAction = useAction()
+const mutating = computed(() => pending.value || statusAction.pending.value || deleteAction.pending.value)
 
 function replace(q: Question) {
     items.value = items.value.map((i) => (i._id === q._id ? {...q, visitorInChat: i.visitorInChat} : i))
@@ -174,7 +175,7 @@ async function afterChange() {
 async function sendReply() {
     const q = selected.value
     const text = answer.value.trim()
-    if (!q || !text) return
+    if (!q || !text || mutating.value) return
     const answerFromChat = text === suggestedAnswer.value
     const res = await run(() =>
         $fetch<{question: Question; message?: ChatMessage; alreadyInChat: boolean; faq?: Faq; email: AnswerEmailStatus}>(`${base.value}/${q._id}/reply`, {
@@ -196,7 +197,7 @@ async function sendReply() {
 
 async function setStatus(status: "open" | "dismissed") {
     const q = selected.value
-    if (!q) return
+    if (!q || mutating.value) return
     const res = await statusAction.run(() => $fetch<Question>(`${base.value}/${q._id}`, {method: "PATCH", body: {status}}), status === "dismissed" ? "Question dismissed" : "Question reopened")
     if (!res) return
     replace(res)
@@ -205,11 +206,11 @@ async function setStatus(status: "open" | "dismissed") {
 
 async function remove() {
     const q = selected.value
-    if (!q) return
+    if (!q || mutating.value) return
     const kept = q.faqId ? "The conversation and the FAQ entry created from the answer are kept." : "The conversation is kept."
     const email = q.visitorEmailDueAt ? " The answer is still waiting to be emailed to the visitor: that email won't be sent." : ""
     const ok = await confirm({title: "Delete question?", message: `This escalated question will be permanently deleted. ${kept}${email}`, confirmLabel: "Delete", danger: true})
-    if (!ok) return
+    if (!ok || mutating.value) return
     const res = await deleteAction.run(() => $fetch<{ok: boolean}>(`${base.value}/${q._id}` as string, {method: "DELETE"}), "Question deleted")
     if (!res) return
     // A poll or list request started before the deletion must not list the question again
@@ -295,7 +296,9 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
                             <span class="tiny dim">{{ formatDate(selected.createdAt, true) }}</span>
                         </div>
                         <div class="row wrap" style="--gap: 6px">
-                            <UiButton v-if="selected.status === 'dismissed'" size="sm" variant="ghost" :loading="statusAction.pending.value" @click="setStatus('open')"> <RotateCcw :size="14" /> Reopen </UiButton>
+                            <UiButton v-if="selected.status === 'dismissed'" size="sm" variant="ghost" :loading="statusAction.pending.value" :disabled="pending || deleteAction.pending.value" @click="setStatus('open')">
+                                <RotateCcw :size="14" /> Reopen
+                            </UiButton>
                             <UiButton size="sm" variant="ghost" :loading="deleteAction.pending.value" :disabled="pending || statusAction.pending.value" @click="remove"><Trash2 :size="14" /> Delete</UiButton>
                         </div>
                     </header>
@@ -352,8 +355,10 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
                             @keydown="onKeydown"
                         />
                         <div class="row end wrap" style="--gap: 8px">
-                            <UiButton v-if="selected.status === 'open'" variant="danger-outline" :loading="statusAction.pending.value" :disabled="pending" @click="setStatus('dismissed')"><XCircle :size="14" /> Dismiss</UiButton>
-                            <UiButton type="submit" variant="primary" :loading="pending" :disabled="!answer.trim()">
+                            <UiButton v-if="selected.status === 'open'" variant="danger-outline" :loading="statusAction.pending.value" :disabled="pending || deleteAction.pending.value" @click="setStatus('dismissed')"
+                                ><XCircle :size="14" /> Dismiss</UiButton
+                            >
+                            <UiButton type="submit" variant="primary" :loading="pending" :disabled="!answer.trim() || statusAction.pending.value || deleteAction.pending.value">
                                 <template v-if="setMode"><Check :size="14" /> Set answer</template>
                                 <template v-else><Send :size="14" /> Send answer</template>
                             </UiButton>

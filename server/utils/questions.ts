@@ -634,7 +634,8 @@ export async function deleteQuestion(questionId: string, actor: string): Promise
     if (question.status === "open") {
         await sessions.updateOne({_id: question.sessionId}, {$inc: {unansweredCount: -1}})
         await releaseHumanHandling(question.sessionId)
-    } else if (question.status === "answered" && question.answeredAt) {
+    }
+    if (question.answeredAt) {
         // Finishing the conversation later must not learn this answer again as a second FAQ entry
         await sessions.updateOne({_id: question.sessionId}, {$max: {deletedAnswerAt: question.answeredAt}})
     }

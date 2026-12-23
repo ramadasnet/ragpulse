@@ -19,6 +19,7 @@ beforeEach(() => {
         {_id: "open-last", projectId: "p1", sessionId: "s2", status: "open"},
         {_id: "answered", projectId: "p1", sessionId: "s1", status: "answered", answeredAt, faqId: "faq"},
         {_id: "dismissed", projectId: "p1", sessionId: "s1", status: "dismissed"},
+        {_id: "dismissed-answered", projectId: "p1", sessionId: "s1", status: "dismissed", answeredAt},
         {_id: "other", projectId: "p2", sessionId: "s3", status: "open"}
     ]
     sessionUpdates = []
@@ -86,6 +87,11 @@ describe("deleting an escalated question", () => {
         expect(sessionUpdates).toEqual([])
         await remove("answered", replier)
         expect(sessionUpdates).toEqual([{_id: "s1", $max: {deletedAnswerAt: answeredAt}}])
+        await remove("dismissed-answered", replier)
+        expect(sessionUpdates).toEqual([
+            {_id: "s1", $max: {deletedAnswerAt: answeredAt}},
+            {_id: "s1", $max: {deletedAnswerAt: answeredAt}}
+        ])
     })
 
     test("its answer is not learned again when the conversation is finished", async () => {

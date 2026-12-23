@@ -1,7 +1,7 @@
 import {afterAll, beforeEach, describe, expect, setSystemTime, test} from "bun:test"
 import type {ChatSession, Project, User} from "../shared/types"
 import {requireProjectAccess} from "../server/utils/auth"
-import {deleteQuestion, draftAnswerFromChat, finishPendingDeletions, replyToQuestion, sendDueAnswerEmails} from "../server/utils/questions"
+import {deleteQuestion, draftAnswerFromChat, finishPendingDeletions, reopenQuestion, replyToQuestion, sendDueAnswerEmails} from "../server/utils/questions"
 import {cleanFaqText, learnFaqFromSession} from "../server/utils/session-learning"
 import {fakeCollection} from "./fake-collection"
 
@@ -149,6 +149,17 @@ describe("deleting an escalated question", () => {
         await db.messages.insertOne({_id: "m", sessionId: "s2", role: "agent", content: "Use the reset link.", createdAt: answeredAt})
         const result = await learnFaqFromSession({_id: "p1"} as Project, {_id: "s2", deletedAnswerAt: answeredAt} as ChatSession)
         expect(result).toEqual({skipped: "the answered questions of this conversation are already in the FAQ"})
+    })
+
+    test("a dismissed question deleted before reopen claims it returns 404 instead of reporting reopened", async () => {
+        const runUpdate = db.questions.updateOne.bind(db.questions)
+        db.questions.updateOne = async (filter: unknown, update: unknown) => {
+            db.questions.updateOne = runUpdate
+            await deleteQuestion("dismissed", "admin")
+            return runUpdate(filter, update)
+        }
+        await expect(reopenQuestion("dismissed", "admin")).rejects.toMatchObject({statusCode: 404})
+        expect((await session("s1")).unansweredCount).toBe(1)
     })
 })
 

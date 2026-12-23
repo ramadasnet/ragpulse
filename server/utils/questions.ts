@@ -679,10 +679,13 @@ export async function reopenQuestion(questionId: string, actor: string): Promise
     if (question.status !== "dismissed") return question
     const update = {status: "open" as const, updatedAt: new Date()}
     const claimed = (await questions.updateOne({_id: questionId, status: "dismissed"}, {$set: update})).modifiedCount > 0
-    if (claimed) {
-        await sessions.updateOne({_id: question.sessionId}, {$inc: {unansweredCount: 1}})
-        logger.info("Questions.reopen", `Question ${questionId}`, `By ${actor}`)
+    if (!claimed) {
+        const existing = await questions.findOne({_id: questionId, deletion: {$exists: false}})
+        if (!existing) throw createError({statusCode: 404, statusMessage: "Question not found"})
+        return existing
     }
+    await sessions.updateOne({_id: question.sessionId}, {$inc: {unansweredCount: 1}})
+    logger.info("Questions.reopen", `Question ${questionId}`, `By ${actor}`)
     return {...question, ...update}
 }
 

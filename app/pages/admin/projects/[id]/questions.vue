@@ -31,6 +31,7 @@ const selectedId = ref<string | undefined>(typeof route.query.q === "string" ? r
 const selected = computed(() => items.value.find((q) => q._id === selectedId.value))
 let deepLinkPending = !!selectedId.value
 let requestId = 0
+const deletedIds = new Set<string>()
 
 const base = computed(() => `/api/projects/${projectId.value}/questions`)
 
@@ -43,7 +44,7 @@ async function loadList() {
     const id = ++requestId
     loading.value = true
     try {
-        const list = await $fetch<InboxQuestion[]>(base.value, {query: {status: tab.value}})
+        const list = (await $fetch<InboxQuestion[]>(base.value, {query: {status: tab.value}})).filter((q) => !deletedIds.has(q._id))
         if (id !== requestId) return
         items.value = list
         if (deepLinkPending && selectedId.value && !list.some((q) => q._id === selectedId.value) && tab.value !== "all") {
@@ -67,9 +68,10 @@ async function poll() {
     if (document.visibilityState !== "visible" || loading.value) return
     const id = requestId
     const current = ++pollRequest
-    const fresh = await $fetch<InboxQuestion[]>(base.value, {query: {status: tab.value}}).catch(() => null)
+    const raw = await $fetch<InboxQuestion[]>(base.value, {query: {status: tab.value}}).catch(() => null)
     await loadCounts()
-    if (!fresh || id !== requestId || current !== pollRequest) return
+    if (!raw || id !== requestId || current !== pollRequest) return
+    const fresh = raw.filter((q) => !deletedIds.has(q._id))
     const known = new Set(items.value.map((q) => q._id))
     const freshById = new Map(fresh.map((q) => [q._id, q]))
     const updated = items.value.map((q) => {
@@ -210,7 +212,8 @@ async function remove() {
     if (!ok) return
     const res = await deleteAction.run(() => $fetch<{ok: boolean}>(`${base.value}/${q._id}` as string, {method: "DELETE"}), "Question deleted")
     if (!res) return
-    // A poll started before the deletion must not list the question again
+    // A poll or list request started before the deletion must not list the question again
+    deletedIds.add(q._id)
     pollRequest++
     items.value = items.value.filter((i) => i._id !== q._id)
     if (selectedId.value === q._id) select(undefined)

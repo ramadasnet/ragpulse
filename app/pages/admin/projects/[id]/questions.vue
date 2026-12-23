@@ -40,7 +40,7 @@ async function loadCounts() {
     if (counts.value) setOpenQuestions(projectId.value!, counts.value.open)
 }
 
-async function loadList() {
+async function loadList({silent = false} = {}) {
     const id = ++requestId
     loading.value = true
     try {
@@ -53,7 +53,7 @@ async function loadList() {
         }
         deepLinkPending = false
     } catch (err) {
-        toast.error(errorMessage(err))
+        if (!silent) toast.error(errorMessage(err))
     } finally {
         if (id === requestId) loading.value = false
     }
@@ -83,7 +83,7 @@ async function poll() {
 
 const POLL_MS = 15_000
 let pollTimer: ReturnType<typeof setInterval> | undefined
-watch(tab, loadList)
+watch(tab, () => loadList())
 if (allowed) {
     onMounted(() => {
         loadList()
@@ -212,7 +212,12 @@ async function remove() {
     const ok = await confirm({title: "Delete question?", message: `This escalated question will be permanently deleted. ${kept}${email}`, confirmLabel: "Delete", danger: true})
     if (!ok || mutating.value) return
     const res = await deleteAction.run(() => $fetch<{ok: boolean}>(`${base.value}/${q._id}` as string, {method: "DELETE"}), "Question deleted")
-    if (!res) return
+    if (!res) {
+        await loadList({silent: true})
+        if (selectedId.value === q._id && !items.value.some((i) => i._id === q._id)) select(undefined)
+        await afterChange()
+        return
+    }
     // A poll or list request started before the deletion must not list the question again
     deletedIds.add(q._id)
     pollRequest++

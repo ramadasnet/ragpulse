@@ -623,6 +623,24 @@ export async function reopenQuestion(questionId: string, actor: string): Promise
     return {...question, ...update}
 }
 
+/**
+ * Deletes a question for good, with its pending answer email. The conversation, its messages and any FAQ entry created from the answer are kept.
+ * Only an open question gives the chat back to the assistant: removing a resolved one never ends a takeover.
+ */
+export async function deleteQuestion(questionId: string, actor: string): Promise<void> {
+    const {questions, sessions} = await useCollections()
+    const question = await questions.findOneAndDelete({_id: questionId})
+    if (!question) throw createError({statusCode: 404, statusMessage: "Question not found"})
+    if (question.status === "open") {
+        await sessions.updateOne({_id: question.sessionId}, {$inc: {unansweredCount: -1}})
+        await releaseHumanHandling(question.sessionId)
+    } else if (question.status === "answered" && question.answeredAt) {
+        // Finishing the conversation later must not learn this answer again as a second FAQ entry
+        await sessions.updateOne({_id: question.sessionId}, {$max: {deletedAnswerAt: question.answeredAt}})
+    }
+    logger.info("Questions.delete", `Question ${questionId}`, `Was ${question.status}`, `Project ${question.projectId}`, `By ${actor}`)
+}
+
 const questionExtractPrompt = (language?: string) => `You write the escalation question shown in the support team's inbox for a chat between a visitor and an AI assistant.
 
 Rules:

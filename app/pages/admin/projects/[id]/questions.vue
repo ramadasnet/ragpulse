@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ArrowLeft, BookOpen, Check, CheckCircle2, Inbox, MessageSquareReply, MessagesSquare, RotateCcw, Send, XCircle} from "@lucide/vue"
+import {ArrowLeft, BookOpen, Check, CheckCircle2, Inbox, MessageSquareReply, MessagesSquare, RotateCcw, Send, Trash2, XCircle} from "@lucide/vue"
 import type {AnswerEmailStatus, ChatMessage, Faq, Question, QuestionStatus} from "#shared/types"
 
 type Tab = QuestionStatus | "all"
@@ -14,6 +14,7 @@ const allowed = await guardProjectPage(projectId.value!, "questions:reply")
 const {can} = useMe()
 const {refresh: refreshProjects, setOpenQuestions} = useProjects()
 const toast = useToast()
+const {confirm} = useConfirm()
 useHead({title: "Escalated questions · RAGPulse"})
 
 const tabs: Array<{id: Tab; label: string}> = [
@@ -158,6 +159,7 @@ const composerHint = computed(() => {
 
 const {run, pending} = useAction()
 const statusAction = useAction()
+const deleteAction = useAction()
 
 function replace(q: Question) {
     items.value = items.value.map((i) => (i._id === q._id ? {...q, visitorInChat: i.visitorInChat} : i))
@@ -196,6 +198,22 @@ async function setStatus(status: "open" | "dismissed") {
     const res = await statusAction.run(() => $fetch<Question>(`${base.value}/${q._id}`, {method: "PATCH", body: {status}}), status === "dismissed" ? "Question dismissed" : "Question reopened")
     if (!res) return
     replace(res)
+    await afterChange()
+}
+
+async function remove() {
+    const q = selected.value
+    if (!q) return
+    const kept = q.faqId ? "The conversation and the FAQ entry created from the answer are kept." : "The conversation is kept."
+    const email = q.visitorEmailDueAt ? " The answer is still waiting to be emailed to the visitor: that email won't be sent." : ""
+    const ok = await confirm({title: "Delete question?", message: `This escalated question will be permanently deleted. ${kept}${email}`, confirmLabel: "Delete", danger: true})
+    if (!ok) return
+    const res = await deleteAction.run(() => $fetch<{ok: boolean}>(`${base.value}/${q._id}` as string, {method: "DELETE"}), "Question deleted")
+    if (!res) return
+    // A poll started before the deletion must not list the question again
+    pollRequest++
+    items.value = items.value.filter((i) => i._id !== q._id)
+    if (selectedId.value === q._id) select(undefined)
     await afterChange()
 }
 
@@ -275,6 +293,7 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
                         </div>
                         <div class="row wrap" style="--gap: 6px">
                             <UiButton v-if="selected.status === 'dismissed'" size="sm" variant="ghost" :loading="statusAction.pending.value" @click="setStatus('open')"> <RotateCcw :size="14" /> Reopen </UiButton>
+                            <UiButton size="sm" variant="ghost" :loading="deleteAction.pending.value" :disabled="pending || statusAction.pending.value" @click="remove"><Trash2 :size="14" /> Delete</UiButton>
                         </div>
                     </header>
 

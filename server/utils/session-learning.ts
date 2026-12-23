@@ -113,8 +113,13 @@ export async function learnFaqFromSession(project: Project, session: ChatSession
         messages.find({sessionId: session._id}).sort({createdAt: -1}).limit(500).toArray(),
         questions.findOne({sessionId: session._id, status: "answered"}, {sort: {answeredAt: -1}, projection: {answeredAt: 1}})
     ])
-    const list = learnableMessages(recent.reverse(), lastAnswered?.answeredAt)
-    if (!list.some((m) => m.role === "agent")) return {skipped: lastAnswered ? "the answered questions of this conversation are already in the FAQ" : "no human replies in this conversation"}
+    // A deleted question still counts as answered
+    const answeredAt = [lastAnswered?.answeredAt, session.deletedAnswerAt]
+        .filter((at) => !!at)
+        .map((at) => new Date(at!))
+        .sort((a, b) => b.getTime() - a.getTime())[0]
+    const list = learnableMessages(recent.reverse(), answeredAt)
+    if (!list.some((m) => m.role === "agent")) return {skipped: answeredAt ? "the answered questions of this conversation are already in the FAQ" : "no human replies in this conversation"}
     const text = buildTranscript(list)
     if (!text) return {skipped: "the conversation is empty"}
 
@@ -172,8 +177,8 @@ function learnInOrder(project: Project, session: ChatSession): Promise<SessionLe
     const run = (learnings.get(session._id) ?? Promise.resolve())
         .then(async () => {
             const {sessions} = await useCollections()
-            const current = await sessions.findOne({_id: session._id}, {projection: {learnedFaqId: 1}})
-            return learnFaqFromSession(project, {...session, learnedFaqId: current?.learnedFaqId})
+            const current = await sessions.findOne({_id: session._id}, {projection: {learnedFaqId: 1, deletedAnswerAt: 1}})
+            return learnFaqFromSession(project, {...session, learnedFaqId: current?.learnedFaqId, deletedAnswerAt: current?.deletedAnswerAt})
         })
         .catch((err: any): SessionLearnResult => {
             logger.error("Session.learn", `Learning from session ${session._id} failed`, err)

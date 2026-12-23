@@ -14,7 +14,7 @@ export type ProjectPermission = (typeof PROJECT_PERMISSIONS)[number]
 export const PERMISSION_INFO: Record<ProjectPermission, {label: string; description: string}> = {
     "analytics:read": {label: "Analytics", description: "View usage and performance analytics"},
     "sessions:read": {label: "Conversations", description: "Read chat sessions and messages"},
-    "questions:reply": {label: "Escalated questions", description: "Reply to and dismiss escalated questions"},
+    "questions:reply": {label: "Escalated questions", description: "Reply to, dismiss and delete escalated questions"},
     "sources:manage": {label: "Knowledge", description: "Manage FAQ, sources and trigger syncs"},
     "settings:edit": {label: "Settings", description: "Edit project settings, appearance and embedding"}
 }
@@ -236,6 +236,8 @@ export interface ChatSession {
     endReason?: "visitor" | "inactive"
     /** FAQ entry learned from this conversation the last time it was finished */
     learnedFaqId?: string
+    /** When the latest answered question that was deleted since had been answered: earlier replies are not learned again */
+    deletedAnswerAt?: Date
     /** Set when a human replied to an escalated question from the admin panel: the assistant stays silent until no question is open */
     humanHandledAt?: Date
     humanHandledBy?: {userId?: string; name: string; via?: "admin" | "mcp"}

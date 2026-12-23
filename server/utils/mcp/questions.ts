@@ -9,7 +9,7 @@ const CONTEXT_MESSAGE_CHARS = 500
 
 async function questionFor(ctx: McpContext, questionId: string): Promise<Question> {
     const {questions} = await useCollections()
-    const question = await questions.findOne({_id: questionId})
+    const question = await questions.findOne({_id: questionId, deletion: {$exists: false}})
     if (!question || !canAccessProject(ctx.user, question.projectId)) throw new McpToolError(`Question "${questionId}" not found.`)
     await mcpProject(ctx, question.projectId, "questions:reply")
     return question
@@ -32,7 +32,7 @@ export function registerMcpQuestionTools(server: McpServer, ctx: McpContext) {
         ({project_id, status, limit}) =>
             mcpSafely(ctx, "list_unanswered_questions", async () => {
                 const {questions, projects, sessions} = await useCollections()
-                const filter: Record<string, any> = {}
+                const filter: Record<string, any> = {deletion: {$exists: false}}
                 if (project_id) {
                     await mcpProject(ctx, project_id, "questions:reply")
                     filter.projectId = project_id

@@ -156,6 +156,8 @@ async function remove(f: Faq) {
     margin: 0;
     padding: 0;
     display: grid;
+    /* An auto column would grow to the widest entry (long words, code, tables) and overflow the page */
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
 }
 .faq {
@@ -175,6 +177,8 @@ async function remove(f: Faq) {
     gap: 12px;
 }
 .q {
+    min-width: 0;
+    overflow-wrap: break-word;
     font-size: 14.5px;
     line-height: 1.4;
     padding-top: 4px;
@@ -182,6 +186,7 @@ async function remove(f: Faq) {
 .answer {
     color: var(--text-muted);
     font-size: 13.5px;
+    overflow-wrap: break-word;
     position: relative;
 }
 .answer.clamped {

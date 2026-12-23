@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ArrowLeft, BookOpen, Check, CheckCircle2, Inbox, MessageSquareReply, MessagesSquare, RotateCcw, Send, XCircle} from "@lucide/vue"
+import {ArrowLeft, BookOpen, Check, CheckCircle2, Inbox, MessageSquareReply, MessagesSquare, RotateCcw, Send, Trash2, XCircle} from "@lucide/vue"
 import type {AnswerEmailStatus, ChatMessage, Faq, Question, QuestionStatus} from "#shared/types"
 
 type Tab = QuestionStatus | "all"
@@ -14,6 +14,7 @@ const allowed = await guardProjectPage(projectId.value!, "questions:reply")
 const {can} = useMe()
 const {refresh: refreshProjects, setOpenQuestions} = useProjects()
 const toast = useToast()
+const {confirm} = useConfirm()
 useHead({title: "Escalated questions · RAGPulse"})
 
 const tabs: Array<{id: Tab; label: string}> = [
@@ -30,6 +31,7 @@ const selectedId = ref<string | undefined>(typeof route.query.q === "string" ? r
 const selected = computed(() => items.value.find((q) => q._id === selectedId.value))
 let deepLinkPending = !!selectedId.value
 let requestId = 0
+const deletedIds = new Set<string>()
 
 const base = computed(() => `/api/projects/${projectId.value}/questions`)
 
@@ -38,11 +40,11 @@ async function loadCounts() {
     if (counts.value) setOpenQuestions(projectId.value!, counts.value.open)
 }
 
-async function loadList() {
+async function loadList({silent = false} = {}) {
     const id = ++requestId
     loading.value = true
     try {
-        const list = await $fetch<InboxQuestion[]>(base.value, {query: {status: tab.value}})
+        const list = (await $fetch<InboxQuestion[]>(base.value, {query: {status: tab.value}})).filter((q) => !deletedIds.has(q._id))
         if (id !== requestId) return
         items.value = list
         if (deepLinkPending && selectedId.value && !list.some((q) => q._id === selectedId.value) && tab.value !== "all") {
@@ -51,7 +53,7 @@ async function loadList() {
         }
         deepLinkPending = false
     } catch (err) {
-        toast.error(errorMessage(err))
+        if (!silent) toast.error(errorMessage(err))
     } finally {
         if (id === requestId) loading.value = false
     }
@@ -66,9 +68,10 @@ async function poll() {
     if (document.visibilityState !== "visible" || loading.value) return
     const id = requestId
     const current = ++pollRequest
-    const fresh = await $fetch<InboxQuestion[]>(base.value, {query: {status: tab.value}}).catch(() => null)
+    const raw = await $fetch<InboxQuestion[]>(base.value, {query: {status: tab.value}}).catch(() => null)
     await loadCounts()
-    if (!fresh || id !== requestId || current !== pollRequest) return
+    if (!raw || id !== requestId || current !== pollRequest) return
+    const fresh = raw.filter((q) => !deletedIds.has(q._id))
     const known = new Set(items.value.map((q) => q._id))
     const freshById = new Map(fresh.map((q) => [q._id, q]))
     const updated = items.value.map((q) => {
@@ -80,7 +83,7 @@ async function poll() {
 
 const POLL_MS = 15_000
 let pollTimer: ReturnType<typeof setInterval> | undefined
-watch(tab, loadList)
+watch(tab, () => loadList())
 if (allowed) {
     onMounted(() => {
         loadList()
@@ -158,6 +161,8 @@ const composerHint = computed(() => {
 
 const {run, pending} = useAction()
 const statusAction = useAction()
+const deleteAction = useAction()
+const mutating = computed(() => pending.value || statusAction.pending.value || deleteAction.pending.value)
 
 function replace(q: Question) {
     items.value = items.value.map((i) => (i._id === q._id ? {...q, visitorInChat: i.visitorInChat} : i))
@@ -170,7 +175,7 @@ async function afterChange() {
 async function sendReply() {
     const q = selected.value
     const text = answer.value.trim()
-    if (!q || !text) return
+    if (!q || !text || mutating.value) return
     const answerFromChat = text === suggestedAnswer.value
     const res = await run(() =>
         $fetch<{question: Question; message?: ChatMessage; alreadyInChat: boolean; faq?: Faq; email: AnswerEmailStatus}>(`${base.value}/${q._id}/reply`, {
@@ -192,10 +197,32 @@ async function sendReply() {
 
 async function setStatus(status: "open" | "dismissed") {
     const q = selected.value
-    if (!q) return
+    if (!q || mutating.value) return
     const res = await statusAction.run(() => $fetch<Question>(`${base.value}/${q._id}`, {method: "PATCH", body: {status}}), status === "dismissed" ? "Question dismissed" : "Question reopened")
     if (!res) return
     replace(res)
+    await afterChange()
+}
+
+async function remove() {
+    const q = selected.value
+    if (!q || mutating.value) return
+    const kept = q.faqId ? "The conversation and the FAQ entry created from the answer are kept." : "The conversation is kept."
+    const email = q.visitorEmailDueAt ? " The answer is still waiting to be emailed to the visitor: that email won't be sent." : ""
+    const ok = await confirm({title: "Delete question?", message: `This escalated question will be permanently deleted. ${kept}${email}`, confirmLabel: "Delete", danger: true})
+    if (!ok || mutating.value) return
+    const res = await deleteAction.run(() => $fetch<{ok: boolean}>(`${base.value}/${q._id}` as string, {method: "DELETE"}), "Question deleted")
+    if (!res) {
+        await loadList({silent: true})
+        if (selectedId.value === q._id && !items.value.some((i) => i._id === q._id)) select(undefined)
+        await afterChange()
+        return
+    }
+    // A poll or list request started before the deletion must not list the question again
+    deletedIds.add(q._id)
+    pollRequest++
+    items.value = items.value.filter((i) => i._id !== q._id)
+    if (selectedId.value === q._id) select(undefined)
     await afterChange()
 }
 
@@ -274,7 +301,10 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
                             <span class="tiny dim">{{ formatDate(selected.createdAt, true) }}</span>
                         </div>
                         <div class="row wrap" style="--gap: 6px">
-                            <UiButton v-if="selected.status === 'dismissed'" size="sm" variant="ghost" :loading="statusAction.pending.value" @click="setStatus('open')"> <RotateCcw :size="14" /> Reopen </UiButton>
+                            <UiButton v-if="selected.status === 'dismissed'" size="sm" variant="ghost" :loading="statusAction.pending.value" :disabled="pending || deleteAction.pending.value" @click="setStatus('open')">
+                                <RotateCcw :size="14" /> Reopen
+                            </UiButton>
+                            <UiButton size="sm" variant="ghost" :loading="deleteAction.pending.value" :disabled="pending || statusAction.pending.value" @click="remove"><Trash2 :size="14" /> Delete</UiButton>
                         </div>
                     </header>
 
@@ -330,8 +360,10 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
                             @keydown="onKeydown"
                         />
                         <div class="row end wrap" style="--gap: 8px">
-                            <UiButton v-if="selected.status === 'open'" variant="danger-outline" :loading="statusAction.pending.value" :disabled="pending" @click="setStatus('dismissed')"><XCircle :size="14" /> Dismiss</UiButton>
-                            <UiButton type="submit" variant="primary" :loading="pending" :disabled="!answer.trim()">
+                            <UiButton v-if="selected.status === 'open'" variant="danger-outline" :loading="statusAction.pending.value" :disabled="pending || deleteAction.pending.value" @click="setStatus('dismissed')"
+                                ><XCircle :size="14" /> Dismiss</UiButton
+                            >
+                            <UiButton type="submit" variant="primary" :loading="pending" :disabled="!answer.trim() || statusAction.pending.value || deleteAction.pending.value">
                                 <template v-if="setMode"><Check :size="14" /> Set answer</template>
                                 <template v-else><Send :size="14" /> Send answer</template>
                             </UiButton>

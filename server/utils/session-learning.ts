@@ -111,10 +111,17 @@ export async function learnFaqFromSession(project: Project, session: ChatSession
     const {messages, faqs, sessions, questions} = await useCollections()
     const [recent, lastAnswered] = await Promise.all([
         messages.find({sessionId: session._id}).sort({createdAt: -1}).limit(500).toArray(),
-        questions.findOne({sessionId: session._id, status: "answered"}, {sort: {answeredAt: -1}, projection: {answeredAt: 1}})
+        // A deleted question still counts as answered, also while its deletion is not finished
+        questions.findOne({sessionId: session._id, $or: [{status: "answered"}, {deletion: {$exists: true}, answeredAt: {$exists: true}}]}, {sort: {answeredAt: -1}, projection: {answeredAt: 1}})
     ])
-    const list = learnableMessages(recent.reverse(), lastAnswered?.answeredAt)
-    if (!list.some((m) => m.role === "agent")) return {skipped: lastAnswered ? "the answered questions of this conversation are already in the FAQ" : "no human replies in this conversation"}
+    // Read after the questions: a deletion records the answer in the session before it removes the question, so one of the two reads finds it
+    const current = await sessions.findOne({_id: session._id}, {projection: {deletedAnswerAt: 1}})
+    const answeredAt = [lastAnswered?.answeredAt, session.deletedAnswerAt, current?.deletedAnswerAt]
+        .filter((at) => !!at)
+        .map((at) => new Date(at!))
+        .sort((a, b) => b.getTime() - a.getTime())[0]
+    const list = learnableMessages(recent.reverse(), answeredAt)
+    if (!list.some((m) => m.role === "agent")) return {skipped: answeredAt ? "the answered questions of this conversation are already in the FAQ" : "no human replies in this conversation"}
     const text = buildTranscript(list)
     if (!text) return {skipped: "the conversation is empty"}
 

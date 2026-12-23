@@ -6,7 +6,7 @@ export default defineEventHandler(async (event) => {
     const status = String(getQuery(event).status || "open") as (typeof STATUSES)[number]
     if (!STATUSES.includes(status)) throw createError({statusCode: 400, statusMessage: "Invalid status"})
     const {questions, sessions} = await useCollections()
-    const filter: Record<string, any> = {projectId: project._id}
+    const filter: Record<string, any> = {projectId: project._id, deletion: {$exists: false}}
     if (status !== "all") filter.status = status
     const list = await questions.find(filter).sort({createdAt: -1}).limit(200).toArray()
     const now = Date.now()

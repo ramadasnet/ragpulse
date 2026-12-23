@@ -240,7 +240,7 @@ describe("repeated chat answers", () => {
                 questions: {
                     findOne: async () => options.current ?? question,
                     find: () => ({toArray: async () => options.others ?? []}),
-                    updateOne: async () => ({modifiedCount: 1}),
+                    updateOne: async () => ({matchedCount: 1, modifiedCount: 1}),
                     countDocuments: async () => 0
                 },
                 sessions: {
@@ -403,7 +403,12 @@ describe("visitor answer emails", () => {
         const sent: MailOptions[] = []
         Object.assign(globalThis, {
             useCollections: async () => ({
-                questions: {findOne: async () => ({...question, answeredBy: {name: "Previous responder", via: "admin"}}), find: () => ({toArray: async () => []}), updateOne: async () => ({modifiedCount: 1}), countDocuments: async () => 0},
+                questions: {
+                    findOne: async () => ({...question, answeredBy: {name: "Previous responder", via: "admin"}}),
+                    find: () => ({toArray: async () => []}),
+                    updateOne: async () => ({matchedCount: 1, modifiedCount: 1}),
+                    countDocuments: async () => 0
+                },
                 sessions: {findOne: findSession(finished), updateOne: async () => ({matchedCount: 1})},
                 messages: {
                     findOne: async () => null,
@@ -440,7 +445,7 @@ describe("visitor answer emails", () => {
             useCollections: async () => ({
                 questions: {
                     findOneAndUpdate: async () => ({...question, status: "answered", answer: "Use the reset link.", answeredBy}),
-                    updateOne: async () => {}
+                    updateOne: async () => ({matchedCount: 1})
                 },
                 sessions: {findOne: findSession(finished)},
                 projects: {findOne: async () => ({...project, supportDisplayName: {useAdminName, customName: "Customer Care"}})}
@@ -468,7 +473,7 @@ test.each([
     let reads = 0
     Object.assign(globalThis, {
         useCollections: async () => ({
-            questions: {findOne: async () => question, find: () => ({toArray: async () => []}), updateOne: async () => ({modifiedCount: 1}), countDocuments: async () => 0},
+            questions: {findOne: async () => question, find: () => ({toArray: async () => []}), updateOne: async () => ({matchedCount: 1, modifiedCount: 1}), countDocuments: async () => 0},
             sessions: {findOne: async () => ({...session, visitorEmail: ++reads > 1 && changedRecipient ? "other@example.test" : question.visitorEmail, adminReplyEmailPendingAt: now}), updateOne: async () => ({matchedCount: 1})},
             messages: {find: () => ({sort: () => ({limit: () => ({toArray: async () => [{role: "agent", author: {via: "admin"}, content: "Answered.", createdAt: now}]})})})},
             projects: {findOne: async () => project}
@@ -939,7 +944,7 @@ describe("user-specific questions", () => {
         const faqs: any[] = []
         Object.assign(globalThis, {
             useCollections: async () => ({
-                questions: {findOne: async () => question, find: () => ({toArray: async () => []}), updateOne: async () => ({modifiedCount: 1}), countDocuments: async () => 0},
+                questions: {findOne: async () => question, find: () => ({toArray: async () => []}), updateOne: async () => ({matchedCount: 1, modifiedCount: 1}), countDocuments: async () => 0},
                 sessions: {findOne: async () => null, updateOne: async () => ({matchedCount: 1})},
                 messages: {findOne: async () => null, find: () => ({toArray: async () => []}), insertOne: async () => {}},
                 projects: {findOne: async () => project},
@@ -1107,7 +1112,8 @@ test("answer drafts follow a repeated question back after an intervening one", a
                     })
                 })
             },
-            questions: {find: (filter: any) => ({toArray: async () => [a, b].filter((q) => q._id !== filter._id.$ne)})}
+            questions: {find: (filter: any) => ({toArray: async () => [a, b].filter((q) => q._id !== filter._id.$ne)})},
+            sessions: {findOne: async () => null}
         })
     })
     expect(await draftAnswerFromChat(a as any, project)).toEqual({humanReplies: 2, draft: "Billing → Export\n\nPick CSV in Export"})
@@ -1144,7 +1150,8 @@ test("answer drafts cap the query before a different question takes over and kee
                     }
                 }
             },
-            questions: {find: () => ({toArray: async () => [{createdAt: takeover}]})}
+            questions: {find: () => ({toArray: async () => [{createdAt: takeover}]})},
+            sessions: {findOne: async () => null}
         })
     })
     expect(await draftAnswerFromChat(question as any, project)).toEqual({

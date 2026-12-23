@@ -383,7 +383,7 @@ export interface Question {
     /** Replies and answer emails in progress: the question can't be deleted until they finish or `until` passes (e.g. the server stopped) */
     sending?: Array<{id: string; until: Date}>
     /** The question was deleted, but its conversation is not updated yet. Only ids and dates are left (no `status`), and it is never listed or counted. */
-    deletion?: {wasOpen: boolean}
+    deletion?: {wasOpen: boolean; at: Date}
     createdAt: Date
     updatedAt: Date
 }

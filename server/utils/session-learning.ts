@@ -111,10 +111,12 @@ export async function learnFaqFromSession(project: Project, session: ChatSession
     const {messages, faqs, sessions, questions} = await useCollections()
     const [recent, lastAnswered] = await Promise.all([
         messages.find({sessionId: session._id}).sort({createdAt: -1}).limit(500).toArray(),
-        questions.findOne({sessionId: session._id, status: "answered"}, {sort: {answeredAt: -1}, projection: {answeredAt: 1}})
+        // A deleted question still counts as answered, also while its deletion is not finished
+        questions.findOne({sessionId: session._id, $or: [{status: "answered"}, {deletion: {$exists: true}, answeredAt: {$exists: true}}]}, {sort: {answeredAt: -1}, projection: {answeredAt: 1}})
     ])
-    // A deleted question still counts as answered
-    const answeredAt = [lastAnswered?.answeredAt, session.deletedAnswerAt]
+    // Read after the questions: a deletion records the answer in the session before it removes the question, so one of the two reads finds it
+    const current = await sessions.findOne({_id: session._id}, {projection: {deletedAnswerAt: 1}})
+    const answeredAt = [lastAnswered?.answeredAt, session.deletedAnswerAt, current?.deletedAnswerAt]
         .filter((at) => !!at)
         .map((at) => new Date(at!))
         .sort((a, b) => b.getTime() - a.getTime())[0]
@@ -177,8 +179,8 @@ function learnInOrder(project: Project, session: ChatSession): Promise<SessionLe
     const run = (learnings.get(session._id) ?? Promise.resolve())
         .then(async () => {
             const {sessions} = await useCollections()
-            const current = await sessions.findOne({_id: session._id}, {projection: {learnedFaqId: 1, deletedAnswerAt: 1}})
-            return learnFaqFromSession(project, {...session, learnedFaqId: current?.learnedFaqId, deletedAnswerAt: current?.deletedAnswerAt})
+            const current = await sessions.findOne({_id: session._id}, {projection: {learnedFaqId: 1}})
+            return learnFaqFromSession(project, {...session, learnedFaqId: current?.learnedFaqId})
         })
         .catch((err: any): SessionLearnResult => {
             logger.error("Session.learn", `Learning from session ${session._id} failed`, err)

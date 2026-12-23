@@ -1,5 +1,6 @@
 import {describe, expect, test} from "bun:test"
 import {chatSessionRetentionDays, closeInactiveChatSessions, purgeOldChatSessions, purgeOldQuestions} from "../server/utils/chat-retention"
+import {fakeCollection as fakeQuestions} from "./fake-collection"
 
 interface Doc {
     _id: string
@@ -8,7 +9,6 @@ interface Doc {
     createdAt?: Date
     endedAt?: Date
     endReason?: string
-    deletion?: {wasOpen: boolean}
 }
 
 /** Minimal in-memory stand-in for the MongoDB collections used by the cleanup. */
@@ -121,18 +121,18 @@ describe("inactive chat session auto-close", () => {
 
 describe("escalated question retention", () => {
     test("deletes questions older than the retention period", async () => {
-        const questions = fakeCollection([
-            {_id: "old", createdAt: daysAgo(400)},
-            {_id: "recent", createdAt: daysAgo(30)}
-        ])
+        const questions = fakeQuestions()
+        await questions.insertOne({_id: "old", createdAt: daysAgo(400)})
+        await questions.insertOne({_id: "recent", createdAt: daysAgo(30)})
         expect(await purgeOldQuestions({questions} as any, 365, now)).toBe(1)
-        expect(questions.docs.map((d) => d._id)).toEqual(["recent"])
+        expect((await questions.find({}).toArray()).map((d) => d._id)).toEqual(["recent"])
     })
 
     test("leaves a pending deletion to the job that updates its session", async () => {
-        const questions = fakeCollection([{_id: "deleting", createdAt: daysAgo(400), deletion: {wasOpen: true}}])
+        const questions = fakeQuestions()
+        await questions.insertOne({_id: "deleting", createdAt: daysAgo(400), deletion: {wasOpen: true, at: now}})
         expect(await purgeOldQuestions({questions} as any, 365, now)).toBe(0)
-        expect(questions.docs).toHaveLength(1)
+        expect(await questions.countDocuments({})).toBe(1)
     })
 
     test("keeps everything when set to 0", async () => {

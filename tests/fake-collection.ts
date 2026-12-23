@@ -27,7 +27,7 @@ function matches(doc: Doc, filter: Doc): boolean {
 /** Aggregation expression: fields, `$eq`, `$ifNull` and objects of them (missing fields are left out). */
 function evaluate(doc: Doc, expr: any): any {
     if (typeof expr === "string" && expr.startsWith("$")) return at(doc, expr.slice(1))[0]
-    if (!expr || typeof expr !== "object") return expr
+    if (!expr || typeof expr !== "object" || expr instanceof Date) return expr
     if (expr.$eq) return evaluate(doc, expr.$eq[0]) === evaluate(doc, expr.$eq[1])
     if (expr.$ifNull) return evaluate(doc, expr.$ifNull[0]) ?? evaluate(doc, expr.$ifNull[1])
     return Object.fromEntries(
@@ -98,6 +98,11 @@ export function fakeCollection() {
             const index = docs.findIndex((doc) => matches(doc, filter))
             if (index >= 0) docs.splice(index, 1)
             return {deletedCount: index >= 0 ? 1 : 0}
+        },
+        deleteMany: async (filter: Doc) => {
+            const before = docs.length
+            docs.splice(0, before, ...docs.filter((doc) => !matches(doc, filter)))
+            return {deletedCount: before - docs.length}
         }
     }
 }

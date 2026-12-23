@@ -58,7 +58,7 @@ export default defineEventHandler(async (event) => {
             .toArray(),
         questions
             .aggregate<{totals: Array<{escalated: number; answered: number}>; daily: Array<{_id: string; n: number}>}>([
-                {$match: inRange},
+                {$match: {...inRange, deletion: {$exists: false}}},
                 {
                     $facet: {
                         totals: [{$group: {_id: null, escalated: {$sum: 1}, answered: {$sum: {$cond: [{$eq: ["$status", "answered"]}, 1, 0]}}}}],

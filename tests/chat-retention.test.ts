@@ -8,6 +8,7 @@ interface Doc {
     createdAt?: Date
     endedAt?: Date
     endReason?: string
+    deletion?: {wasOpen: boolean}
 }
 
 /** Minimal in-memory stand-in for the MongoDB collections used by the cleanup. */
@@ -126,6 +127,12 @@ describe("escalated question retention", () => {
         ])
         expect(await purgeOldQuestions({questions} as any, 365, now)).toBe(1)
         expect(questions.docs.map((d) => d._id)).toEqual(["recent"])
+    })
+
+    test("leaves a pending deletion to the job that updates its session", async () => {
+        const questions = fakeCollection([{_id: "deleting", createdAt: daysAgo(400), deletion: {wasOpen: true}}])
+        expect(await purgeOldQuestions({questions} as any, 365, now)).toBe(0)
+        expect(questions.docs).toHaveLength(1)
     })
 
     test("keeps everything when set to 0", async () => {

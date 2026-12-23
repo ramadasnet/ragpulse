@@ -238,6 +238,8 @@ export interface ChatSession {
     learnedFaqId?: string
     /** When the latest answered question that was deleted since had been answered: earlier replies are not learned again */
     deletedAnswerAt?: Date
+    /** Escalated questions deleted from this conversation, with when each was asked: replies written for them are not attributed to the other questions */
+    deletedQuestions?: Array<{id: string; at: Date[]}>
     /** Set when a human replied to an escalated question from the admin panel: the assistant stays silent until no question is open */
     humanHandledAt?: Date
     humanHandledBy?: {userId?: string; name: string; via?: "admin" | "mcp"}
@@ -378,6 +380,10 @@ export interface Question {
     classifyingAt?: Date
     /** When the visitor escalated the same question again (deduplicated into this one), so answer drafts attribute later replies to it */
     repeatedAt?: Date[]
+    /** Replies and answer emails in progress: the question can't be deleted until they finish or `until` passes (e.g. the server stopped) */
+    sending?: Array<{id: string; until: Date}>
+    /** The question was deleted, but its conversation is not updated yet. Only ids and dates are left (no `status`), and it is never listed or counted. */
+    deletion?: {wasOpen: boolean}
     createdAt: Date
     updatedAt: Date
 }

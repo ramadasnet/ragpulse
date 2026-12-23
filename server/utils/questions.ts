@@ -343,12 +343,30 @@ async function sendAnswerEmail(
 }
 
 /**
- * Answers an open question: stores the answer, posts it into the chat session as an `agent` message
- * (unless the answer is already in chat, `postToChat` is false, or the conversation ended), adds the Q&A to the
- * project's FAQ (default unless the question is user specific, one entry per question, reusing the one learned from its finished conversation) and emails the visitor when they are not in the chat:
- * right away, or after the `answerEmailDelayMinutes` setting unless they open the chat meanwhile.
+ * How long a reply or an answer email keeps its question from being deleted unless renewed. Longer than any of its steps
+ * (the longest waits for the classification and translates the FAQ entry), and the most a crashed one can delay a deletion.
  */
-export async function replyToQuestion(params: {
+const SENDING_MS = 180_000
+
+const newSending = () => ({id: crypto.randomUUID() as string, until: new Date(Date.now() + SENDING_MS)})
+
+/** Renews the hold on a question right before a side effect. False when the question was deleted (or no longer matches `filter`): nothing may be sent for it anymore. */
+async function keepSending(questionId: string, sendingId: string, filter: Pick<Partial<Question>, "status"> = {}): Promise<boolean> {
+    const {questions} = await useCollections()
+    return (await questions.updateOne({...filter, _id: questionId, "sending.id": sendingId}, {$set: {"sending.$.until": newSending().until}})).matchedCount > 0
+}
+
+/** Lets the question be deleted again. Never throws: a hold that could not be removed expires. */
+async function stopSending(questionId: string, sendingId: string): Promise<void> {
+    try {
+        const {questions} = await useCollections()
+        await questions.updateOne({_id: questionId}, {$pull: {sending: {id: sendingId}}})
+    } catch (err) {
+        logger.warn("Questions.sending", `Could not release question ${questionId}, it can be deleted in ${SENDING_MS / 1000} s`, err)
+    }
+}
+
+interface ReplyParams {
     questionId: string
     answer: string
     author: ReplyAuthor
@@ -358,14 +376,40 @@ export async function replyToQuestion(params: {
     answerFromChat?: boolean
     /** Rejects replying when the question is no longer open (prevents duplicate answers from automated agents) */
     onlyOpen?: boolean
-}): Promise<{question: Question; message?: ChatMessage; alreadyInChat: boolean; faq?: Faq; email: AnswerEmailStatus}> {
+}
+
+interface ReplyResult {
+    question: Question
+    message?: ChatMessage
+    alreadyInChat: boolean
+    faq?: Faq
+    email: AnswerEmailStatus
+}
+
+/**
+ * Answers an open question: stores the answer, posts it into the chat session as an `agent` message
+ * (unless the answer is already in chat, `postToChat` is false, or the conversation ended), adds the Q&A to the
+ * project's FAQ (default unless the question is user specific, one entry per question, reusing the one learned from its finished conversation) and emails the visitor when they are not in the chat:
+ * right away, or after the `answerEmailDelayMinutes` setting unless they open the chat meanwhile.
+ * The question can't be deleted while this runs.
+ */
+export async function replyToQuestion(params: ReplyParams): Promise<ReplyResult> {
+    const sending = newSending()
+    try {
+        return await sendReply(params, sending)
+    } finally {
+        await stopSending(params.questionId, sending.id)
+    }
+}
+
+async function sendReply(params: ReplyParams, sending: {id: string; until: Date}): Promise<ReplyResult> {
     const {questions, sessions, messages, projects, faqs} = await useCollections()
     const answer = params.answer.trim()
     if (!answer) throw createError({statusCode: 400, statusMessage: "Answer cannot be empty"})
 
     // Taken before the read: a classification finishing in between has then either been read or is still awaited below
     const pendingClassification = pendingClassifications.get(params.questionId)
-    const question = await questions.findOne({_id: params.questionId})
+    const question = await questions.findOne({_id: params.questionId, deletion: {$exists: false}})
     if (!question) throw createError({statusCode: 404, statusMessage: "Question not found"})
     if (question.status === "dismissed") throw createError({statusCode: 409, statusMessage: "Question was dismissed"})
     if (params.onlyOpen && question.status !== "open") {
@@ -380,8 +424,10 @@ export async function replyToQuestion(params: {
     const update: Partial<Question> = {status: "answered", answer, answeredBy: params.author, answeredAt: now, updatedAt: now}
     // Claim the open->answered transition atomically so concurrent replies never double-decrement `unansweredCount`.
     // The answer is stored with the claim, so a question is never left "answered" without its answer.
-    const claimed = question.status === "open" ? (await questions.updateOne({_id: question._id, status: "open"}, {$set: update})).modifiedCount > 0 : false
+    const claimed = question.status === "open" ? (await questions.updateOne({_id: question._id, status: "open"}, {$set: update, $push: {sending}})).modifiedCount > 0 : false
     if (params.onlyOpen && !claimed) throw createError({statusCode: 409, statusMessage: "Question was already answered or dismissed"})
+    // Without the claim this is a follow-up to an answered question: one deleted, dismissed or reopened since it was read gets no reply
+    if (!claimed && !(await questions.updateOne({_id: question._id, status: "answered"}, {$push: {sending}})).modifiedCount) throw createError({statusCode: 409, statusMessage: "Question was changed or deleted meanwhile, reload it and try again"})
 
     const session = await sessions.findOne({_id: question.sessionId}, {projection: {tokenHash: 1, visitorEmail: 1, learnedFaqId: 1, endedAt: 1, endReason: 1, lastMessageAt: 1, finishedAt: 1, visitorLanguage: 1, adminLanguage: 1}})
     let ended = !!session && (await sessionEnded(session))
@@ -392,8 +438,14 @@ export async function replyToQuestion(params: {
     // (commitSessionMessage already undid a chat message whose commit failed)
     const rollbackClaim = async () => {
         if (!claimed) return
-        await questions.updateOne({_id: question._id, status: "answered", answeredAt: now}, {$set: {status: "open", updatedAt: new Date()}, $unset: {answer: "", answeredBy: "", answeredAt: ""}})
-        if (counted) await sessions.updateOne({_id: question.sessionId}, {$inc: {unansweredCount: 1}})
+        const reopened = (await questions.updateOne({_id: question._id, status: "answered", answeredAt: now}, {$set: {status: "open", updatedAt: new Date()}, $unset: {answer: "", answeredBy: "", answeredAt: ""}})).modifiedCount > 0
+        if (reopened) {
+            if (counted) await sessions.updateOne({_id: question.sessionId}, {$inc: {unansweredCount: 1}})
+            return
+        }
+        // Dismissed or deleted meanwhile, which saw an answered question: it is no longer open, and only this reply knows it was
+        await countAnswer()
+        await releaseHumanHandling(question.sessionId)
     }
     // No `> 0` guard: the counter can be briefly 0 while a concurrent createQuestion has inserted the question but not incremented yet
     const countAnswer = async () => {
@@ -439,6 +491,8 @@ export async function replyToQuestion(params: {
 
     const $unset: Record<string, ""> = {visitorEmailDueAt: ""}
     let email: AnswerEmailStatus = "none"
+    // Only when a step outlasted the hold: the rest of the reply is dropped
+    let deleted = false
     const chatRepliesCovered = params.notifyVisitor !== false && params.answerFromChat && question.visitorEmail && (await answerCoveredByAdminReplies(question).catch(() => false))
     if (params.notifyVisitor !== false && question.visitorEmail && !chatRepliesCovered) {
         const delayMinutes = ended ? 0 : (await getAppSettings()).answerEmailDelayMinutes
@@ -450,6 +504,8 @@ export async function replyToQuestion(params: {
             update.visitorEmailDueAt = new Date(now.getTime() + delayMinutes * 60_000)
             delete $unset.visitorEmailDueAt
             email = "scheduled"
+        } else if (!(await keepSending(question._id, sending.id))) {
+            deleted = true
         } else if (await sendAnswerEmail({...question, answer, answeredBy: params.author}, project, ended ? session : presence, !message && !!session?.finishedAt)) {
             update.visitorNotifiedAt = now
             email = "sent"
@@ -465,7 +521,7 @@ export async function replyToQuestion(params: {
     const addToFaq = params.addToFaq ?? !question.userSpecific
     // When sanitizing removes everything the answer was only personal data, so no FAQ entry is created
     const cleanedAnswer = addToFaq && !question.faqId ? cleanFaqText(answer, question, project.supportEmail, 8000) : ""
-    if (cleanedAnswer) {
+    if (cleanedAnswer && !deleted) {
         try {
             // The conversation was finished after the question was asked: its learned FAQ already covers it, so it becomes this question's entry
             const learned = session?.learnedFaqId ? await faqs.findOne({_id: session.learnedFaqId, projectId: project._id}) : null
@@ -479,7 +535,9 @@ export async function replyToQuestion(params: {
                 return (translated && cleanFaqText(translated, question, project.supportEmail, limit)) || text
             }
             const [faqQuestion, faqAnswer] = await Promise.all([translateFaqText(cleanedQuestion, 1000), translateFaqText(cleanedAnswer, 8000)])
-            if (reusable) {
+            if (!(await keepSending(question._id, sending.id))) {
+                deleted = true
+            } else if (reusable) {
                 faq = {...reusable, question: faqQuestion, answer: faqAnswer, updatedAt: now}
                 await faqs.updateOne({_id: reusable._id}, {$set: {answer: faqAnswer, updatedAt: now, ...(faqQuestion !== reusable.question ? {question: faqQuestion} : {})}})
                 await sessions.updateOne({_id: question.sessionId}, {$unset: {learnedFaqId: ""}})
@@ -487,8 +545,10 @@ export async function replyToQuestion(params: {
                 faq = {_id: newId(), projectId: project._id, question: faqQuestion, answer: faqAnswer, sessionId: question.sessionId, createdAt: now, updatedAt: now}
                 await faqs.insertOne(faq)
             }
-            update.faqId = faq._id
-            await indexFaq(faq).catch((err) => logger.error("Questions.reply", `FAQ indexing failed for ${faq!._id}`, err))
+            if (faq) {
+                update.faqId = faq._id
+                await indexFaq(faq).catch((err) => logger.error("Questions.reply", `FAQ indexing failed for ${faq!._id}`, err))
+            }
         } catch (err) {
             // The answer is already posted: a failed FAQ write must not fail the request, or a retry would post it again
             logger.error("Questions.reply", `FAQ entry for question ${question._id} failed`, err)
@@ -500,6 +560,7 @@ export async function replyToQuestion(params: {
     // Conditional so a concurrent dismiss or reopen is never overwritten
     await questions.updateOne({_id: question._id, status: "answered"}, Object.keys($unset).length ? {$set: update, $unset} : {$set: update})
     if (claimed) await releaseHumanHandling(question.sessionId)
+    if (deleted) throw createError({statusCode: 409, statusMessage: "Question was deleted while it was being answered"})
     logger.info("Questions.reply", `Question ${question._id}`, `Project ${project._id}`, `By ${params.author.name} (${params.author.via})`, `Email: ${email}${faq ? `, FAQ ${faq._id}` : ""}`)
 
     const {visitorEmailDueAt, ...rest} = question
@@ -508,30 +569,32 @@ export async function replyToQuestion(params: {
 
 /**
  * Sends the scheduled answer emails that are due, unless the visitor opened the chat after the answer was set.
- * Each question is claimed atomically so concurrent runs never email twice.
+ * Each question is claimed atomically so concurrent runs never email twice, and can't be deleted until its email is sent or skipped.
  */
 export async function sendDueAnswerEmails(limit = 50): Promise<{sent: number; skipped: number; failed: number}> {
-    const {questions, sessions, projects} = await useCollections()
+    const {questions} = await useCollections()
     const result = {sent: 0, skipped: 0, failed: 0}
     for (let i = 0; i < limit; i++) {
-        const question = await questions.findOneAndUpdate({visitorEmailDueAt: {$lte: new Date()}}, {$unset: {visitorEmailDueAt: ""}}, {returnDocument: "before"})
+        const sending = newSending()
+        const question = await questions.findOneAndUpdate({visitorEmailDueAt: {$lte: new Date()}}, {$unset: {visitorEmailDueAt: ""}, $push: {sending}}, {returnDocument: "before"})
         if (!question) break
-        const [session, project] = await Promise.all([sessions.findOne({_id: question.sessionId}, {projection: {tokenHash: 1, visitorEmail: 1, visitorSeenAt: 1, finishedAt: 1}}), projects.findOne({_id: question.projectId})])
-        const seen = session?.visitorSeenAt && question.answeredAt && new Date(session.visitorSeenAt) >= new Date(question.answeredAt)
-        if (seen || !project || question.status !== "answered") {
-            result.skipped++
-            continue
-        }
-        if (await sendAnswerEmail(question, project, session, !!session?.finishedAt)) {
-            await questions.updateOne({_id: question._id}, {$set: {visitorNotifiedAt: new Date()}})
-            result.sent++
-        } else {
-            // Restore the due marker so the next run retries instead of dropping the email for good
-            await questions.updateOne({_id: question._id}, {$set: {visitorEmailDueAt: question.visitorEmailDueAt}})
-            result.failed++
-        }
+        result[await sendDueAnswerEmail(question, sending.id).finally(() => stopSending(question._id, sending.id))]++
     }
     return result
+}
+
+/** Emails the answer of a question claimed by `sendDueAnswerEmails`. */
+async function sendDueAnswerEmail(question: Question, sendingId: string): Promise<"sent" | "skipped" | "failed"> {
+    const {questions, sessions, projects} = await useCollections()
+    const [session, project] = await Promise.all([sessions.findOne({_id: question.sessionId}, {projection: {tokenHash: 1, visitorEmail: 1, visitorSeenAt: 1, finishedAt: 1}}), projects.findOne({_id: question.projectId})])
+    const seen = session?.visitorSeenAt && question.answeredAt && new Date(session.visitorSeenAt) >= new Date(question.answeredAt)
+    if (seen || !project || question.status !== "answered") return "skipped"
+    // Last check before sending: dismissed or (when the reads above outlasted the hold) deleted since it was claimed
+    if (!(await keepSending(question._id, sendingId, {status: "answered"}))) return "skipped"
+    const sent = await sendAnswerEmail(question, project, session, !!session?.finishedAt)
+    // When it failed the due marker is restored, so the next run retries instead of dropping the email for good
+    await questions.updateOne({_id: question._id, "sending.id": sendingId}, {$set: sent ? {visitorNotifiedAt: new Date()} : {visitorEmailDueAt: question.visitorEmailDueAt}})
+    return sent ? "sent" : "failed"
 }
 
 /** Sends one batch per offline conversation, retaining the queue across restarts and cooldowns. */
@@ -598,7 +661,7 @@ export async function dismissQuestion(questionId: string, actor: string): Promis
     // Transition atomically from whatever the status is now, so a concurrent answer or reopen is never mishandled
     const before = await questions.findOneAndUpdate({_id: questionId, status: {$in: ["open", "answered"]}}, {$set: update}, {returnDocument: "before"})
     if (!before) {
-        const existing = await questions.findOne({_id: questionId})
+        const existing = await questions.findOne({_id: questionId, deletion: {$exists: false}})
         if (!existing) throw createError({statusCode: 404, statusMessage: "Question not found"})
         return existing
     }
@@ -611,7 +674,7 @@ export async function dismissQuestion(questionId: string, actor: string): Promis
 /** Re-opens a dismissed question. */
 export async function reopenQuestion(questionId: string, actor: string): Promise<Question> {
     const {questions, sessions} = await useCollections()
-    const question = await questions.findOne({_id: questionId})
+    const question = await questions.findOne({_id: questionId, deletion: {$exists: false}})
     if (!question) throw createError({statusCode: 404, statusMessage: "Question not found"})
     if (question.status !== "dismissed") return question
     const update = {status: "open" as const, updatedAt: new Date()}
@@ -626,20 +689,71 @@ export async function reopenQuestion(questionId: string, actor: string): Promise
 /**
  * Deletes a question for good, with its pending answer email. The conversation, its messages and any FAQ entry created from the answer are kept.
  * Only an open question gives the chat back to the assistant: removing a resolved one never ends a takeover.
+ * Refused while a reply or answer email for it is in progress. When updating the conversation fails, deleting again (or the scheduler) finishes it.
  */
 export async function deleteQuestion(questionId: string, actor: string): Promise<void> {
+    const {questions} = await useCollections()
+    // Removes everything the visitor or the team wrote at once, and the status, so nothing else can change, answer or email the question.
+    // A deletion that is being retried keeps whether the question was open.
+    const question = await questions.findOneAndUpdate(
+        {_id: questionId, sending: {$not: {$elemMatch: {until: {$gt: new Date()}}}}},
+        [
+            {
+                $replaceWith: {
+                    _id: "$_id",
+                    projectId: "$projectId",
+                    sessionId: "$sessionId",
+                    createdAt: "$createdAt",
+                    repeatedAt: "$repeatedAt",
+                    answeredAt: "$answeredAt",
+                    deletion: {$ifNull: ["$deletion", {wasOpen: {$eq: ["$status", "open"]}}]}
+                }
+            }
+        ],
+        {returnDocument: "after"}
+    )
+    if (!question) {
+        if (!(await questions.countDocuments({_id: questionId}, {limit: 1}))) throw createError({statusCode: 404, statusMessage: "Question not found"})
+        throw createError({statusCode: 409, statusMessage: "An answer to this question is being sent right now. Try deleting it again in a moment."})
+    }
+    await finishDeletion(question)
+    logger.info("Questions.delete", `Question ${questionId}`, `Was ${question.deletion?.wasOpen ? "open" : "resolved"}`, `Project ${question.projectId}`, `By ${actor}`)
+}
+
+/** Updates the conversation of a deleted question, then removes what is left of the question. Can be repeated after any failure. */
+async function finishDeletion(question: Question): Promise<void> {
     const {questions, sessions} = await useCollections()
-    const question = await questions.findOneAndDelete({_id: questionId})
-    if (!question) throw createError({statusCode: 404, statusMessage: "Question not found"})
-    if (question.status === "open") {
-        await sessions.updateOne({_id: question.sessionId}, {$inc: {unansweredCount: -1}})
-        await releaseHumanHandling(question.sessionId)
+    const wasOpen = !!question.deletion?.wasOpen
+    // A single write that also records the question, so repeating it never counts the question twice
+    await sessions.updateOne(
+        {_id: question.sessionId, "deletedQuestions.id": {$ne: question._id}},
+        {
+            $push: {deletedQuestions: {id: question._id, at: [question.createdAt, ...(question.repeatedAt ?? [])]}},
+            ...(wasOpen ? {$inc: {unansweredCount: -1}} : {}),
+            // Finishing the conversation later must not learn this answer again as a second FAQ entry
+            ...(question.answeredAt ? {$max: {deletedAnswerAt: question.answeredAt}} : {})
+        }
+    )
+    if (wasOpen) await releaseHumanHandling(question.sessionId)
+    await questions.deleteOne({_id: question._id})
+}
+
+/** Scheduler job: finishes the deletions whose conversation could not be updated. Returns how many it finished. */
+export async function finishPendingDeletions(limit = 50): Promise<number> {
+    const {questions} = await useCollections()
+    let finished = 0
+    for (const question of await questions
+        .find({deletion: {$exists: true}})
+        .limit(limit)
+        .toArray()) {
+        try {
+            await finishDeletion(question)
+            finished++
+        } catch (err) {
+            logger.error("Questions.delete", `Could not finish deleting question ${question._id}`, err)
+        }
     }
-    if (question.answeredAt) {
-        // Finishing the conversation later must not learn this answer again as a second FAQ entry
-        await sessions.updateOne({_id: question.sessionId}, {$max: {deletedAnswerAt: question.answeredAt}})
-    }
-    logger.info("Questions.delete", `Question ${questionId}`, `Was ${question.status}`, `Project ${question.projectId}`, `By ${actor}`)
+    return finished
 }
 
 const questionExtractPrompt = (language?: string) => `You write the escalation question shown in the support team's inbox for a chat between a visitor and an AI assistant.
@@ -789,15 +903,15 @@ Rules:
 
 /** The time window of a question's escalation, and which of its messages belong to it (a newer escalation takes them over). */
 async function escalationWindow(question: Question) {
-    const {messages, questions} = await useCollections()
+    const {messages, questions, sessions} = await useCollections()
     const asked = question.messageId ? await messages.findOne({_id: question.messageId}, {projection: {createdAt: 1}}) : null
     const since = new Date(asked?.createdAt ?? question.createdAt)
     // Agent replies target the question escalated last before them: a newer question takes over, and a repeat of this one
-    // (deduplicated into it) takes the replies back
+    // (deduplicated into it) takes the replies back. Deleted questions still count, as recorded in the session.
     const others = await questions.find({sessionId: question.sessionId, _id: {$ne: question._id}, $or: [{createdAt: {$gt: since}}, {repeatedAt: {$gt: since}}]}, {projection: {createdAt: 1, repeatedAt: 1}}).toArray()
-    const marks = [...(question.repeatedAt ?? []).map((at) => ({at: new Date(at).getTime(), own: true})), ...others.flatMap((q) => [q.createdAt, ...(q.repeatedAt ?? [])].map((at) => ({at: new Date(at).getTime(), own: false})))]
-        .filter((m) => m.at > since.getTime())
-        .sort((a, b) => a.at - b.at)
+    const session = await sessions.findOne({_id: question.sessionId}, {projection: {deletedQuestions: 1}})
+    const otherTimes = [...others.flatMap((q) => [q.createdAt, ...(q.repeatedAt ?? [])]), ...(session?.deletedQuestions ?? []).flatMap((q) => q.at)]
+    const marks = [...(question.repeatedAt ?? []).map((at) => ({at: new Date(at).getTime(), own: true})), ...otherTimes.map((at) => ({at: new Date(at).getTime(), own: false}))].filter((m) => m.at > since.getTime()).sort((a, b) => a.at - b.at)
     const ownsAt = (time: Date) => {
         let own = true
         for (const mark of marks) {

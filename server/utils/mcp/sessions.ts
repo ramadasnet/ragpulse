@@ -129,7 +129,13 @@ export function registerMcpSessionTools(server: McpServer, ctx: McpContext) {
                 const session = await sessionFor(ctx, session_id, "sessions:read")
                 await sessionEnded(session)
                 const {messages, questions} = await useCollections()
-                const [recent, related] = await Promise.all([messages.find({sessionId: session._id}).sort({createdAt: -1}).limit(message_limit).toArray(), questions.find({sessionId: session._id}).sort({createdAt: 1}).toArray()])
+                const [recent, related] = await Promise.all([
+                    messages.find({sessionId: session._id}).sort({createdAt: -1}).limit(message_limit).toArray(),
+                    questions
+                        .find({sessionId: session._id, deletion: {$exists: false}})
+                        .sort({createdAt: 1})
+                        .toArray()
+                ])
                 const items = recent.reverse().map((m) => mcpMessageView(m))
                 const truncated = session.messageCount > items.length
                 const view = mcpSessionView(session)

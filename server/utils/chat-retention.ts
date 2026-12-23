@@ -55,7 +55,8 @@ export async function purgeOldQuestions(c: Pick<Collections, "questions" | "sess
     if (!(retentionDays > 0)) return 0
     const cutoff = new Date(now.getTime() - retentionDays * DAY_MS)
     const open = await c.questions.find({createdAt: {$lt: cutoff}, status: "open"}, {projection: {sessionId: 1}}).toArray()
-    const result = await c.questions.deleteMany({createdAt: {$lt: cutoff}})
+    // Questions whose deletion is still pending are left to the job that finishes it, which updates their session
+    const result = await c.questions.deleteMany({createdAt: {$lt: cutoff}, deletion: {$exists: false}})
     const removed = new Map<string, number>()
     for (const q of open) removed.set(q.sessionId, (removed.get(q.sessionId) ?? 0) + 1)
     for (const [sessionId, count] of removed) {

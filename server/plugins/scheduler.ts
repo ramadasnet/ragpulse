@@ -2,6 +2,7 @@
 // Re-embeds stored chunks after an embedding model change.
 // Also closes chat sessions without messages for the configured number of days, deletes chat sessions older than the configured retention period, old escalated questions, old sync history and old AI usage records,
 // sends the delayed answer emails of visitors who did not see the answer in the chat,
+// finishes question deletions whose conversation could not be updated,
 // and posts the "answer comes by email" notice into escalated chats nobody took over in time.
 // MongoDB locks make sure only one instance runs each job at a time.
 import logger from "../utils/logger"
@@ -140,6 +141,17 @@ export default defineNitroPlugin((nitroApp) => {
         }
     }
 
+    /** Repeating a deletion is harmless, so this needs no lock. */
+    async function finishDeletions() {
+        if (closed) return
+        try {
+            const finished = await finishPendingDeletions()
+            if (finished) logger.info("Scheduler.deletions", `Finished ${finished} question deletion(s)`)
+        } catch (err: any) {
+            logger.error("Scheduler.deletions", "Finishing question deletions failed", err)
+        }
+    }
+
     async function runRetention() {
         await closeInactiveSessions()
         await purgeChatSessions()
@@ -211,6 +223,7 @@ export default defineNitroPlugin((nitroApp) => {
     const emailInterval = setInterval(() => {
         sendAnswerEmails()
         postEmailFallbacks()
+        finishDeletions()
     }, EMAIL_INTERVAL_MS)
     syncEvents.on("kick", kick)
 

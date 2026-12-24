@@ -168,8 +168,8 @@ export function registerMcpProjectTools(server: McpServer, ctx: McpContext) {
                             }
                         ])
                         .toArray(),
-                    questions.countDocuments(inRange),
-                    questions.countDocuments({projectId: pid, answeredAt: {$gte: from}}),
+                    questions.countDocuments({...inRange, deletion: {$exists: false}}),
+                    questions.countDocuments({projectId: pid, answeredAt: {$gte: from}, deletion: {$exists: false}}),
                     questions.countDocuments({projectId: pid, status: "open"})
                 ])
                 const mt = msgFacet[0]?.totals[0]

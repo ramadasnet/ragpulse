@@ -21,37 +21,37 @@
         "postinstall": "nuxt prepare"
     },
     "dependencies": {
-        "@lucide/vue": "^1.93.0",
-        "@modelcontextprotocol/sdk": "^1.32.2",
+        "@lucide/vue": "^1.96.0",
+        "@modelcontextprotocol/sdk": "^1.32.3",
         "@mozilla/readability": "^0.6.0",
-        "anyhow": "^4.0.0",
+        "anyhow": "^4.0.2",
         "countries-list": "^3.4.1",
-        "dompurify": "^3.5.1",
+        "dompurify": "^3.5.2",
         "fflate": "^0.8.4",
-        "geoip-country": "^5.0.202612161017",
+        "geoip-country": "^5.0.202612190236",
         "ipaddr.js": "^2.5.0",
         "linkedom": "^0.18.15",
-        "marked": "^18.4.2",
+        "marked": "^18.4.4",
         "mongodb": "^7.10.1",
-        "nodemailer": "^10.6.7",
+        "nodemailer": "^10.6.11",
         "nuxt": "^4.7.1",
         "nuxt-auth-utils": "^0.6.5",
         "setmeup": "2.1.1",
         "turndown": "^7.2.5",
         "unpdf": "^2.2.3",
-        "vue": "^3.5.47",
-        "vue-router": "^5.7.2",
+        "vue": "^3.5.48",
+        "vue-router": "^5.7.6",
         "zod": "^4.6.7"
     },
     "devDependencies": {
         "@nuxt/kit": "^4.7.1",
-        "@types/bun": "^1.4.5",
+        "@types/bun": "^1.5.0",
         "@types/geoip-country": "^5.0.0",
         "@types/nodemailer": "^8.0.2",
         "@types/turndown": "^5.0.6",
         "prettier": "^3.10.3",
-        "typescript": "npm:typescript-native-bridge@6.0.3-bridge.23.tsgo.7.0.2",
-        "vue-tsc": "^3.4.2"
+        "typescript": "npm:typescript-native-bridge@6.0.3-tsgo.7.1.2.bridge.2",
+        "vue-tsc": "^3.4.4"
     },
     "overrides": {
         "readdir-glob": "^4.0.0"
@@ -65,5 +65,5 @@
         "bracketSpacing": false,
         "printWidth": 250
     },
-    "version": "26.514.203"
+    "version": "26.524.201"
 }

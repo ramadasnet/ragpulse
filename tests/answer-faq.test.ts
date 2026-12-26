@@ -1,11 +1,11 @@
-import {afterAll, beforeEach, describe, expect, test} from "bun:test"
-import type {Project, Question, User} from "../shared/types"
+import {afterAll, beforeEach, describe, expect, setSystemTime, test} from "bun:test"
+import type {ChatSession, Project, Question, User} from "../shared/types"
 import {canAccessProject, hasProjectPermission, requireProjectAccess} from "../server/utils/auth"
 import {assertSessionNotEnded, commitSessionMessage, publicChatMessage} from "../server/utils/chat-public"
 import {registerMcpQuestionTools} from "../server/utils/mcp/questions"
 import {registerMcpSessionTools} from "../server/utils/mcp/sessions"
 import {addAnswerToFaq, claimHumanHandling, deleteQuestion, dismissQuestion, replyToQuestion, visitorInChat} from "../server/utils/questions"
-import {cleanFaqText} from "../server/utils/session-learning"
+import {cleanFaqText, learnFaqFromSession} from "../server/utils/session-learning"
 import {translateReplyInBackground} from "../server/utils/translation"
 import {fakeCollection} from "./fake-collection"
 
@@ -32,6 +32,7 @@ const names = [
     "getAppSettings",
     "sessionEnded",
     "hasAiProvider",
+    "projectModel",
     "chatCompletion",
     "cleanFaqText",
     "indexFaq",
@@ -48,6 +49,8 @@ const ITALIAN = "Usa la pagina di esportazione."
 
 let db: Record<"projects" | "questions" | "sessions" | "messages" | "faqs", any>
 let indexed: string[]
+/** Answers in the vector index, by FAQ entry */
+let index: Map<string, string>
 let onIndex: (() => Promise<unknown>) | undefined
 const get = (id: string) => db.questions.findOne({_id: id})
 const event = (params: Record<string, string>, user: Partial<User>, extra: object = {}) => ({params: {id: "p1", ...params}, context: {user}, ...extra}) as any
@@ -56,6 +59,8 @@ const settle = () => Bun.sleep(10)
 
 beforeEach(async () => {
     indexed = []
+    index = new Map()
+    const locks = new Map<string, string>()
     onIndex = undefined
     db = {projects: fakeCollection(), questions: fakeCollection(), sessions: fakeCollection(), messages: fakeCollection(), faqs: fakeCollection()}
     for (const _id of ["p1", "p2"]) await db.projects.insertOne({_id, title: "Test"})
@@ -94,12 +99,17 @@ beforeEach(async () => {
         sessionEnded: async () => false,
         hasAiProvider: async () => true,
         cleanFaqText,
-        indexFaq: async (faq: {_id: string}) => {
+        indexFaq: async (faq: {_id: string; answer: string}) => {
             await onIndex?.()
             indexed.push(faq._id)
+            index.set(faq._id, faq.answer)
         },
-        acquireLock: async () => true,
-        releaseLock: async () => {}
+        acquireLock: async (name: string, owner: string) => {
+            if (locks.has(name) && locks.get(name) !== owner) return false
+            locks.set(name, owner)
+            return true
+        },
+        releaseLock: async (name: string, owner: string) => void (locks.get(name) === owner && locks.delete(name))
     })
 })
 
@@ -214,6 +224,134 @@ describe("adding an answered question to the FAQ later", () => {
     test("a question whose entry was deleted can be added again", async () => {
         await db.questions.updateOne({_id: "in-faq"}, {$unset: {faqId: ""}})
         expect((await add("in-faq")).question.faqId).toBeString()
+    })
+})
+
+describe("an entry learned from the conversation that several answers could reuse", () => {
+    const LEARNED = "Learned."
+    const reply = (questionId = "answered") => replyToQuestion({questionId, answer: "Use Export.", author, addToFaq: true, notifyVisitor: false})
+    const entry = async (qid: string) => db.faqs.findOne({_id: (await get(qid)).faqId})
+    /** Every entry is indexed with what is stored in it, and linked to one question at most. */
+    const expectConsistent = async () => {
+        const faqs = await db.faqs.find({}).toArray()
+        expect(Object.fromEntries(index)).toEqual(Object.fromEntries(faqs.map((f: {_id: string; answer: string}) => [f._id, f.answer])))
+        for (const {_id} of faqs) expect(await db.questions.countDocuments({faqId: _id})).toBeLessThanOrEqual(1)
+    }
+    /** Runs `task` right after the learned entry is read, before it is reused. */
+    const afterLearnedRead = (task: () => Promise<unknown>) => {
+        const find = db.faqs.findOne
+        db.faqs.findOne = async (filter: object) => {
+            db.faqs.findOne = find
+            const found = await find(filter)
+            await task()
+            return found
+        }
+    }
+
+    beforeEach(async () => {
+        await db.questions.insertOne({_id: "second", projectId: "p1", sessionId: "s1", question: "How do I import?", visitorName: "Jane", status: "answered", answer: "Use Import.", answeredAt: minute(5), createdAt: minute(1)})
+        await db.faqs.insertOne({_id: "learned", projectId: "p1", question: "How to export?", answer: LEARNED, createdAt: minute(4), updatedAt: minute(4)})
+        await db.sessions.updateOne({_id: "s1"}, {$set: {learnedFaqId: "learned"}})
+        index.set("learned", LEARNED)
+    })
+
+    test("a reply that got it first isn't overwritten by a slower request for the same question", async () => {
+        afterLearnedRead(reply)
+        await expect(addAnswerToFaq("answered", "admin")).rejects.toMatchObject({statusCode: 409})
+        expect(await entry("answered")).toMatchObject({_id: "learned", answer: "Use Export."})
+        expect(await db.faqs.countDocuments({})).toBe(1)
+        await expectConsistent()
+    })
+
+    test.each(["one after the other", "at the same time"])("two questions of the conversation get an entry each, added %s", async (order) => {
+        const second = () => addAnswerToFaq("second", "admin")
+        if (order === "at the same time") await Promise.all([addAnswerToFaq("answered", "admin"), second()])
+        else {
+            afterLearnedRead(second)
+            await addAnswerToFaq("answered", "admin")
+        }
+        expect((await entry("answered")).answer).toContain(ENGLISH)
+        expect((await entry("second")).answer).toBe("Use Import.")
+        expect(await db.faqs.countDocuments({})).toBe(2)
+        expect((await db.sessions.findOne({_id: "s1"})).learnedFaqId).toBeUndefined()
+        await expectConsistent()
+    })
+
+    test("learning again and a reply taking it over leave what was stored last in the index", async () => {
+        await db.messages.insertOne({_id: "m1", sessionId: "s1", role: "agent", content: "Use the menu.", createdAt: minute(8)})
+        globals.projectModel = async () => "model"
+        globals.chatCompletion = async () => ({content: `{"question": "How to export?", "answer": "Use the menu."}`})
+        let replying: Promise<unknown> | undefined
+        onIndex = async () => {
+            if (replying) return
+            replying = reply()
+            await Bun.sleep(20)
+        }
+        await learnFaqFromSession({_id: "p1"} as Project, (await db.sessions.findOne({_id: "s1"})) as ChatSession)
+        await replying
+        expect(await entry("answered")).toMatchObject({_id: "learned", answer: "Use Export."})
+        await expectConsistent()
+    })
+
+    test("a failure after it was linked gives it back, so it can be added again", async () => {
+        const update = db.faqs.updateOne
+        db.faqs.updateOne = async () => {
+            throw new Error("write failed")
+        }
+        await expect(addAnswerToFaq("answered", "admin")).rejects.toThrow("write failed")
+        expect(await get("answered")).toMatchObject({sending: []})
+        expect((await get("answered")).faqId).toBeUndefined()
+        expect((await db.sessions.findOne({_id: "s1"})).learnedFaqId).toBe("learned")
+        await expectConsistent()
+        db.faqs.updateOne = update
+        expect((await addAnswerToFaq("answered", "admin")).faq._id).toBe("learned")
+        await expectConsistent()
+    })
+
+    test("a server that stopped after linking it leaves a valid entry no other question or learning takes", async () => {
+        await db.questions.updateOne({_id: "answered"}, {$set: {faqId: "learned"}})
+        expect((await addAnswerToFaq("second", "admin")).faq._id).not.toBe("learned")
+        expect(await entry("answered")).toMatchObject({_id: "learned", answer: LEARNED})
+        await expectConsistent()
+    })
+
+    test("an answer gets its own entry while it stays busy", async () => {
+        globals.acquireLock = async () => {
+            setSystemTime(new Date(Date.now() + 11_000))
+            return false
+        }
+        try {
+            expect((await addAnswerToFaq("answered", "admin")).faq._id).not.toBe("learned")
+        } finally {
+            setSystemTime()
+        }
+        expect((await db.sessions.findOne({_id: "s1"})).learnedFaqId).toBe("learned")
+        await expectConsistent()
+    })
+})
+
+describe("the inbox list by id", () => {
+    const list = async (query: object, user = replier): Promise<Question[]> => {
+        const {default: handler} = await import("../server/api/projects/[id]/questions/index.get")
+        return handler(event({}, user, {query}))
+    }
+
+    test("returns the current state of the questions of the project, whatever their status, without deleted ones", async () => {
+        await db.questions.insertOne({_id: "deleted", projectId: "p1", sessionId: "s1", deletion: {wasOpen: false, at: minute(6)}, createdAt: minute(1)})
+        const questions = await list({status: "open", ids: "answered,dismissed,deleted,other,missing"})
+        expect(questions.map((q) => [q._id, q.status]).sort()).toEqual([
+            ["answered", "answered"],
+            ["dismissed", "dismissed"]
+        ])
+        expect(await list({ids: ""})).toEqual([])
+    })
+
+    test("is refused without the permission, for too many ids or for invalid ones", async () => {
+        const reader: Partial<User> = {role: "assistant", projects: [{projectId: "p1", permissions: ["sessions:read"]}]}
+        await expect(list({ids: "answered"}, reader)).rejects.toMatchObject({statusCode: 403})
+        await expect(list({ids: Array.from({length: 201}, (_, i) => `q${i}`).join(",")})).rejects.toMatchObject({statusCode: 400})
+        await expect(list({ids: "answered,$ne"})).rejects.toMatchObject({statusCode: 400})
+        await expect(list({ids: {$ne: ""}})).rejects.toMatchObject({statusCode: 400})
     })
 })
 

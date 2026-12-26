@@ -142,30 +142,62 @@ export async function learnFaqFromSession(project: Project, session: ChatSession
     const answer = cleanFaqText(parsed?.answer || "", session, project.supportEmail, ANSWER_MAX_CHARS)
     if (!question || !answer) return {skipped: parsed?.skip || "nothing reusable for other visitors"}
 
-    const now = new Date()
-    // Re-finishing a reopened session updates its previously learned FAQ instead of duplicating it,
-    // unless an answered question took that entry over
-    const learned = session.learnedFaqId ? await faqs.findOne({_id: session.learnedFaqId, projectId: project._id}) : null
-    const existing = learned && !(await questions.countDocuments({faqId: learned._id}, {limit: 1})) ? learned : null
-    let faq: Faq
-    if (existing) {
-        faq = {...existing, question, answer, sessionId: session._id, updatedAt: now}
-        await faqs.updateOne({_id: existing._id}, {$set: {question, answer, sessionId: session._id, updatedAt: now}})
-    } else {
-        faq = {_id: newId(), projectId: project._id, question, answer, sessionId: session._id, createdAt: now, updatedAt: now}
-        await faqs.insertOne(faq)
-    }
-    if (session.learnedFaqId !== faq._id) await sessions.updateOne({_id: session._id}, {$set: {learnedFaqId: faq._id}})
+    const save = async (reuse: boolean): Promise<SessionLearnResult> => {
+        const now = new Date()
+        // Re-finishing a reopened session updates its previously learned FAQ instead of duplicating it,
+        // unless an answered question took that entry over (read again, as the summary takes a while)
+        const learnedFaqId = reuse && (await sessions.findOne({_id: session._id}, {projection: {learnedFaqId: 1}}))?.learnedFaqId
+        const learned = learnedFaqId ? await faqs.findOne({_id: learnedFaqId, projectId: project._id}) : null
+        const existing = learned && !(await questions.countDocuments({faqId: learned._id}, {limit: 1})) ? learned : null
+        let faq: Faq
+        if (existing) {
+            faq = {...existing, question, answer, sessionId: session._id, updatedAt: now}
+            await faqs.updateOne({_id: existing._id}, {$set: {question, answer, sessionId: session._id, updatedAt: now}})
+        } else {
+            faq = {_id: newId(), projectId: project._id, question, answer, sessionId: session._id, createdAt: now, updatedAt: now}
+            await faqs.insertOne(faq)
+            await sessions.updateOne({_id: session._id}, {$set: {learnedFaqId: faq._id}})
+        }
 
-    const result: SessionLearnResult = {faq}
-    try {
-        await indexFaq(faq)
-    } catch (err: any) {
-        result.indexError = String(err?.statusMessage || err?.message || err).slice(0, 300)
-        logger.error("Session.learn", `Learned FAQ indexing failed for ${faq._id}`, err)
+        const result: SessionLearnResult = {faq}
+        try {
+            await indexFaq(faq)
+        } catch (err: any) {
+            result.indexError = String(err?.statusMessage || err?.message || err).slice(0, 300)
+            logger.error("Session.learn", `Learned FAQ indexing failed for ${faq._id}`, err)
+        }
+        return result
     }
-    logger.info("Session.learn", `Learned FAQ ${faq._id} from session ${session._id} of ${project.title}`)
+    // While an answered question is taking the previous entry over, this one gets its own
+    const result = (await withLearnedFaqLock(session._id, () => save(true))) ?? (await save(false))
+    logger.info("Session.learn", `Learned FAQ ${result.faq?._id} from session ${session._id} of ${project.title}`)
     return result
+}
+
+const LEARNED_LOCK_TTL_SECONDS = 30
+const LEARNED_LOCK_WAIT_MS = 10_000
+
+/**
+ * Serializes writing and indexing the FAQ entry learned from a session (across servers): learning it again and an answered
+ * question taking it over never overwrite each other, and what was stored last is what is indexed. Undefined when it stays busy.
+ */
+export async function withLearnedFaqLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T | undefined> {
+    const name = `learned-faq:${sessionId}`
+    const owner = newId()
+    const deadline = Date.now() + LEARNED_LOCK_WAIT_MS
+    while (!(await acquireLock(name, owner, LEARNED_LOCK_TTL_SECONDS))) {
+        if (Date.now() >= deadline) return undefined
+        await new Promise((resolve) => setTimeout(resolve, 50 + Math.random() * 100))
+    }
+    // Indexing can outlast the lock when the embeddings are slow
+    const renew = setInterval(() => void acquireLock(name, owner, LEARNED_LOCK_TTL_SECONDS).catch(() => {}), (LEARNED_LOCK_TTL_SECONDS / 3) * 1000)
+    try {
+        return await fn()
+    } finally {
+        clearInterval(renew)
+        // An unreleased lock expires after its TTL
+        await releaseLock(name, owner).catch(() => {})
+    }
 }
 
 /** Learning runs per session: the next one of a session waits for it, and shutdown waits for all of them. */

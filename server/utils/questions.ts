@@ -4,6 +4,7 @@ import {languageName} from "../../shared/utils/languages"
 import {chatEmailUrl, commitSessionMessage, publicChatMessage, supportReplyName, type ReplyScope} from "./chat-public"
 import type {Collections} from "./db"
 import logger from "./logger"
+import {withLearnedFaqLock} from "./session-learning"
 import {noticeTargetLanguage, resolveAutoTranslate, sessionAdminTargetLanguage, translateMessageInBackground, translateReplyInBackground, translateText} from "./translation"
 
 export interface ReplyAuthor {
@@ -582,12 +583,13 @@ async function storeAnswerTranslation(questionId: string, answer: string, projec
 
 /**
  * Creates the FAQ entry of an answered question held by `sendingId`, without personal data and in the default language, and links it to the question.
- * An entry learned from the conversation after the question was asked (and until `learnedUntil`) already covers the answer, so it is reused.
+ * An entry learned from the conversation after the question was asked (and until `learnedUntil`) already covers the answer, so it is reused,
+ * unless another question or a later learning gets it first.
  * Undefined when nothing is left to add after removing personal data, or the question was deleted, dismissed or got its entry meanwhile.
  */
 async function createAnswerFaq(params: {question: Question; answer: string; project: Project; session: Pick<ChatSession, "learnedFaqId"> | null; sendingId: string; learnedUntil?: Date}): Promise<{faq: Faq; indexError?: string} | undefined> {
     const {question, project, session, sendingId, learnedUntil} = params
-    const {questions, sessions, faqs} = await useCollections()
+    const {questions, faqs} = await useCollections()
     const cleanedAnswer = cleanFaqText(params.answer, question, project.supportEmail, 8000)
     if (!cleanedAnswer) return undefined
     const learned = session?.learnedFaqId ? await faqs.findOne({_id: session.learnedFaqId, projectId: project._id}) : null
@@ -605,26 +607,71 @@ async function createAnswerFaq(params: {question: Question; answer: string; proj
     if (!(await keepSending(question._id, sendingId))) return undefined
 
     const now = new Date()
-    const faq: Faq = {...(reusable ?? {_id: newId(), projectId: project._id, sessionId: question.sessionId, createdAt: now}), question: faqQuestion, answer: faqAnswer, updatedAt: now}
-    const updated = reusable && (await faqs.updateOne({_id: reusable._id}, {$set: {question: faqQuestion, answer: faqAnswer, updatedAt: now}})).matchedCount > 0
-    // Also when the learned entry was deleted during the translation
-    if (!updated) await faqs.insertOne(faq)
+    if (reusable) {
+        const faq: Faq = {...reusable, question: faqQuestion, answer: faqAnswer, updatedAt: now}
+        const reused = await reuseLearnedFaq(question, reusable, faq)
+        if (reused === "refused") return undefined
+        // Taken, changed or deleted during the translation: the question gets its own entry, with its own text
+        return reused ?? createAnswerFaq({...params, session: null})
+    }
+
+    const faq: Faq = {_id: newId(), projectId: project._id, sessionId: question.sessionId, createdAt: now, question: faqQuestion, answer: faqAnswer, updatedAt: now}
+    await faqs.insertOne(faq)
     // Atomic, so replies and requests running at the same time never leave a question with two entries: the late ones take theirs back
     let linked = false
     try {
-        linked = (await questions.updateOne({_id: question._id, status: "answered", faqId: {$exists: false}}, {$set: {faqId: faq._id}})).matchedCount > 0
+        linked = await linkFaq(questions, question._id, faq._id)
     } finally {
-        if (!linked && !updated) await faqs.deleteOne({_id: faq._id})
+        if (!linked) await faqs.deleteOne({_id: faq._id})
     }
-    if (!linked) return undefined
-    if (reusable) await sessions.updateOne({_id: question.sessionId, learnedFaqId: reusable._id}, {$unset: {learnedFaqId: ""}})
+    return linked ? {faq, ...(await indexAnswerFaq(faq))} : undefined
+}
+
+/** Links a FAQ entry to an answered question that has none. False when the question changed or got an entry meanwhile. */
+async function linkFaq(questions: Collections["questions"], questionId: string, faqId: string): Promise<boolean> {
+    return (await questions.updateOne({_id: questionId, status: "answered", faqId: {$exists: false}}, {$set: {faqId}})).matchedCount > 0
+}
+
+/** Indexes the entry of an answer. A failure is returned, as the entry is already saved. */
+async function indexAnswerFaq(faq: Faq): Promise<{indexError?: string}> {
     try {
         await indexFaq(faq)
-        return {faq}
+        return {}
     } catch (err: any) {
         logger.error("Questions.faq", `FAQ indexing failed for ${faq._id}`, err)
-        return {faq, indexError: String(err?.statusMessage || err?.message || err).slice(0, 300)}
+        return {indexError: String(err?.statusMessage || err?.message || err).slice(0, 300)}
     }
+}
+
+/**
+ * Hands the entry `learned` from the conversation over to the question and stores `faq` in it. The question is linked before the entry
+ * changes, so only the one that owns it writes and indexes it, and stopping halfway leaves the question with the learned entry.
+ * "refused" when the question changed or got another entry meanwhile, undefined when the learned entry can't be reused anymore.
+ */
+async function reuseLearnedFaq(question: Question, learned: Faq, faq: Faq): Promise<{faq: Faq; indexError?: string} | "refused" | undefined> {
+    const {questions, sessions, faqs} = await useCollections()
+    return withLearnedFaqLock(question.sessionId, async () => {
+        const inSession = {_id: question.sessionId, learnedFaqId: learned._id}
+        const unchanged = {_id: learned._id, updatedAt: learned.updatedAt}
+        // Another question can own an entry that is still in the session, when the server stopped before removing it there
+        const [current, stored, owned] = await Promise.all([
+            sessions.findOne(inSession, {projection: {_id: 1}}),
+            faqs.findOne(unchanged, {projection: {_id: 1}}),
+            questions.countDocuments({sessionId: question.sessionId, faqId: learned._id}, {limit: 1})
+        ])
+        if (!current || !stored || owned) return undefined
+        if (!(await linkFaq(questions, question._id, learned._id))) return "refused"
+        let updated = false
+        try {
+            // Not when it was edited or deleted since it was read
+            updated = (await faqs.updateOne(unchanged, {$set: {question: faq.question, answer: faq.answer, updatedAt: faq.updatedAt}})).matchedCount > 0
+        } finally {
+            if (!updated) await questions.updateOne({_id: question._id, faqId: learned._id}, {$unset: {faqId: ""}})
+        }
+        if (!updated) return undefined
+        await sessions.updateOne(inSession, {$unset: {learnedFaqId: ""}}).catch((err) => logger.warn("Questions.faq", `Could not remove the learned FAQ ${learned._id} from session ${question.sessionId}`, err))
+        return {faq, ...(await indexAnswerFaq(faq))}
+    })
 }
 
 /**

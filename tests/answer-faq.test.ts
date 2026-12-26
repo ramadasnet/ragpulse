@@ -166,6 +166,24 @@ describe("adding an answered question to the FAQ later", () => {
         expect((await get("answered")).faqId).toBeUndefined()
     })
 
+    test("a fallback FAQ inserted after the learned entry is deleted is cleaned up if linking fails", async () => {
+        await db.faqs.insertOne({_id: "learned", projectId: "p1", question: "How to export?", answer: "Learned.", createdAt: minute(4), updatedAt: minute(4)})
+        await db.sessions.updateOne({_id: "s1"}, {$set: {learnedFaqId: "learned"}})
+        const update = db.faqs.updateOne
+        db.faqs.updateOne = async (filter: object, change: object) => {
+            await db.faqs.deleteOne({_id: "learned"})
+            return update(filter, change)
+        }
+        const insert = db.faqs.insertOne
+        db.faqs.insertOne = async (doc: object) => {
+            await insert(doc)
+            await dismissQuestion("answered", "admin")
+        }
+        await expect(add("answered")).rejects.toMatchObject({statusCode: 409})
+        expect(await db.faqs.countDocuments({})).toBe(0)
+        expect((await get("answered")).faqId).toBeUndefined()
+    })
+
     test.each([
         ["before the answer is reused", 4, 1],
         ["after the answer covers later replies and is kept", 6, 2]

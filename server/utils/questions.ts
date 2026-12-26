@@ -614,7 +614,7 @@ async function createAnswerFaq(params: {question: Question; answer: string; proj
     try {
         linked = (await questions.updateOne({_id: question._id, status: "answered", faqId: {$exists: false}}, {$set: {faqId: faq._id}})).matchedCount > 0
     } finally {
-        if (!linked && !reusable) await faqs.deleteOne({_id: faq._id})
+        if (!linked && !updated) await faqs.deleteOne({_id: faq._id})
     }
     if (!linked) return undefined
     if (reusable) await sessions.updateOne({_id: question.sessionId, learnedFaqId: reusable._id}, {$unset: {learnedFaqId: ""}})

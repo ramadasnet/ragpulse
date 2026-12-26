@@ -350,6 +350,9 @@ export interface ChatMessage {
     createdAt: Date
 }
 
+/** Most questions the inbox list can be asked for by id at once */
+export const MAX_QUESTION_IDS = 200
+
 export type QuestionStatus = "open" | "answered" | "dismissed"
 export type QuestionReason = "low_confidence" | "rate_limit" | "user_request" | "upload_limit"
 

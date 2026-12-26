@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import {ArrowLeft, BookOpen, BookPlus, Check, CheckCircle2, Inbox, Languages, MessageSquareReply, MessagesSquare, RotateCcw, Send, Trash2, XCircle} from "@lucide/vue"
-import type {AnswerEmailStatus, ChatMessage, Faq, Question, QuestionStatus} from "#shared/types"
+import {MAX_QUESTION_IDS, type AnswerEmailStatus, type ChatMessage, type Faq, type Question, type QuestionStatus} from "#shared/types"
 import {languageName} from "#shared/utils/languages"
 
 /** `faq` lists the questions added to the FAQ, whatever their status */
 type Tab = QuestionStatus | "faq" | "all"
 type Counts = Record<Tab, number>
-/** A question of the inbox list, flagged while its visitor has the chat open */
-type InboxQuestion = Question & {visitorInChat?: boolean}
 
 const route = useRoute()
 const router = useRouter()
@@ -47,9 +45,13 @@ const deletedIds = new Set<string>()
 
 const base = computed(() => `/api/projects/${projectId.value}/questions`)
 
+let countsRequest = 0
 async function loadCounts() {
-    counts.value = await $fetch<Counts>(`${base.value}/counts`).catch(() => counts.value)
-    if (counts.value) setOpenQuestions(projectId.value!, counts.value.open)
+    const id = ++countsRequest
+    const latest = await $fetch<Counts>(`${base.value}/counts`).catch(() => null)
+    if (!latest || id !== countsRequest) return
+    counts.value = latest
+    setOpenQuestions(projectId.value!, latest.open)
 }
 
 async function loadList({silent = false} = {}) {
@@ -72,29 +74,35 @@ async function loadList({silent = false} = {}) {
 }
 
 /**
- * Refreshes the counts, whether each listed visitor is in the chat, the user-specific tag, the FAQ link and the answer translation, and adds
- * new escalations on top. Questions that left the tab stay listed (like after a reply), so the one being read is never closed under the admin.
+ * Refreshes the counts and the listed questions, and adds new escalations on top. Questions that left the tab stay listed (like after a
+ * reply) with their current state, read by id, so the one being read is only closed when it was deleted. A failed request changes nothing.
  */
 let pollRequest = 0
 async function poll() {
     if (document.visibilityState !== "visible" || loading.value) return
     const id = requestId
     const current = ++pollRequest
-    const raw = await $fetch<InboxQuestion[]>(base.value, {query: {status: tab.value}}).catch(() => null)
+    const outdated = () => id !== requestId || current !== pollRequest
+    const load = (query: {status: Tab} | {ids: string}) =>
+        $fetch<InboxQuestion[]>(base.value, {query})
+            .then((list) => list.filter((q) => !deletedIds.has(q._id)))
+            .catch(() => null)
+    const fresh = await load({status: tab.value})
+    const inTab = new Set(fresh?.map((q) => q._id))
+    const asked = items.value
+        .map((q) => q._id)
+        .filter((qid) => !inTab.has(qid))
+        .sort((a, b) => Number(b === selectedId.value) - Number(a === selectedId.value))
+        .slice(0, MAX_QUESTION_IDS)
+    const found = fresh && asked.length && !outdated() ? await load({ids: asked.join(",")}) : null
     await loadCounts()
-    if (!raw || id !== requestId || current !== pollRequest) return
-    const fresh = raw.filter((q) => !deletedIds.has(q._id))
-    const known = new Set(items.value.map((q) => q._id))
-    const freshById = new Map(fresh.map((q) => [q._id, q]))
-    const updated = items.value.map((q) => {
-        const f = freshById.get(q._id)
-        if (!f) return q
-        // A newer answer is not shown until the list is loaded again, so its translation isn't either
-        const answerTranslation = f.answer === q.answer ? f.answerTranslation : q.answerTranslation
-        if (f.visitorInChat === q.visitorInChat && f.userSpecific === q.userSpecific && f.faqId === q.faqId && answerTranslation?.text === q.answerTranslation?.text) return q
-        return {...q, visitorInChat: f.visitorInChat, userSpecific: f.userSpecific, faqId: f.faqId, answerTranslation}
-    })
-    items.value = [...fresh.filter((q) => !known.has(q._id)), ...updated]
+    if (!fresh || outdated()) return
+    const open = selected.value
+    items.value = mergeQuestions(items.value, fresh, found && {asked, found})
+    if (open && !selected.value) {
+        select(undefined)
+        toast.info("This question was deleted")
+    }
 }
 
 const POLL_MS = 15_000
@@ -138,25 +146,27 @@ let draftRequest = 0
 
 watch(
     [() => selected.value?._id, () => selected.value?.status],
-    async () => {
-        answer.value = ""
+    async ([id], [previousId]) => {
+        // Text being written survives a status change by somebody else, like another answer
+        const written = id === previousId && answer.value.trim() !== suggestedAnswer.value
+        if (!written) answer.value = ""
         suggestedAnswer.value = ""
         chatReplies.value = 0
         const q = selected.value
-        const id = ++draftRequest
+        const request = ++draftRequest
         drafting.value = false
         if (!q || q.status !== "open") return
         drafting.value = true
         try {
             const res = await $fetch<{humanReplies: number; draft: string}>(`${base.value}/${q._id}/draft`)
-            if (id !== draftRequest || !res.humanReplies) return
+            if (request !== draftRequest || !res.humanReplies) return
             chatReplies.value = res.humanReplies
             suggestedAnswer.value = res.draft.trim()
             if (!answer.value.trim()) answer.value = res.draft
         } catch {
             // The answer can still be written by hand
         } finally {
-            if (id === draftRequest) drafting.value = false
+            if (request === draftRequest) drafting.value = false
         }
     },
     {immediate: true}
@@ -237,7 +247,7 @@ async function addToFaq() {
     }
     const res = await faqAction.run(() => $fetch<{question: Question; faq: Faq; indexError?: string}>(`${base.value}/${q._id}/faq`, {method: "POST"}))
     if (!res) {
-        // Refused when the question changed meanwhile, e.g. somebody else added it
+        // Refused when the question changed meanwhile: added by somebody else, dismissed, reopened or deleted
         await poll()
         return
     }

@@ -41,6 +41,7 @@ Self-hosted, single-tenant AI support chat: indexes docs (FAQ, git repos, web pa
 - Compose requires `RAG_mongodb_uri=…?directConnection=true` against the atlas-local container
 - Two GH workflows: `docker.yml` (check + build/push admin+chat images to ghcr, Dokploy hook) and `landing.yml` (check + build + `wrangler deploy`). Both skip pushes that only change `*.md`, `.agents/**` or `.github/**` (`paths-ignore`); use "Run workflow" (`workflow_dispatch`) to deploy after a workflow-only change
 - The Dokploy redeploy step in `docker.yml` runs only when the `DOKPLOY_URL` and `DOKPLOY_API_KEY` Actions secrets are set, and then also needs the `DOKPLOY_ADMIN_APP_ID` and `DOKPLOY_CHAT_APP_ID` Actions secrets (all four are secrets, not variables)
+- `unimport` is pinned to 7.0.3 in `overrides`: 7.2.2 silently leaves out some server auto-imports, which only fails at runtime (`x is not defined`), not in the build, typecheck or tests. Before removing the pin, open a conversation in the admin app and upload a file in the chat with a production build
 - `typescript` is an alias of `typescript-native-bridge` (TypeScript 7 checker behind the TypeScript 6 API, which `vue-tsc` needs), so it reports version 6.0.3. The exact pin is not moved by `make update`; replace it with `typescript` 7.1+ and `@vue/content-mapper` (instead of `vue-tsc`) once both are stable
 
 ## Pointers

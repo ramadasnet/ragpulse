@@ -54,7 +54,8 @@
         "vue-tsc": "^3.4.4"
     },
     "overrides": {
-        "readdir-glob": "^4.0.0"
+        "readdir-glob": "^4.0.0",
+        "unimport": "7.0.3"
     },
     "prettier": {
         "trailingComma": "none",
@@ -65,5 +66,5 @@
         "bracketSpacing": false,
         "printWidth": 250
     },
-    "version": "26.524.201"
+    "version": "26.526.2006"
 }

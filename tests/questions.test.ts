@@ -948,7 +948,7 @@ describe("user-specific questions", () => {
                 sessions: {findOne: async () => null, updateOne: async () => ({matchedCount: 1})},
                 messages: {findOne: async () => null, find: () => ({toArray: async () => []}), insertOne: async () => {}},
                 projects: {findOne: async () => project},
-                faqs: {insertOne: async (doc: any) => faqs.push(doc)}
+                faqs: {insertOne: async (doc: any) => faqs.push(doc), countDocuments: async () => faqs.length}
             }),
             newId: () => "faq",
             getAppSettings: async () => ({}),

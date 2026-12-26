@@ -30,7 +30,7 @@ export default defineEventHandler(async (event) => {
         await claimHumanHandling(session._id, author, {at: result.message.role === "agent" ? result.message.createdAt : message.createdAt})
         return result.message
     }
-    translateMessageInBackground({project, sessionId: session._id, messageId: message._id, targetLanguage: sessionVisitorTargetLanguage(session), content})
+    void translateReplyInBackground({project, session, messageId: message._id, content})
     await claimHumanHandling(session._id, author, {at: message.createdAt})
     logger.info("Sessions.message", `Session ${session._id}`, `Project ${project._id}`, `Agent message by ${user.name} (${user.email})`)
     setResponseStatus(event, 201)

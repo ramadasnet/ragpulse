@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import {ArrowLeft, BookOpen, Check, CheckCircle2, Inbox, MessageSquareReply, MessagesSquare, RotateCcw, Send, Trash2, XCircle} from "@lucide/vue"
-import type {AnswerEmailStatus, ChatMessage, Faq, Question, QuestionStatus} from "#shared/types"
+import {ArrowLeft, BookOpen, BookPlus, Check, CheckCircle2, Inbox, Languages, MessageSquareReply, MessagesSquare, RotateCcw, Send, Trash2, XCircle} from "@lucide/vue"
+import {MAX_QUESTION_IDS, type AnswerEmailStatus, type ChatMessage, type Faq, type Question, type QuestionStatus} from "#shared/types"
+import {USER_SPECIFIC_CODE} from "#shared/utils/answer-faq"
+import {languageName} from "#shared/utils/languages"
 
-type Tab = QuestionStatus | "all"
+/** `faq` lists the questions added to the FAQ, whatever their status */
+type Tab = QuestionStatus | "faq" | "all"
 type Counts = Record<Tab, number>
-/** A question of the inbox list, flagged while its visitor has the chat open */
-type InboxQuestion = Question & {visitorInChat?: boolean}
 
 const route = useRoute()
 const router = useRouter()
@@ -21,8 +22,18 @@ const tabs: Array<{id: Tab; label: string}> = [
     {id: "open", label: "Open"},
     {id: "answered", label: "Answered"},
     {id: "dismissed", label: "Dismissed"},
+    {id: "faq", label: "Added to FAQ"},
     {id: "all", label: "All"}
 ]
+/** The same tabs for the dropdown shown where they don't fit */
+const tabOptions = computed(() => tabs.map((t) => ({value: t.id, label: counts.value ? `${t.label} (${counts.value[t.id]})` : t.label})))
+const emptyText: Record<Tab, {title: string; text: string}> = {
+    open: {title: "Inbox zero", text: "No open questions. Nice work!"},
+    answered: {title: "Nothing here", text: "No questions with this status."},
+    dismissed: {title: "Nothing here", text: "No questions with this status."},
+    faq: {title: "Nothing here", text: "No questions were added to the FAQ yet."},
+    all: {title: "Nothing here", text: "No escalated questions yet."}
+}
 const tab = ref<Tab>("open")
 const items = ref<InboxQuestion[]>([])
 const counts = ref<Counts | null>(null)
@@ -35,9 +46,13 @@ const deletedIds = new Set<string>()
 
 const base = computed(() => `/api/projects/${projectId.value}/questions`)
 
+let countsRequest = 0
 async function loadCounts() {
-    counts.value = await $fetch<Counts>(`${base.value}/counts`).catch(() => counts.value)
-    if (counts.value) setOpenQuestions(projectId.value!, counts.value.open)
+    const id = ++countsRequest
+    const latest = await $fetch<Counts>(`${base.value}/counts`).catch(() => null)
+    if (!latest || id !== countsRequest) return
+    counts.value = latest
+    setOpenQuestions(projectId.value!, latest.open)
 }
 
 async function loadList({silent = false} = {}) {
@@ -60,25 +75,35 @@ async function loadList({silent = false} = {}) {
 }
 
 /**
- * Refreshes the counts, whether each listed visitor is in the chat, the user-specific tag and adds new escalations on top. Questions that left
- * the tab stay listed (like after a reply), so the one being read is never closed under the admin.
+ * Refreshes the counts and the listed questions, and adds new escalations on top. Questions that left the tab stay listed (like after a
+ * reply) with their current state, read by id, so the one being read is only closed when it was deleted. A failed request changes nothing.
  */
 let pollRequest = 0
 async function poll() {
     if (document.visibilityState !== "visible" || loading.value) return
     const id = requestId
     const current = ++pollRequest
-    const raw = await $fetch<InboxQuestion[]>(base.value, {query: {status: tab.value}}).catch(() => null)
+    const outdated = () => id !== requestId || current !== pollRequest
+    const load = (query: {status: Tab} | {ids: string}) =>
+        $fetch<InboxQuestion[]>(base.value, {query})
+            .then((list) => list.filter((q) => !deletedIds.has(q._id)))
+            .catch(() => null)
+    const fresh = await load({status: tab.value})
+    const inTab = new Set(fresh?.map((q) => q._id))
+    const asked = items.value
+        .map((q) => q._id)
+        .filter((qid) => !inTab.has(qid))
+        .sort((a, b) => Number(b === selectedId.value) - Number(a === selectedId.value))
+        .slice(0, MAX_QUESTION_IDS)
+    const found = fresh && asked.length && !outdated() ? await load({ids: asked.join(",")}) : null
     await loadCounts()
-    if (!raw || id !== requestId || current !== pollRequest) return
-    const fresh = raw.filter((q) => !deletedIds.has(q._id))
-    const known = new Set(items.value.map((q) => q._id))
-    const freshById = new Map(fresh.map((q) => [q._id, q]))
-    const updated = items.value.map((q) => {
-        const f = freshById.get(q._id)
-        return f && (f.visitorInChat !== q.visitorInChat || f.userSpecific !== q.userSpecific) ? {...q, visitorInChat: f.visitorInChat, userSpecific: f.userSpecific} : q
-    })
-    items.value = [...fresh.filter((q) => !known.has(q._id)), ...updated]
+    if (!fresh || outdated()) return
+    const open = selected.value
+    items.value = mergeQuestions(items.value, fresh, found && {asked, found})
+    if (open && !selected.value) {
+        select(undefined)
+        toast.info("This question was deleted")
+    }
 }
 
 const POLL_MS = 15_000
@@ -122,25 +147,27 @@ let draftRequest = 0
 
 watch(
     [() => selected.value?._id, () => selected.value?.status],
-    async () => {
-        answer.value = ""
+    async ([id], [previousId]) => {
+        // Text being written survives a status change by somebody else, like another answer
+        const written = id === previousId && answer.value.trim() !== suggestedAnswer.value
+        if (!written) answer.value = ""
         suggestedAnswer.value = ""
         chatReplies.value = 0
         const q = selected.value
-        const id = ++draftRequest
+        const request = ++draftRequest
         drafting.value = false
         if (!q || q.status !== "open") return
         drafting.value = true
         try {
             const res = await $fetch<{humanReplies: number; draft: string}>(`${base.value}/${q._id}/draft`)
-            if (id !== draftRequest || !res.humanReplies) return
+            if (request !== draftRequest || !res.humanReplies) return
             chatReplies.value = res.humanReplies
             suggestedAnswer.value = res.draft.trim()
             if (!answer.value.trim()) answer.value = res.draft
         } catch {
             // The answer can still be written by hand
         } finally {
-            if (id === draftRequest) drafting.value = false
+            if (request === draftRequest) drafting.value = false
         }
     },
     {immediate: true}
@@ -162,9 +189,16 @@ const composerHint = computed(() => {
 const {run, pending} = useAction()
 const statusAction = useAction()
 const deleteAction = useAction()
-const mutating = computed(() => pending.value || statusAction.pending.value || deleteAction.pending.value)
+const faqAction = useAction()
+const mutating = computed(() => pending.value || statusAction.pending.value || deleteAction.pending.value || faqAction.pending.value)
+
+/** Whether the answer is shown as it was written instead of its translation */
+const originalShown = ref(false)
+watch([() => selected.value?._id, () => selected.value?.answer], () => (originalShown.value = false))
 
 function replace(q: Question) {
+    // A poll started before the change would bring back the old values
+    pollRequest++
     items.value = items.value.map((i) => (i._id === q._id ? {...q, visitorInChat: i.visitorInChat} : i))
 }
 
@@ -201,6 +235,38 @@ async function setStatus(status: "open" | "dismissed") {
     const res = await statusAction.run(() => $fetch<Question>(`${base.value}/${q._id}`, {method: "PATCH", body: {status}}), status === "dismissed" ? "Question dismissed" : "Question reopened")
     if (!res) return
     replace(res)
+    await afterChange()
+}
+
+/** Adds the answer of an answered question to the FAQ, when replying didn't. Only the answer shown now is added, never a later one. */
+async function addToFaq() {
+    const q = selected.value
+    if (!q || mutating.value) return
+    const text = q.question.length > 200 ? `${q.question.slice(0, 200)}…` : q.question
+    const confirmUserSpecific = async () => (await confirm({title: "Add to FAQ?", message: `“${text}” is tagged as specific to this visitor. Its answer will be used to answer other visitors too.`, confirmLabel: "Add to FAQ"})) && !mutating.value
+    const add = (allowUserSpecific: boolean) =>
+        faqAction.run(() =>
+            $fetch<{question: Question; faq: Faq; indexError?: string}>(`${base.value}/${q._id}/faq`, {method: "POST", body: {answeredAt: q.answeredAt, allowUserSpecific}}).catch((err) => {
+                if (err?.data?.data?.code === USER_SPECIFIC_CODE) return "unconfirmed" as const
+                throw err
+            })
+        )
+    if (q.userSpecific && !(await confirmUserSpecific())) return
+    let res = await add(!!q.userSpecific)
+    if (res === "unconfirmed") {
+        // Tagged after the question was listed
+        await poll()
+        if (!(await confirmUserSpecific())) return
+        res = await add(true)
+    }
+    if (!res || res === "unconfirmed") {
+        // Refused when the question changed meanwhile: answered again, added by somebody else, dismissed, reopened or deleted
+        await poll()
+        return
+    }
+    replace(res.question)
+    if (res.indexError) toast.error(`Added to the FAQ, but indexing failed: ${res.indexError}`)
+    else toast.success("Added to the FAQ")
     await afterChange()
 }
 
@@ -252,11 +318,16 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
             </div>
         </header>
 
-        <div class="tabs" role="tablist" aria-label="Question status">
-            <button v-for="t in tabs" :key="t.id" type="button" role="tab" :aria-selected="tab === t.id" :class="{on: tab === t.id}" @click="tab = t.id">
-                {{ t.label }}
-                <span v-if="counts" class="tab-count" :class="{hot: t.id === 'open' && counts.open}">{{ counts[t.id] }}</span>
-            </button>
+        <div class="filter">
+            <div class="tabs" role="tablist" aria-label="Question status">
+                <button v-for="t in tabs" :key="t.id" type="button" role="tab" :aria-selected="tab === t.id" :class="{on: tab === t.id}" @click="tab = t.id">
+                    {{ t.label }}
+                    <span v-if="counts" class="tab-count" :class="{hot: t.id === 'open' && counts.open}">{{ counts[t.id] }}</span>
+                </button>
+            </div>
+            <div class="tab-select">
+                <UiSelect v-model="tab" :options="tabOptions" aria-label="Question status" />
+            </div>
         </div>
 
         <div class="inbox" :class="{'has-selection': !!selected}">
@@ -266,8 +337,8 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
                 </div>
                 <div v-else-if="!items.length" class="list-empty">
                     <Inbox :size="22" class="accent" />
-                    <p class="strong">{{ tab === "open" ? "Inbox zero" : "Nothing here" }}</p>
-                    <p class="muted small">{{ tab === "open" ? "No open questions. Nice work!" : "No questions with this status." }}</p>
+                    <p class="strong">{{ emptyText[tab].title }}</p>
+                    <p class="muted small">{{ emptyText[tab].text }}</p>
                 </div>
                 <ul v-else class="items" :class="{busy: loading}">
                     <li v-for="q in items" :key="q._id">
@@ -301,10 +372,8 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
                             <span class="tiny dim">{{ formatDate(selected.createdAt, true) }}</span>
                         </div>
                         <div class="row wrap" style="--gap: 6px">
-                            <UiButton v-if="selected.status === 'dismissed'" size="sm" variant="ghost" :loading="statusAction.pending.value" :disabled="pending || deleteAction.pending.value" @click="setStatus('open')">
-                                <RotateCcw :size="14" /> Reopen
-                            </UiButton>
-                            <UiButton size="sm" variant="ghost" :loading="deleteAction.pending.value" :disabled="pending || statusAction.pending.value" @click="remove"><Trash2 :size="14" /> Delete</UiButton>
+                            <UiButton v-if="selected.status === 'dismissed'" size="sm" variant="ghost" :loading="statusAction.pending.value" :disabled="mutating" @click="setStatus('open')"> <RotateCcw :size="14" /> Reopen </UiButton>
+                            <UiButton size="sm" variant="ghost" :loading="deleteAction.pending.value" :disabled="mutating" @click="remove"><Trash2 :size="14" /> Delete</UiButton>
                         </div>
                     </header>
 
@@ -338,12 +407,18 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
                                 <template v-if="selected.visitorNotifiedAt"> · emailed</template>
                                 <span v-else-if="selected.visitorEmailDueAt" :title="`Emailed at ${formatDate(selected.visitorEmailDueAt, true)} unless the visitor opens the chat`"> · email pending</span>
                             </p>
-                            <AdminMarkdownContent :content="selected.answer" />
+                            <AdminMarkdownContent :content="(!originalShown && selected.answerTranslation?.text) || selected.answer" />
+                            <button v-if="selected.answerTranslation" type="button" class="tr-toggle tiny dim" @click="originalShown = !originalShown">
+                                <Languages :size="11" /> {{ originalShown ? "Show translation" : `Translated to ${languageName(selected.answerTranslation.language)} · Show original` }}
+                            </button>
                             <p v-if="selected.faqId" class="tiny faq-ref row" style="--gap: 6px">
                                 <BookOpen :size="13" />
                                 <NuxtLink v-if="can(projectId, 'sources:manage')" :to="`/admin/projects/${projectId}/knowledge?tab=faq&faq=${selected.faqId}`" class="link">Added to the FAQ: view or delete</NuxtLink>
                                 <span v-else>Added to the FAQ</span>
                             </p>
+                            <div v-else-if="selected.status === 'answered'" class="faq-ref">
+                                <UiButton size="sm" :loading="faqAction.pending.value" :disabled="mutating" @click="addToFaq"><BookPlus :size="14" /> Add to FAQ</UiButton>
+                            </div>
                         </div>
 
                         <p v-if="selected.status === 'dismissed'" class="muted small">This question was dismissed. Reopen it to reply.</p>
@@ -360,10 +435,8 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
                             @keydown="onKeydown"
                         />
                         <div class="row end wrap" style="--gap: 8px">
-                            <UiButton v-if="selected.status === 'open'" variant="danger-outline" :loading="statusAction.pending.value" :disabled="pending || deleteAction.pending.value" @click="setStatus('dismissed')"
-                                ><XCircle :size="14" /> Dismiss</UiButton
-                            >
-                            <UiButton type="submit" variant="primary" :loading="pending" :disabled="!answer.trim() || statusAction.pending.value || deleteAction.pending.value">
+                            <UiButton v-if="selected.status === 'open'" variant="danger-outline" :loading="statusAction.pending.value" :disabled="mutating" @click="setStatus('dismissed')"><XCircle :size="14" /> Dismiss</UiButton>
+                            <UiButton type="submit" variant="primary" :loading="pending" :disabled="!answer.trim() || mutating">
                                 <template v-if="setMode"><Check :size="14" /> Set answer</template>
                                 <template v-else><Send :size="14" /> Send answer</template>
                             </UiButton>
@@ -376,14 +449,17 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
 </template>
 
 <style scoped>
+.filter {
+    container-type: inline-size;
+    margin-bottom: 16px;
+}
+.tab-select {
+    display: none;
+}
 .tabs {
     display: flex;
     gap: 0;
     border-bottom: 1px solid var(--border);
-    margin-bottom: 16px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
 }
 .tabs button {
     background: none;
@@ -416,6 +492,16 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
 .tab-count.hot {
     background: var(--warning-soft);
     color: var(--warning);
+}
+
+/* The tabs with five-digit counts still fit above this width: narrower ones get the dropdown */
+@container (max-width: 600px) {
+    .tabs {
+        display: none;
+    }
+    .tab-select {
+        display: block;
+    }
 }
 
 .inbox {
@@ -532,6 +618,20 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
 .link {
     color: var(--accent);
 }
+.tr-toggle {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: 4px;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+}
+.tr-toggle:hover {
+    color: var(--text);
+    text-decoration: underline;
+}
 .composer {
     border-top: 1px solid var(--border);
     padding: 16px 20px 20px;
@@ -539,16 +639,6 @@ const statusTone = {open: "warning", answered: "success", dismissed: "neutral"} 
     flex-direction: column;
     gap: 14px;
     background: var(--bg-elev);
-}
-@media (max-width: 480px) {
-    .tabs button {
-        flex: 1 1 0;
-        min-width: 0;
-        flex-direction: column;
-        gap: 3px;
-        padding-inline: 2px;
-        font-size: 13px;
-    }
 }
 @media (max-width: 900px) {
     .inbox {

@@ -350,6 +350,9 @@ export interface ChatMessage {
     createdAt: Date
 }
 
+/** Most questions the inbox list can be asked for by id at once */
+export const MAX_QUESTION_IDS = 200
+
 export type QuestionStatus = "open" | "answered" | "dismissed"
 export type QuestionReason = "low_confidence" | "rate_limit" | "user_request" | "upload_limit"
 
@@ -364,6 +367,8 @@ export interface Question {
     reason: QuestionReason
     status: QuestionStatus
     answer?: string
+    /** AI translation of `answer` to the admins' language, when it was written in another one */
+    answerTranslation?: {language: string; text: string}
     answeredBy?: {userId?: string; name: string; via: "admin" | "mcp"}
     answeredAt?: Date
     supportNotifiedAt?: Date
@@ -380,7 +385,7 @@ export interface Question {
     classifyingAt?: Date
     /** When the visitor escalated the same question again (deduplicated into this one), so answer drafts attribute later replies to it */
     repeatedAt?: Date[]
-    /** Replies and answer emails in progress: the question can't be deleted until they finish or `until` passes (e.g. the server stopped) */
+    /** Replies, answer emails and FAQ additions in progress: the question can't be deleted until they finish or `until` passes (e.g. the server stopped) */
     sending?: Array<{id: string; until: Date}>
     /** The question was deleted, but its conversation is not updated yet. Only ids and dates are left (no `status`), and it is never listed or counted. */
     deletion?: {wasOpen: boolean; at: Date}

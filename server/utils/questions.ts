@@ -4,7 +4,7 @@ import {languageName} from "../../shared/utils/languages"
 import {chatEmailUrl, commitSessionMessage, publicChatMessage, supportReplyName, type ReplyScope} from "./chat-public"
 import type {Collections} from "./db"
 import logger from "./logger"
-import {noticeTargetLanguage, resolveAutoTranslate, sessionVisitorTargetLanguage, translateMessageInBackground, translateText} from "./translation"
+import {noticeTargetLanguage, resolveAutoTranslate, sessionAdminTargetLanguage, translateMessageInBackground, translateReplyInBackground, translateText} from "./translation"
 
 export interface ReplyAuthor {
     userId?: string
@@ -423,7 +423,7 @@ const changedMeanwhile = () => createError({statusCode: 409, statusMessage: "Que
 const deletedMeanwhile = () => createError({statusCode: 409, statusMessage: "Question was deleted while it was being answered"})
 
 async function sendReply(params: ReplyParams, sending: {id: string; until: Date}): Promise<ReplyResult> {
-    const {questions, sessions, messages, projects, faqs} = await useCollections()
+    const {questions, sessions, projects} = await useCollections()
     const answer = params.answer.trim()
     if (!answer) throw createError({statusCode: 400, statusMessage: "Answer cannot be empty"})
 
@@ -444,7 +444,7 @@ async function sendReply(params: ReplyParams, sending: {id: string; until: Date}
     const update: Partial<Question> = {status: "answered", answer, answeredBy: params.author, answeredAt: now, updatedAt: now}
     // Claim the open->answered transition atomically so concurrent replies never double-decrement `unansweredCount`.
     // The answer is stored with the claim, so a question is never left "answered" without its answer.
-    const claimed = question.status === "open" ? (await questions.updateOne({_id: question._id, status: "open"}, {$set: update, $push: {sending}})).modifiedCount > 0 : false
+    const claimed = question.status === "open" ? (await questions.updateOne({_id: question._id, status: "open"}, {$set: update, $unset: {answerTranslation: ""}, $push: {sending}})).modifiedCount > 0 : false
     if (params.onlyOpen && !claimed) throw createError({statusCode: 409, statusMessage: "Question was already answered or dismissed"})
     // Without the claim this is a follow-up to an answered question: one deleted, dismissed or reopened since it was read gets no reply
     if (!claimed && !(await questions.updateOne({_id: question._id, status: "answered"}, {$push: {sending}})).modifiedCount) throw changedMeanwhile()
@@ -454,6 +454,7 @@ async function sendReply(params: ReplyParams, sending: {id: string; until: Date}
     let message: ChatMessage | undefined
     let alreadyInChat = false
     let counted = false
+    let translation: Promise<string | undefined> | undefined
     // Puts a claimed question back in the open queue when a required write fails, so the reply can be retried
     // (commitSessionMessage already undid a chat message whose commit failed)
     const rollbackClaim = async () => {
@@ -496,7 +497,7 @@ async function sendReply(params: ReplyParams, sending: {id: string; until: Date}
                 alreadyInChat = !result.posted
                 if (result.posted) {
                     message = result.message
-                    translateMessageInBackground({project, sessionId: question.sessionId, messageId: message._id, targetLanguage: sessionVisitorTargetLanguage(session), content: answer})
+                    if (session) translation = translateReplyInBackground({project, session, messageId: message._id, content: answer})
                 }
             } catch (err: any) {
                 if (err?.statusCode !== 409) throw err
@@ -511,7 +512,7 @@ async function sendReply(params: ReplyParams, sending: {id: string; until: Date}
         throw err
     }
 
-    const $unset: Record<string, ""> = {visitorEmailDueAt: ""}
+    const $unset: Record<string, ""> = {visitorEmailDueAt: "", answerTranslation: ""}
     let email: AnswerEmailStatus = "none"
     // Only when a step outlasted the hold: the rest of the reply is dropped
     let deleted = false
@@ -541,41 +542,12 @@ async function sendReply(params: ReplyParams, sending: {id: string; until: Date}
     if (params.addToFaq === undefined && question.userSpecific === undefined && !question.faqId) question.userSpecific = await awaitClassification(question, pendingClassification)
     // User-specific questions are only added when asked explicitly
     const addToFaq = params.addToFaq ?? !question.userSpecific
-    // When sanitizing removes everything the answer was only personal data, so no FAQ entry is created
-    const cleanedAnswer = addToFaq && !question.faqId ? cleanFaqText(answer, question, project.supportEmail, 8000) : ""
-    if (cleanedAnswer && !deleted) {
+    if (addToFaq && !question.faqId && !deleted) {
         try {
-            // The conversation was finished after the question was asked: its learned FAQ already covers it, so it becomes this question's entry
-            const learned = session?.learnedFaqId ? await faqs.findOne({_id: session.learnedFaqId, projectId: project._id}) : null
-            const reusable = learned && new Date(learned.updatedAt) >= new Date(question.createdAt) ? learned : null
-            const cleanedQuestion = reusable?.question || cleanFaqText(question.question, question, project.supportEmail, 1000) || "Visitor question"
-            // A failed settings lookup keeps the FAQ in its original language rather than dropping it
-            const {enabled, defaultLanguage: targetLanguage} = await resolveAutoTranslate(project).catch(() => ({enabled: false, defaultLanguage: ""}))
-            const translateFaqText = async (text: string, limit: number) => {
-                if (!enabled) return text
-                const translated = await translateText({text, targetLanguage, project, sessionId: question.sessionId})
-                return (translated && cleanFaqText(translated, question, project.supportEmail, limit)) || text
-            }
-            const [faqQuestion, faqAnswer] = await Promise.all([translateFaqText(cleanedQuestion, 1000), translateFaqText(cleanedAnswer, 8000)])
-            if (!(await keepSending(question._id, sending.id))) {
-                deleted = true
-            } else if (reusable) {
-                faq = {...reusable, question: faqQuestion, answer: faqAnswer, updatedAt: now}
-                await faqs.updateOne({_id: reusable._id}, {$set: {answer: faqAnswer, updatedAt: now, ...(faqQuestion !== reusable.question ? {question: faqQuestion} : {})}})
-                await sessions.updateOne({_id: question.sessionId}, {$unset: {learnedFaqId: ""}})
-            } else {
-                faq = {_id: newId(), projectId: project._id, question: faqQuestion, answer: faqAnswer, sessionId: question.sessionId, createdAt: now, updatedAt: now}
-                await faqs.insertOne(faq)
-            }
-            if (faq) {
-                update.faqId = faq._id
-                await indexFaq(faq).catch((err) => logger.error("Questions.reply", `FAQ indexing failed for ${faq!._id}`, err))
-            }
+            faq = (await createAnswerFaq({question, answer, project, session, sendingId: sending.id}))?.faq
         } catch (err) {
             // The answer is already posted: a failed FAQ write must not fail the request, or a retry would post it again
             logger.error("Questions.reply", `FAQ entry for question ${question._id} failed`, err)
-            faq = undefined
-            delete update.faqId
         }
     }
 
@@ -584,12 +556,102 @@ async function sendReply(params: ReplyParams, sending: {id: string; until: Date}
     if (!saved && !deleted) deleted = !(await questions.countDocuments({_id: question._id, deletion: {$exists: false}}, {limit: 1}))
     if (claimed) await releaseHumanHandling(question.sessionId)
     if (deleted) throw deletedMeanwhile()
+    // Not awaited: a slow or failed translation never holds back the answer
+    void storeAnswerTranslation(question._id, answer, project, session, translation)
     // Dismissed or reopened meanwhile: what was already delivered (or stored with the claim) stands, but a follow-up that only had to be saved is lost
     if (!saved && !claimed && !message && !faq && email !== "sent") throw changedMeanwhile()
     logger.info("Questions.reply", `Question ${question._id}`, `Project ${project._id}`, `By ${params.author.name} (${params.author.via})`, `Email: ${email}${faq ? `, FAQ ${faq._id}` : ""}`)
 
-    const {visitorEmailDueAt, ...rest} = question
-    return {question: {...rest, ...update}, message, alreadyInChat, faq, email}
+    const {visitorEmailDueAt, answerTranslation, ...rest} = question
+    return {question: {...rest, ...update, ...(faq ? {faqId: faq._id} : {})}, message, alreadyInChat, faq, email}
+}
+
+/** Stores the admins' translation of a saved answer on its question, unless another answer replaced it meanwhile. Reuses the one of its chat message, if posted. Never throws. */
+async function storeAnswerTranslation(questionId: string, answer: string, project: Project, session: Pick<ChatSession, "_id" | "visitorLanguage" | "adminLanguage"> | null, posted?: Promise<string | undefined>): Promise<void> {
+    const language = sessionAdminTargetLanguage(session)
+    if (!session || !language) return
+    try {
+        const text = await (posted ?? translateMessageInBackground({project, sessionId: session._id, targetLanguage: language, content: answer}))
+        if (!text) return
+        const {questions} = await useCollections()
+        await questions.updateOne({_id: questionId, answer}, {$set: {answerTranslation: {language, text}}})
+    } catch (err) {
+        logger.warn("Questions.translate", `Could not store the answer translation of question ${questionId}`, err)
+    }
+}
+
+/**
+ * Creates the FAQ entry of an answered question held by `sendingId`, without personal data and in the default language, and links it to the question.
+ * An entry learned from the conversation after the question was asked (and until `learnedUntil`) already covers the answer, so it is reused.
+ * Undefined when nothing is left to add after removing personal data, or the question was deleted, dismissed or got its entry meanwhile.
+ */
+async function createAnswerFaq(params: {question: Question; answer: string; project: Project; session: Pick<ChatSession, "learnedFaqId"> | null; sendingId: string; learnedUntil?: Date}): Promise<{faq: Faq; indexError?: string} | undefined> {
+    const {question, project, session, sendingId, learnedUntil} = params
+    const {questions, sessions, faqs} = await useCollections()
+    const cleanedAnswer = cleanFaqText(params.answer, question, project.supportEmail, 8000)
+    if (!cleanedAnswer) return undefined
+    const learned = session?.learnedFaqId ? await faqs.findOne({_id: session.learnedFaqId, projectId: project._id}) : null
+    const learnedAt = learned && new Date(learned.updatedAt)
+    const reusable = learnedAt && learnedAt >= new Date(question.createdAt) && (!learnedUntil || learnedAt <= new Date(learnedUntil)) ? learned : null
+    const cleanedQuestion = reusable?.question || cleanFaqText(question.question, question, project.supportEmail, 1000) || "Visitor question"
+    // A failed settings lookup keeps the FAQ in its original language rather than dropping it
+    const {enabled, defaultLanguage: targetLanguage} = await resolveAutoTranslate(project).catch(() => ({enabled: false, defaultLanguage: ""}))
+    const translateFaqText = async (text: string, limit: number) => {
+        if (!enabled) return text
+        const translated = await translateText({text, targetLanguage, project, sessionId: question.sessionId})
+        return (translated && cleanFaqText(translated, question, project.supportEmail, limit)) || text
+    }
+    const [faqQuestion, faqAnswer] = await Promise.all([translateFaqText(cleanedQuestion, 1000), translateFaqText(cleanedAnswer, 8000)])
+    if (!(await keepSending(question._id, sendingId))) return undefined
+
+    const now = new Date()
+    const faq: Faq = {...(reusable ?? {_id: newId(), projectId: project._id, sessionId: question.sessionId, createdAt: now}), question: faqQuestion, answer: faqAnswer, updatedAt: now}
+    const updated = reusable && (await faqs.updateOne({_id: reusable._id}, {$set: {question: faqQuestion, answer: faqAnswer, updatedAt: now}})).matchedCount > 0
+    // Also when the learned entry was deleted during the translation
+    if (!updated) await faqs.insertOne(faq)
+    // Atomic, so replies and requests running at the same time never leave a question with two entries: the late ones take theirs back
+    let linked = false
+    try {
+        linked = (await questions.updateOne({_id: question._id, status: "answered", faqId: {$exists: false}}, {$set: {faqId: faq._id}})).matchedCount > 0
+    } finally {
+        if (!linked && !reusable) await faqs.deleteOne({_id: faq._id})
+    }
+    if (!linked) return undefined
+    if (reusable) await sessions.updateOne({_id: question.sessionId, learnedFaqId: reusable._id}, {$unset: {learnedFaqId: ""}})
+    try {
+        await indexFaq(faq)
+        return {faq}
+    } catch (err: any) {
+        logger.error("Questions.faq", `FAQ indexing failed for ${faq._id}`, err)
+        return {faq, indexError: String(err?.statusMessage || err?.message || err).slice(0, 300)}
+    }
+}
+
+/**
+ * Adds the current answer of an answered question to the project's FAQ, like replying with `addToFaq` does. Refused when the question
+ * already has an entry (one deleted from the FAQ no longer counts). The question can't be deleted while this runs.
+ */
+export async function addAnswerToFaq(questionId: string, actor: string): Promise<{question: Question; faq: Faq; indexError?: string}> {
+    const {questions, sessions, projects} = await useCollections()
+    const sending = newSending()
+    const question = await questions.findOneAndUpdate({_id: questionId, status: "answered", faqId: {$exists: false}}, {$push: {sending}}, {returnDocument: "before"})
+    const rejection = async () => {
+        const current = await questions.findOne({_id: questionId, deletion: {$exists: false}})
+        if (!current) return createError({statusCode: 404, statusMessage: "Question not found"})
+        if (current.status !== "answered") return createError({statusCode: 409, statusMessage: "Only answered questions can be added to the FAQ"})
+        return current.faqId ? createError({statusCode: 409, statusMessage: "This question was already added to the FAQ"}) : undefined
+    }
+    if (!question) throw (await rejection()) ?? changedMeanwhile()
+    try {
+        const [project, session] = await Promise.all([projects.findOne({_id: question.projectId}), sessions.findOne({_id: question.sessionId}, {projection: {learnedFaqId: 1}})])
+        if (!project) throw createError({statusCode: 404, statusMessage: "Project not found"})
+        const added = await createAnswerFaq({question, answer: question.answer ?? "", project, session, sendingId: sending.id, learnedUntil: question.answeredAt})
+        if (!added) throw (await rejection()) ?? createError({statusCode: 422, statusMessage: "The answer only has personal data, so there is nothing to add to the FAQ"})
+        logger.info("Questions.faq", `Question ${questionId}`, `Project ${project._id}`, `FAQ ${added.faq._id}`, `By ${actor}`)
+        return {question: {...question, faqId: added.faq._id}, ...added}
+    } finally {
+        await stopSending(questionId, sending.id)
+    }
 }
 
 /**
@@ -717,7 +779,7 @@ export async function reopenQuestion(questionId: string, actor: string): Promise
 /**
  * Deletes a question for good, with its pending answer email. The conversation, its messages and any FAQ entry created from the answer are kept.
  * Only an open question gives the chat back to the assistant: removing a resolved one never ends a takeover.
- * Refused while a reply or answer email for it is in progress. When updating the conversation fails, deleting again (or the scheduler) finishes it.
+ * Refused while a reply, an answer email or adding it to the FAQ is in progress. When updating the conversation fails, deleting again (or the scheduler) finishes it.
  */
 export async function deleteQuestion(questionId: string, actor: string): Promise<void> {
     const collections = await useCollections()
@@ -725,7 +787,7 @@ export async function deleteQuestion(questionId: string, actor: string): Promise
     const question = await markDeleted(questions, {_id: questionId})
     if (!question) {
         if (!(await questions.countDocuments({_id: questionId}, {limit: 1}))) throw createError({statusCode: 404, statusMessage: "Question not found"})
-        throw createError({statusCode: 409, statusMessage: "An answer to this question is being sent right now. Try deleting it again in a moment."})
+        throw createError({statusCode: 409, statusMessage: "This question is being answered or added to the FAQ right now. Try deleting it again in a moment."})
     }
     await finishDeletion(collections, question)
     logger.info("Questions.delete", `Question ${questionId}`, `Was ${question.deletion?.wasOpen ? "open" : "resolved"}`, `Project ${question.projectId}`, `By ${actor}`)

@@ -49,7 +49,11 @@ function apply(doc: Doc, update: any, filter: Doc): void {
         // `list.$.field` sets the element matched by `list.id` in the filter
         const [list, field] = path.split(".$.")
         if (field) doc[list!].find((item: Doc) => item.id === filter[`${list}.id`])[field] = value
-        else doc[path] = value
+        else {
+            const keys = path.split(".")
+            const last = keys.pop()!
+            keys.reduce((target, key) => (target[key] ??= {}), doc)[last] = value
+        }
     }
     for (const key of Object.keys(update.$unset ?? {})) delete doc[key]
     for (const [key, value] of Object.entries<any>(update.$inc ?? {})) doc[key] = (doc[key] ?? 0) + value

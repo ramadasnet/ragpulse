@@ -1,5 +1,12 @@
 # Changelog
 
+## 26.526.2006
+
+- Answered escalated questions that are not in the FAQ yet have an **Add to FAQ** button.
+- New **Added to FAQ** tab in the escalated questions. On small screens the tabs are now a dropdown.
+- Replies written in the visitor's language, by an agent over MCP or by the team, are translated to the project's default language in the conversation and in the escalated question. Existing replies are not translated.
+- Fixed the conversation page and visitor file uploads failing after the dependency update of version 26.524.201.
+
 ## 26.523.1233
 
 - Escalated questions can be **deleted** from the inbox. The conversation and any FAQ entry created from the answer are kept.

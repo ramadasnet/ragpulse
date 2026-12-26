@@ -18,6 +18,11 @@ export function sessionVisitorTargetLanguage(session?: Pick<ChatSession, "visito
     return session.visitorLanguage
 }
 
+/** Target language for showing team and bot replies to the admins, like the visitor and AI messages. None when the chat is already in that language. */
+export function sessionAdminTargetLanguage(session?: Pick<ChatSession, "visitorLanguage" | "adminLanguage"> | null): string | undefined {
+    return session?.adminLanguage && session.adminLanguage !== session.visitorLanguage ? session.adminLanguage : undefined
+}
+
 /** Target language for the built-in (English) system notices: the visitor's language, even when it is also the admin default. */
 export function noticeTargetLanguage(session: Pick<ChatSession, "visitorLanguage">): string | undefined {
     return session.visitorLanguage === "en" ? undefined : session.visitorLanguage
@@ -147,19 +152,38 @@ export async function translateMessageForTarget(params: {project: AutoTranslateP
     return translated ? {[params.targetLanguage]: translated} : undefined
 }
 
-/** Translates a persisted message in the background and saves the translation on its document. Never throws. */
-export function translateMessageInBackground(params: {project: AutoTranslateProject; sessionId: string; messageId: string; targetLanguage?: string; content: string}): void {
+/**
+ * Translates a persisted message in the background and saves the translation on its document (without `messageId` it is only returned).
+ * Resolves to the translation, or undefined when skipped or failed. Never rejects.
+ */
+export async function translateMessageInBackground(params: {project: AutoTranslateProject; sessionId: string; messageId?: string; targetLanguage?: string; content: string}): Promise<string | undefined> {
     const lang = params.targetLanguage
-    if (!lang || !isValidLanguageCode(lang)) return
-    void resolveAutoTranslate(params.project)
-        .then(async ({enabled}) => {
-            if (!enabled) return
-            const translated = await translateText({text: params.content, targetLanguage: lang, project: params.project, sessionId: params.sessionId})
-            if (!translated) return
+    if (!lang || !isValidLanguageCode(lang)) return undefined
+    try {
+        const {enabled} = await resolveAutoTranslate(params.project)
+        if (!enabled) return undefined
+        const translated = await translateText({text: params.content, targetLanguage: lang, project: params.project, sessionId: params.sessionId})
+        if (!translated) return undefined
+        if (params.messageId) {
             const {messages} = await useCollections()
             await messages.updateOne({_id: params.messageId}, {$set: {[`translations.${lang}`]: translated}})
-        })
-        .catch((err) => logger.warn("Chat.translate", `Failed to store translation for message ${params.messageId}`, err))
+        }
+        return translated
+    } catch (err) {
+        logger.warn("Chat.translate", `Failed to store translation for ${params.messageId ? `message ${params.messageId}` : `session ${params.sessionId}`}`, err)
+        return undefined
+    }
+}
+
+/**
+ * Translates a team or bot reply in the background. It can be written in either language of the chat: the visitor's version is for a reply
+ * in the admins' language, the admins' version (returned like in `translateMessageInBackground`) for one in the visitor's. Never rejects.
+ */
+export function translateReplyInBackground(params: {project: AutoTranslateProject; session: Pick<ChatSession, "_id" | "visitorLanguage" | "adminLanguage">; messageId: string; content: string}): Promise<string | undefined> {
+    const {project, session, messageId, content} = params
+    const message = {project, sessionId: session._id, messageId, content}
+    void translateMessageInBackground({...message, targetLanguage: sessionVisitorTargetLanguage(session)})
+    return translateMessageInBackground({...message, targetLanguage: sessionAdminTargetLanguage(session)})
 }
 
 /**

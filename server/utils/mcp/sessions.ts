@@ -1,7 +1,7 @@
 import type {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js"
 import {z} from "zod"
 import type {ChatMessage, ChatSession} from "#shared/types"
-import {sessionVisitorTargetLanguage, translateMessageInBackground} from "../translation"
+import {translateReplyInBackground} from "../translation"
 import {type McpContext, McpToolError, mcpAuthorName, mcpEscapeRegex, mcpJson, mcpOk, mcpParseDate, mcpProject, mcpSafely} from "./context"
 import {mcpProjectIdArg} from "./projects"
 
@@ -189,7 +189,7 @@ export function registerMcpSessionTools(server: McpServer, ctx: McpContext) {
                 if (claim_handling) await claimHumanHandling(session._id, author, {requireOpenQuestion: true})
                 // A repeated reply only returns the existing reply's basic fields: this tool doesn't require sessions:read
                 if (!result.posted) return mcpOk("This reply is already in the visitor's chat.", {message: mcpMessageView(result.message)})
-                if (project) translateMessageInBackground({project, sessionId: session._id, messageId: message._id, targetLanguage: sessionVisitorTargetLanguage(session), content})
+                if (project) void translateReplyInBackground({project, session, messageId: message._id, content})
                 return mcpOk(`Message posted to session ${session._id} (${session.visitorName || "visitor"}).`, {message: mcpMessageView(message)})
             })
     )

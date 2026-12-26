@@ -51,7 +51,7 @@ const adminLanguageOptions = [{value: "", label: "Off"}, ...CHAT_LANGUAGES.map((
 
 function messageTranslation(m: ChatMessage): string | undefined {
     const lang = data.value?.session.adminLanguage
-    if (!data.value?.autoTranslate || !lang || m.role === "agent") return undefined
+    if (!data.value?.autoTranslate || !lang) return undefined
     return m.translations?.[lang]
 }
 

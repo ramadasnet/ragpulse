@@ -3,6 +3,8 @@
 ## 26.526.2006
 
 - Answered escalated questions that are not in the FAQ yet have an **Add to FAQ** button.
+- Adding an answer to the FAQ asks for confirmation when the question is specific to its visitor, and is refused when the answer was changed after the page showed it.
+- Deleted FAQ entries can no longer come back in the assistant's answers when they were deleted while being saved, and an edited entry that can't be indexed is no longer found by its previous text.
 - New **Added to FAQ** tab in the escalated questions. On small screens the tabs are now a dropdown.
 - Replies written in the visitor's language, by an agent over MCP or by the team, are translated to the project's default language in the conversation and in the escalated question. Existing replies are not translated.
 - Fixed the conversation page and visitor file uploads failing after the dependency update of version 26.524.201.

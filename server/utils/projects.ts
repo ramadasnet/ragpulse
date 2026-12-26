@@ -340,11 +340,12 @@ export async function listProjectSummaries(user: User) {
 export async function deleteProjectCascade(projectId: string): Promise<void> {
     const c = await useCollections()
     const filter = {projectId}
+    // Before the chunks, so a FAQ entry still being indexed is not indexed after its chunks were deleted
+    await c.faqs.deleteMany(filter)
     await Promise.all([
         c.chunks.deleteMany(filter),
         c.documents.deleteMany(filter),
         c.sources.deleteMany(filter),
-        c.faqs.deleteMany(filter),
         c.messages.deleteMany(filter),
         c.sessions.deleteMany(filter),
         c.questions.deleteMany(filter),

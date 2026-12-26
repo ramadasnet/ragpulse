@@ -1,5 +1,6 @@
 import type {Filter} from "mongodb"
 import type {AnswerEmailStatus, ChatMessage, ChatSession, Faq, Project, Question, QuestionReason} from "#shared/types"
+import {ANSWER_CHANGED_CODE, USER_SPECIFIC_CODE} from "../../shared/utils/answer-faq"
 import {languageName} from "../../shared/utils/languages"
 import {chatEmailUrl, commitSessionMessage, publicChatMessage, supportReplyName, type ReplyScope} from "./chat-public"
 import type {Collections} from "./db"
@@ -421,6 +422,9 @@ export async function replyToQuestion(params: ReplyParams): Promise<ReplyResult>
 }
 
 const changedMeanwhile = () => createError({statusCode: 409, statusMessage: "Question was changed or deleted meanwhile, reload it and try again"})
+/** Refusals of `addAnswerToFaq` the inbox handles: `data.code` tells them from the other conflicts */
+const answerChanged = () => createError({statusCode: 409, statusMessage: "The answer was changed meanwhile. Review the current answer, then add it again.", data: {code: ANSWER_CHANGED_CODE}})
+const needsConfirmation = () => createError({statusCode: 409, statusMessage: "This question is specific to its visitor. Confirm that its answer can be used for other visitors.", data: {code: USER_SPECIFIC_CODE}})
 const deletedMeanwhile = () => createError({statusCode: 409, statusMessage: "Question was deleted while it was being answered"})
 
 async function sendReply(params: ReplyParams, sending: {id: string; until: Date}): Promise<ReplyResult> {
@@ -584,11 +588,20 @@ async function storeAnswerTranslation(questionId: string, answer: string, projec
 /**
  * Creates the FAQ entry of an answered question held by `sendingId`, without personal data and in the default language, and links it to the question.
  * An entry learned from the conversation after the question was asked (and until `learnedUntil`) already covers the answer, so it is reused,
- * unless another question or a later learning gets it first.
- * Undefined when nothing is left to add after removing personal data, or the question was deleted, dismissed or got its entry meanwhile.
+ * unless another question or a later learning gets it first. With `reviewed` the question must still match it when it is linked.
+ * Undefined when nothing is left to add after removing personal data, the question was deleted, dismissed, changed or got its entry
+ * meanwhile, or the new entry was deleted right away.
  */
-async function createAnswerFaq(params: {question: Question; answer: string; project: Project; session: Pick<ChatSession, "learnedFaqId"> | null; sendingId: string; learnedUntil?: Date}): Promise<{faq: Faq; indexError?: string} | undefined> {
-    const {question, project, session, sendingId, learnedUntil} = params
+async function createAnswerFaq(params: {
+    question: Question
+    answer: string
+    project: Project
+    session: Pick<ChatSession, "learnedFaqId"> | null
+    sendingId: string
+    learnedUntil?: Date
+    reviewed?: Filter<Question>
+}): Promise<{faq: Faq; indexError?: string} | undefined> {
+    const {question, project, session, sendingId, learnedUntil, reviewed} = params
     const {questions, faqs} = await useCollections()
     const cleanedAnswer = cleanFaqText(params.answer, question, project.supportEmail, 8000)
     if (!cleanedAnswer) return undefined
@@ -609,7 +622,7 @@ async function createAnswerFaq(params: {question: Question; answer: string; proj
     const now = new Date()
     if (reusable) {
         const faq: Faq = {...reusable, question: faqQuestion, answer: faqAnswer, updatedAt: now}
-        const reused = await reuseLearnedFaq(question, reusable, faq)
+        const reused = await reuseLearnedFaq(question, reusable, faq, reviewed)
         if (reused === "refused") return undefined
         // Taken, changed or deleted during the translation: the question gets its own entry, with its own text
         return reused ?? createAnswerFaq({...params, session: null})
@@ -620,35 +633,42 @@ async function createAnswerFaq(params: {question: Question; answer: string; proj
     // Atomic, so replies and requests running at the same time never leave a question with two entries: the late ones take theirs back
     let linked = false
     try {
-        linked = await linkFaq(questions, question._id, faq._id)
+        linked = await linkFaq(questions, question._id, faq._id, reviewed)
     } finally {
-        if (!linked) await faqs.deleteOne({_id: faq._id})
+        if (!linked) await deleteFaq(project._id, faq._id)
     }
-    return linked ? {faq, ...(await indexAnswerFaq(faq))} : undefined
+    return linked ? indexAnswerFaq(question._id, faq) : undefined
 }
 
-/** Links a FAQ entry to an answered question that has none. False when the question changed or got an entry meanwhile. */
-async function linkFaq(questions: Collections["questions"], questionId: string, faqId: string): Promise<boolean> {
-    return (await questions.updateOne({_id: questionId, status: "answered", faqId: {$exists: false}}, {$set: {faqId}})).matchedCount > 0
+/** Links a FAQ entry to an answered question that has none and still matches `reviewed`. False when the question changed or got an entry meanwhile. */
+async function linkFaq(questions: Collections["questions"], questionId: string, faqId: string, reviewed: Filter<Question> = {}): Promise<boolean> {
+    return (await questions.updateOne({...reviewed, _id: questionId, status: "answered", faqId: {$exists: false}}, {$set: {faqId}})).matchedCount > 0
 }
 
-/** Indexes the entry of an answer. A failure is returned, as the entry is already saved. */
-async function indexAnswerFaq(faq: Faq): Promise<{indexError?: string}> {
+/**
+ * Indexes the entry linked to an answered question. A failure is returned, as the entry is already saved.
+ * Undefined when the entry was deleted meanwhile: a deletion that ran before it was linked could not remove the link, so it is removed here.
+ */
+async function indexAnswerFaq(questionId: string, faq: Faq): Promise<{faq: Faq; indexError?: string} | undefined> {
+    const {questions, faqs} = await useCollections()
+    let indexError: string | undefined
     try {
         await indexFaq(faq)
-        return {}
     } catch (err: any) {
         logger.error("Questions.faq", `FAQ indexing failed for ${faq._id}`, err)
-        return {indexError: String(err?.statusMessage || err?.message || err).slice(0, 300)}
+        indexError = String(err?.statusMessage || err?.message || err).slice(0, 300)
     }
+    if (await faqs.countDocuments({_id: faq._id}, {limit: 1})) return {faq, ...(indexError ? {indexError} : {})}
+    await questions.updateOne({_id: questionId, faqId: faq._id}, {$unset: {faqId: ""}})
+    return undefined
 }
 
 /**
  * Hands the entry `learned` from the conversation over to the question and stores `faq` in it. The question is linked before the entry
  * changes, so only the one that owns it writes and indexes it, and stopping halfway leaves the question with the learned entry.
- * "refused" when the question changed or got another entry meanwhile, undefined when the learned entry can't be reused anymore.
+ * "refused" when the question changed or got another entry, or the entry was deleted meanwhile, undefined when the learned entry can't be reused anymore.
  */
-async function reuseLearnedFaq(question: Question, learned: Faq, faq: Faq): Promise<{faq: Faq; indexError?: string} | "refused" | undefined> {
+async function reuseLearnedFaq(question: Question, learned: Faq, faq: Faq, reviewed?: Filter<Question>): Promise<{faq: Faq; indexError?: string} | "refused" | undefined> {
     const {questions, sessions, faqs} = await useCollections()
     return withLearnedFaqLock(question.sessionId, async () => {
         const inSession = {_id: question.sessionId, learnedFaqId: learned._id}
@@ -660,7 +680,7 @@ async function reuseLearnedFaq(question: Question, learned: Faq, faq: Faq): Prom
             questions.countDocuments({sessionId: question.sessionId, faqId: learned._id}, {limit: 1})
         ])
         if (!current || !stored || owned) return undefined
-        if (!(await linkFaq(questions, question._id, learned._id))) return "refused"
+        if (!(await linkFaq(questions, question._id, learned._id, reviewed))) return "refused"
         let updated = false
         try {
             // Not when it was edited or deleted since it was read
@@ -670,30 +690,41 @@ async function reuseLearnedFaq(question: Question, learned: Faq, faq: Faq): Prom
         }
         if (!updated) return undefined
         await sessions.updateOne(inSession, {$unset: {learnedFaqId: ""}}).catch((err) => logger.warn("Questions.faq", `Could not remove the learned FAQ ${learned._id} from session ${question.sessionId}`, err))
-        return {faq, ...(await indexAnswerFaq(faq))}
+        return (await indexAnswerFaq(question._id, faq)) ?? "refused"
     })
 }
 
 /**
- * Adds the current answer of an answered question to the project's FAQ, like replying with `addToFaq` does. Refused when the question
- * already has an entry (one deleted from the FAQ no longer counts). The question can't be deleted while this runs.
+ * Adds the answer of an answered question to the project's FAQ, like replying with `addToFaq` does. Refused when the question already has an
+ * entry (one deleted from the FAQ no longer counts), when `answeredAt` is not the current answer's (every answer sets it, so the one added is
+ * the one that was reviewed), and when the question is user specific without `allowUserSpecific`. As in `sendReply`, one that could not be
+ * classified doesn't count as user specific. The question can't be deleted while this runs.
  */
-export async function addAnswerToFaq(questionId: string, actor: string): Promise<{question: Question; faq: Faq; indexError?: string}> {
+export async function addAnswerToFaq(questionId: string, actor: string, {answeredAt, allowUserSpecific}: {answeredAt: Date; allowUserSpecific?: boolean}): Promise<{question: Question; faq: Faq; indexError?: string}> {
     const {questions, sessions, projects} = await useCollections()
     const sending = newSending()
-    const question = await questions.findOneAndUpdate({_id: questionId, status: "answered", faqId: {$exists: false}}, {$push: {sending}}, {returnDocument: "before"})
+    // Checked again when the entry is linked
+    const reviewed: Filter<Question> = {answeredAt, ...(allowUserSpecific ? {} : {userSpecific: {$ne: true}})}
+    // Taken before the read, like in `sendReply`
+    const pendingClassification = pendingClassifications.get(questionId)
+    const question = await questions.findOneAndUpdate({...reviewed, _id: questionId, status: "answered", faqId: {$exists: false}}, {$push: {sending}}, {returnDocument: "before"})
     const rejection = async () => {
         const current = await questions.findOne({_id: questionId, deletion: {$exists: false}})
         if (!current) return createError({statusCode: 404, statusMessage: "Question not found"})
         if (current.status !== "answered") return createError({statusCode: 409, statusMessage: "Only answered questions can be added to the FAQ"})
-        return current.faqId ? createError({statusCode: 409, statusMessage: "This question was already added to the FAQ"}) : undefined
+        if (current.faqId) return createError({statusCode: 409, statusMessage: "This question was already added to the FAQ"})
+        if (!current.answeredAt || new Date(current.answeredAt).getTime() !== answeredAt.getTime()) return answerChanged()
+        return current.userSpecific && !allowUserSpecific ? needsConfirmation() : undefined
     }
     if (!question) throw (await rejection()) ?? changedMeanwhile()
     try {
+        if (!allowUserSpecific && (await awaitClassification(question, pendingClassification))) throw needsConfirmation()
         const [project, session] = await Promise.all([projects.findOne({_id: question.projectId}), sessions.findOne({_id: question.sessionId}, {projection: {learnedFaqId: 1}})])
         if (!project) throw createError({statusCode: 404, statusMessage: "Project not found"})
-        const added = await createAnswerFaq({question, answer: question.answer ?? "", project, session, sendingId: sending.id, learnedUntil: question.answeredAt})
-        if (!added) throw (await rejection()) ?? createError({statusCode: 422, statusMessage: "The answer only has personal data, so there is nothing to add to the FAQ"})
+        const answer = question.answer ?? ""
+        if (!cleanFaqText(answer, question, project.supportEmail, 8000)) throw createError({statusCode: 422, statusMessage: "The answer only has personal data, so there is nothing to add to the FAQ"})
+        const added = await createAnswerFaq({question, answer, project, session, sendingId: sending.id, learnedUntil: question.answeredAt, reviewed})
+        if (!added) throw (await rejection()) ?? changedMeanwhile()
         logger.info("Questions.faq", `Question ${questionId}`, `Project ${project._id}`, `FAQ ${added.faq._id}`, `By ${actor}`)
         return {question: {...question, faqId: added.faq._id}, ...added}
     } finally {

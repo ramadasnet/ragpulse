@@ -4,9 +4,11 @@ import {canAccessProject, hasProjectPermission, requireProjectAccess} from "../s
 import {assertSessionNotEnded, commitSessionMessage, publicChatMessage} from "../server/utils/chat-public"
 import {registerMcpQuestionTools} from "../server/utils/mcp/questions"
 import {registerMcpSessionTools} from "../server/utils/mcp/sessions"
-import {addAnswerToFaq, claimHumanHandling, deleteQuestion, dismissQuestion, replyToQuestion, visitorInChat} from "../server/utils/questions"
+import {addAnswerToFaq, claimHumanHandling, createQuestion, deleteQuestion, dismissQuestion, replyToQuestion, visitorInChat} from "../server/utils/questions"
+import {deleteFaq} from "../server/utils/faq-index"
 import {cleanFaqText, learnFaqFromSession} from "../server/utils/session-learning"
 import {translateReplyInBackground} from "../server/utils/translation"
+import {ANSWER_CHANGED_CODE, USER_SPECIFIC_CODE} from "../shared/utils/answer-faq"
 import {fakeCollection} from "./fake-collection"
 
 const globals = globalThis as typeof globalThis & Record<string, any>
@@ -36,8 +38,11 @@ const names = [
     "chatCompletion",
     "cleanFaqText",
     "indexFaq",
+    "deleteFaq",
     "acquireLock",
-    "releaseLock"
+    "releaseLock",
+    "notifyProject",
+    "sendEscalationWebhook"
 ]
 const original = names.map((name) => [name, Object.getOwnPropertyDescriptor(globals, name)] as const)
 const minute = (n: number) => new Date(Date.UTC(2026, 0, 1, 0, n))
@@ -47,11 +52,13 @@ const author = {name: "Sam", via: "admin"} as const
 const ENGLISH = "Use the export page."
 const ITALIAN = "Usa la pagina di esportazione."
 
-let db: Record<"projects" | "questions" | "sessions" | "messages" | "faqs", any>
+let db: Record<"projects" | "questions" | "sessions" | "messages" | "faqs" | "chunks", any>
 let indexed: string[]
 /** Answers in the vector index, by FAQ entry */
 let index: Map<string, string>
 let onIndex: (() => Promise<unknown>) | undefined
+/** The answer shown when it was added */
+const reviewed = {answeredAt: minute(5)}
 const get = (id: string) => db.questions.findOne({_id: id})
 const event = (params: Record<string, string>, user: Partial<User>, extra: object = {}) => ({params: {id: "p1", ...params}, context: {user}, ...extra}) as any
 /** Lets the background translations finish. */
@@ -62,7 +69,7 @@ beforeEach(async () => {
     index = new Map()
     const locks = new Map<string, string>()
     onIndex = undefined
-    db = {projects: fakeCollection(), questions: fakeCollection(), sessions: fakeCollection(), messages: fakeCollection(), faqs: fakeCollection()}
+    db = {projects: fakeCollection(), questions: fakeCollection(), sessions: fakeCollection(), messages: fakeCollection(), faqs: fakeCollection(), chunks: fakeCollection()}
     for (const _id of ["p1", "p2"]) await db.projects.insertOne({_id, title: "Test"})
     await db.sessions.insertOne({_id: "s1", projectId: "p1", unansweredCount: 1, messageCount: 0, lastMessageAt: minute(3)})
     const base = {projectId: "p1", sessionId: "s1", question: "How do I export?", visitorName: "Jane", reason: "user_request", createdAt: minute(1)}
@@ -81,7 +88,7 @@ beforeEach(async () => {
         createError: (error: object) => Object.assign(new Error(), error),
         getRouterParam: (e: any, name: string) => e.params[name],
         getQuery: (e: any) => e.query,
-        readZodBody: async (e: any) => e.body,
+        readZodBody: async (e: any, schema: {parse: (body: unknown) => unknown}) => schema.parse(e.body),
         setResponseStatus: () => {},
         requireProjectAccess,
         canAccessProject,
@@ -99,6 +106,7 @@ beforeEach(async () => {
         sessionEnded: async () => false,
         hasAiProvider: async () => true,
         cleanFaqText,
+        deleteFaq,
         indexFaq: async (faq: {_id: string; answer: string}) => {
             await onIndex?.()
             indexed.push(faq._id)
@@ -109,7 +117,9 @@ beforeEach(async () => {
             locks.set(name, owner)
             return true
         },
-        releaseLock: async (name: string, owner: string) => void (locks.get(name) === owner && locks.delete(name))
+        releaseLock: async (name: string, owner: string) => void (locks.get(name) === owner && locks.delete(name)),
+        notifyProject: async () => {},
+        sendEscalationWebhook: async () => {}
     })
 })
 
@@ -121,9 +131,9 @@ afterAll(() => {
 })
 
 describe("adding an answered question to the FAQ later", () => {
-    const add = async (qid: string, user = replier, id = "p1") => {
+    const add = async (qid: string, user = replier, id = "p1", body: object = {}) => {
         const {default: handler} = await import("../server/api/projects/[id]/questions/[qid]/faq.post")
-        return handler(event({id, qid}, user))
+        return handler(event({id, qid}, user, {body: {answeredAt: minute(5).toISOString(), ...body}}))
     }
 
     test("is refused without the escalated questions permission, or for a question of another project", async () => {
@@ -221,6 +231,112 @@ describe("adding an answered question to the FAQ later", () => {
         expect(await add("answered")).toMatchObject({indexError: "no embeddings", question: {faqId: expect.any(String)}})
     })
 
+    test.each([{answeredAt: undefined}, {answeredAt: null}, {answeredAt: "yesterday"}, {answeredAt: {$gt: ""}}, {allowUserSpecific: "yes"}])("refuses the body %p", async (body) => {
+        await expect(add("answered", replier, "p1", body)).rejects.toThrow()
+        expect(await db.faqs.countDocuments({})).toBe(0)
+    })
+
+    describe("when the question is user specific", () => {
+        const unconfirmed = {statusCode: 409, data: {code: USER_SPECIFIC_CODE}}
+        const expectNothingAdded = async (qid = "answered") => {
+            expect(await db.faqs.countDocuments({})).toBe(0)
+            const question = await get(qid)
+            expect(question.faqId).toBeUndefined()
+            expect(question.sending).toEqual(question.sending && [])
+        }
+
+        test("is refused until it is confirmed", async () => {
+            await db.questions.updateOne({_id: "answered"}, {$set: {userSpecific: true}})
+            await expect(add("answered")).rejects.toMatchObject(unconfirmed)
+            await expect(add("answered", replier, "p1", {allowUserSpecific: false})).rejects.toMatchObject(unconfirmed)
+            await expectNothingAdded()
+            expect((await add("answered", replier, "p1", {allowUserSpecific: true})).question.faqId).toBeString()
+        })
+
+        test.each([true, false, undefined])("waits for a classification running on another server that decides %p", async (userSpecific) => {
+            await db.questions.updateOne({_id: "answered"}, {$set: {classifyingAt: new Date()}})
+            const adding = add("answered").then(
+                () => "added",
+                (err: any) => err.data?.code
+            )
+            await Bun.sleep(20)
+            expect(await db.faqs.countDocuments({})).toBe(0)
+            await db.questions.updateOne({_id: "answered"}, {...(userSpecific === undefined ? {} : {$set: {userSpecific}}), $unset: {classifyingAt: ""}})
+            expect(await adding).toBe(userSpecific ? USER_SPECIFIC_CODE : "added")
+            if (userSpecific) await expectNothingAdded()
+        })
+
+        test("a classification that never finished is not waited for", async () => {
+            await db.questions.updateOne({_id: "answered"}, {$set: {classifyingAt: minute(1)}})
+            expect((await add("answered")).question.faqId).toBeString()
+        })
+
+        test("waits for the classification of a question a bot answered right away", async () => {
+            let decide!: () => void
+            const decided = new Promise<void>((resolve) => (decide = resolve))
+            globals.projectModel = async () => "model"
+            globals.chatCompletion = async ({log}: any) => {
+                if (log.action !== "Questions.classify") return {content: "0"}
+                await decided
+                return {content: `{"userSpecific": true}`}
+            }
+            const project = await db.projects.findOne({_id: "p1"})
+            const {_id} = await createQuestion({project, session: await db.sessions.findOne({_id: "s1"}), question: "Why was I charged twice?", reason: "user_request"})
+            await replyToQuestion({questionId: _id, answer: "Refunded.", author, addToFaq: false, notifyVisitor: false})
+            const adding = add(_id, replier, "p1", {answeredAt: (await get(_id)).answeredAt.toISOString()}).catch((err: unknown) => err)
+            await Bun.sleep(20)
+            decide()
+            expect(await adding).toMatchObject(unconfirmed)
+            await expectNothingAdded(_id)
+        })
+    })
+
+    describe("when a follow-up replaces the reviewed answer", () => {
+        const changed = {statusCode: 409, data: {code: ANSWER_CHANGED_CODE}}
+        const followUp = () => replyToQuestion({questionId: "answered", answer: "Use the new page.", author, addToFaq: false, notifyVisitor: false})
+        const translateAfter = async (task: () => Promise<unknown>) => {
+            await db.projects.updateOne({_id: "p1"}, {$set: {autoTranslate: true}})
+            let done: Promise<unknown> | undefined
+            globals.chatCompletion = async ({messages}: any) => {
+                await (done ??= task())
+                return {content: messages[1].content}
+            }
+        }
+
+        test("before the request is handled, it is refused until the new one is reviewed", async () => {
+            await followUp()
+            await expect(add("answered")).rejects.toMatchObject(changed)
+            expect(await db.faqs.countDocuments({})).toBe(0)
+            const {faq} = await add("answered", replier, "p1", {answeredAt: (await get("answered")).answeredAt.toISOString()})
+            expect(faq.answer).toBe("Use the new page.")
+        })
+
+        test("while the entry is translated, nothing is added or left behind", async () => {
+            await translateAfter(followUp)
+            await expect(add("answered")).rejects.toMatchObject(changed)
+            expect(await db.faqs.countDocuments({})).toBe(0)
+            const question = await get("answered")
+            expect(question).toMatchObject({answer: "Use the new page.", sending: []})
+            expect(question.faqId).toBeUndefined()
+        })
+
+        test("while the entry is translated, the one learned from the conversation is kept", async () => {
+            await db.faqs.insertOne({_id: "learned", projectId: "p1", question: "How to export?", answer: "Learned.", createdAt: minute(4), updatedAt: minute(4)})
+            await db.sessions.updateOne({_id: "s1"}, {$set: {learnedFaqId: "learned"}})
+            await translateAfter(followUp)
+            await expect(add("answered")).rejects.toMatchObject(changed)
+            expect(await db.faqs.find({}).toArray()).toEqual([expect.objectContaining({_id: "learned", answer: "Learned."})])
+            expect((await db.sessions.findOne({_id: "s1"})).learnedFaqId).toBe("learned")
+            expect((await get("answered")).faqId).toBeUndefined()
+        })
+
+        test("a follow-up added to the FAQ itself still is", async () => {
+            const {faq} = await replyToQuestion({questionId: "answered", answer: "Use the new page.", author, addToFaq: true, notifyVisitor: false})
+            expect(faq?.answer).toBe("Use the new page.")
+            expect((await get("answered")).faqId).toBe(faq?._id)
+        })
+    })
+
     test("a question whose entry was deleted can be added again", async () => {
         await db.questions.updateOne({_id: "in-faq"}, {$unset: {faqId: ""}})
         expect((await add("in-faq")).question.faqId).toBeString()
@@ -257,18 +373,18 @@ describe("an entry learned from the conversation that several answers could reus
 
     test("a reply that got it first isn't overwritten by a slower request for the same question", async () => {
         afterLearnedRead(reply)
-        await expect(addAnswerToFaq("answered", "admin")).rejects.toMatchObject({statusCode: 409})
+        await expect(addAnswerToFaq("answered", "admin", reviewed)).rejects.toMatchObject({statusCode: 409})
         expect(await entry("answered")).toMatchObject({_id: "learned", answer: "Use Export."})
         expect(await db.faqs.countDocuments({})).toBe(1)
         await expectConsistent()
     })
 
     test.each(["one after the other", "at the same time"])("two questions of the conversation get an entry each, added %s", async (order) => {
-        const second = () => addAnswerToFaq("second", "admin")
-        if (order === "at the same time") await Promise.all([addAnswerToFaq("answered", "admin"), second()])
+        const second = () => addAnswerToFaq("second", "admin", reviewed)
+        if (order === "at the same time") await Promise.all([addAnswerToFaq("answered", "admin", reviewed), second()])
         else {
             afterLearnedRead(second)
-            await addAnswerToFaq("answered", "admin")
+            await addAnswerToFaq("answered", "admin", reviewed)
         }
         expect((await entry("answered")).answer).toContain(ENGLISH)
         expect((await entry("second")).answer).toBe("Use Import.")
@@ -298,19 +414,19 @@ describe("an entry learned from the conversation that several answers could reus
         db.faqs.updateOne = async () => {
             throw new Error("write failed")
         }
-        await expect(addAnswerToFaq("answered", "admin")).rejects.toThrow("write failed")
+        await expect(addAnswerToFaq("answered", "admin", reviewed)).rejects.toThrow("write failed")
         expect(await get("answered")).toMatchObject({sending: []})
         expect((await get("answered")).faqId).toBeUndefined()
         expect((await db.sessions.findOne({_id: "s1"})).learnedFaqId).toBe("learned")
         await expectConsistent()
         db.faqs.updateOne = update
-        expect((await addAnswerToFaq("answered", "admin")).faq._id).toBe("learned")
+        expect((await addAnswerToFaq("answered", "admin", reviewed)).faq._id).toBe("learned")
         await expectConsistent()
     })
 
     test("a server that stopped after linking it leaves a valid entry no other question or learning takes", async () => {
         await db.questions.updateOne({_id: "answered"}, {$set: {faqId: "learned"}})
-        expect((await addAnswerToFaq("second", "admin")).faq._id).not.toBe("learned")
+        expect((await addAnswerToFaq("second", "admin", reviewed)).faq._id).not.toBe("learned")
         expect(await entry("answered")).toMatchObject({_id: "learned", answer: LEARNED})
         await expectConsistent()
     })
@@ -321,7 +437,7 @@ describe("an entry learned from the conversation that several answers could reus
             return false
         }
         try {
-            expect((await addAnswerToFaq("answered", "admin")).faq._id).not.toBe("learned")
+            expect((await addAnswerToFaq("answered", "admin", reviewed)).faq._id).not.toBe("learned")
         } finally {
             setSystemTime()
         }

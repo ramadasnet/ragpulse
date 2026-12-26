@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {ArrowLeft, BookOpen, BookPlus, Check, CheckCircle2, Inbox, Languages, MessageSquareReply, MessagesSquare, RotateCcw, Send, Trash2, XCircle} from "@lucide/vue"
 import {MAX_QUESTION_IDS, type AnswerEmailStatus, type ChatMessage, type Faq, type Question, type QuestionStatus} from "#shared/types"
+import {USER_SPECIFIC_CODE} from "#shared/utils/answer-faq"
 import {languageName} from "#shared/utils/languages"
 
 /** `faq` lists the questions added to the FAQ, whatever their status */
@@ -237,17 +238,29 @@ async function setStatus(status: "open" | "dismissed") {
     await afterChange()
 }
 
-/** Adds the answer of an answered question to the FAQ, when replying didn't. */
+/** Adds the answer of an answered question to the FAQ, when replying didn't. Only the answer shown now is added, never a later one. */
 async function addToFaq() {
     const q = selected.value
     if (!q || mutating.value) return
-    if (q.userSpecific) {
-        const ok = await confirm({title: "Add to FAQ?", message: "This question is tagged as specific to this visitor. Its answer will be used to answer other visitors too.", confirmLabel: "Add to FAQ"})
-        if (!ok || mutating.value) return
+    const text = q.question.length > 200 ? `${q.question.slice(0, 200)}…` : q.question
+    const confirmUserSpecific = async () => (await confirm({title: "Add to FAQ?", message: `“${text}” is tagged as specific to this visitor. Its answer will be used to answer other visitors too.`, confirmLabel: "Add to FAQ"})) && !mutating.value
+    const add = (allowUserSpecific: boolean) =>
+        faqAction.run(() =>
+            $fetch<{question: Question; faq: Faq; indexError?: string}>(`${base.value}/${q._id}/faq`, {method: "POST", body: {answeredAt: q.answeredAt, allowUserSpecific}}).catch((err) => {
+                if (err?.data?.data?.code === USER_SPECIFIC_CODE) return "unconfirmed" as const
+                throw err
+            })
+        )
+    if (q.userSpecific && !(await confirmUserSpecific())) return
+    let res = await add(!!q.userSpecific)
+    if (res === "unconfirmed") {
+        // Tagged after the question was listed
+        await poll()
+        if (!(await confirmUserSpecific())) return
+        res = await add(true)
     }
-    const res = await faqAction.run(() => $fetch<{question: Question; faq: Faq; indexError?: string}>(`${base.value}/${q._id}/faq`, {method: "POST"}))
-    if (!res) {
-        // Refused when the question changed meanwhile: added by somebody else, dismissed, reopened or deleted
+    if (!res || res === "unconfirmed") {
+        // Refused when the question changed meanwhile: answered again, added by somebody else, dismissed, reopened or deleted
         await poll()
         return
     }

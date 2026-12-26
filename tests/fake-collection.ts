@@ -71,7 +71,7 @@ export function fakeCollection() {
         const cursor = {
             sort: (order: Record<string, 1 | -1>) => {
                 const [key, direction] = Object.entries(order)[0]!
-                list = [...list].sort((a, b) => (time(a[key]) - time(b[key])) * direction)
+                list = [...list].sort((a, b) => (time(a[key]) < time(b[key]) ? -1 : time(a[key]) > time(b[key]) ? 1 : 0) * direction)
                 return cursor
             },
             limit: (n: number) => {
@@ -96,6 +96,11 @@ export function fakeCollection() {
         updateOne: async (filter: Doc, change: unknown) => {
             const count = update(filter, change).before ? 1 : 0
             return {matchedCount: count, modifiedCount: count}
+        },
+        updateMany: async (filter: Doc, change: unknown) => {
+            const found = docs.filter((doc) => matches(doc, filter))
+            for (const doc of found) apply(doc, change, filter)
+            return {matchedCount: found.length, modifiedCount: found.length}
         },
         findOneAndUpdate: async (filter: Doc, change: unknown, {returnDocument}: {returnDocument: "before" | "after"}) => update(filter, change)[returnDocument],
         deleteOne: async (filter: Doc) => {

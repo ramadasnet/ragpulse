@@ -41,20 +41,6 @@ async function tryIndexFaq(faq: Faq): Promise<{indexed: boolean; warning?: strin
     }
 }
 
-/** Serializes in-process operations per FAQ entry so an update can never interleave with a delete or another update (and resurrect a deleted index chunk). */
-const faqLocks = new Map<string, Promise<unknown>>()
-async function withFaqLock<T>(faqId: string, fn: () => Promise<T>): Promise<T> {
-    const previous = faqLocks.get(faqId) ?? Promise.resolve()
-    const run = previous.catch(() => undefined).then(fn)
-    const tail = run.catch(() => undefined)
-    faqLocks.set(faqId, tail)
-    try {
-        return await run
-    } finally {
-        if (faqLocks.get(faqId) === tail) faqLocks.delete(faqId)
-    }
-}
-
 const DOCUMENT_DEFAULT_CHARS = 20000
 const DOCUMENT_MAX_CHARS = 50000
 
@@ -260,14 +246,10 @@ export function registerMcpKnowledgeTools(server: McpServer, ctx: McpContext) {
                 const patch: Partial<Faq> = {updatedAt: new Date()}
                 if (question !== undefined) patch.question = faqTextToMarkdown(question)
                 if (answer !== undefined) patch.answer = faqTextToMarkdown(answer)
-                return withFaqLock(faq_id, async () => {
-                    const faq = await faqs.findOneAndUpdate({_id: faq_id, projectId: project._id}, {$set: patch}, {returnDocument: "after"})
-                    if (!faq) throw new McpToolError(`FAQ "${faq_id}" not found in project ${project.title}.`)
-                    const {indexed, warning} = await tryIndexFaq(faq)
-                    // A failed re-index must not leave the previous answer searchable
-                    if (!indexed) await removeFaqIndex(faq._id).catch((err) => logger.error("MCP.knowledge", `Could not drop stale FAQ index for ${faq._id}`, err))
-                    return mcpOk(indexed ? `FAQ entry ${faq._id} updated.` : `FAQ entry ${faq._id} updated. ${warning}`, {faq: faqView(faq), indexed, warning})
-                })
+                const faq = await faqs.findOneAndUpdate({_id: faq_id, projectId: project._id}, {$set: patch}, {returnDocument: "after"})
+                if (!faq) throw new McpToolError(`FAQ "${faq_id}" not found in project ${project.title}.`)
+                const {indexed, warning} = await tryIndexFaq(faq)
+                return mcpOk(indexed ? `FAQ entry ${faq._id} updated.` : `FAQ entry ${faq._id} updated. ${warning}`, {faq: faqView(faq), indexed, warning})
             })
     )
 
@@ -285,16 +267,8 @@ export function registerMcpKnowledgeTools(server: McpServer, ctx: McpContext) {
         ({project_id, faq_id}) =>
             mcpSafely(ctx, "delete_faq", async () => {
                 const project = await mcpProject(ctx, project_id, "sources:manage")
-                const {faqs, questions} = await useCollections()
-                return withFaqLock(faq_id, async () => {
-                    // The row goes last: if cleanup fails the entry still exists and the delete can simply be retried
-                    const faq = await faqs.findOne({_id: faq_id, projectId: project._id}, {projection: {_id: 1}})
-                    if (!faq) throw new McpToolError(`FAQ "${faq_id}" not found in project ${project.title}.`)
-                    await removeFaqIndex(faq_id)
-                    await questions.updateMany({projectId: project._id, faqId: faq_id}, {$unset: {faqId: ""}})
-                    await faqs.deleteOne({_id: faq_id, projectId: project._id})
-                    return mcpOk(`FAQ entry ${faq_id} deleted from ${project.title}.`, {faqId: faq_id, deleted: true})
-                })
+                if (!(await deleteFaq(project._id, faq_id))) throw new McpToolError(`FAQ "${faq_id}" not found in project ${project.title}.`)
+                return mcpOk(`FAQ entry ${faq_id} deleted from ${project.title}.`, {faqId: faq_id, deleted: true})
             })
     )
 }

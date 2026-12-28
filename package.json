@@ -33,7 +33,7 @@
         "linkedom": "^0.18.15",
         "marked": "^18.4.4",
         "mongodb": "^7.10.1",
-        "nodemailer": "^10.6.11",
+        "nodemailer": "^11.4.1",
         "nuxt": "^4.7.1",
         "nuxt-auth-utils": "^0.6.5",
         "setmeup": "2.1.1",
@@ -47,7 +47,6 @@
         "@nuxt/kit": "^4.7.1",
         "@types/bun": "^1.5.0",
         "@types/geoip-country": "^5.0.0",
-        "@types/nodemailer": "^8.0.2",
         "@types/turndown": "^5.0.6",
         "prettier": "^3.10.3",
         "typescript": "npm:typescript-native-bridge@6.0.3-tsgo.7.1.2.bridge.3",
@@ -66,5 +65,5 @@
         "bracketSpacing": false,
         "printWidth": 250
     },
-    "version": "26.527.203"
+    "version": "26.531.201"
 }

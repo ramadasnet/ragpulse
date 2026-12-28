@@ -151,6 +151,48 @@ function png(width = 4, height = 4): Uint8Array {
     return b
 }
 
+/** Minimal valid PDF 1.4 with a document-level embedded file (in `/Names/EmbeddedFiles`). */
+function pdfWithAttachment(filename: string, content: Uint8Array | null): Uint8Array {
+    const parts: Uint8Array[] = []
+    const offsets: number[] = []
+    let length = 0
+    const push = (chunk: string | Uint8Array) => {
+        const bytes = typeof chunk === "string" ? strToU8(chunk) : chunk
+        parts.push(bytes)
+        length += bytes.length
+    }
+    const addObj = (body: string | Array<string | Uint8Array>) => {
+        offsets.push(length)
+        const id = offsets.length
+        push(`${id} 0 obj\n`)
+        if (typeof body === "string") push(body)
+        else for (const chunk of body) push(chunk)
+        push("\nendobj\n")
+        return id
+    }
+    push("%PDF-1.4\n")
+    // 1: Catalog, 2: Pages, 3: Page, 4: FileSpec, 5: EmbeddedFile stream (optional)
+    addObj("<</Type/Catalog/Pages 2 0 R/Names<</EmbeddedFiles<</Names[(att1) 4 0 R]>>>>>>")
+    addObj("<</Type/Pages/Kids[3 0 R]/Count 1>>")
+    addObj("<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>")
+    const escaped = filename.replace(/([\\()])/g, "\\$1")
+    addObj(content === null ? `<</Type/Filespec/F(${escaped})/UF(${escaped})>>` : `<</Type/Filespec/F(${escaped})/UF(${escaped})/EF<</F 5 0 R>>>>`)
+    if (content !== null) {
+        addObj([`<</Type/EmbeddedFile/Length ${content.length}>>\nstream\n`, content, "\nendstream"])
+    }
+    const xrefOffset = length
+    push(`xref\n0 ${offsets.length + 1}\n0000000000 65535 f \n`)
+    for (const off of offsets) push(`${String(off).padStart(10, "0")} 00000 n \n`)
+    push(`trailer\n<</Size ${offsets.length + 1}/Root 1 0 R>>\nstartxref\n${xrefOffset}\n%%EOF\n`)
+    const out = new Uint8Array(length)
+    let at = 0
+    for (const p of parts) {
+        out.set(p, at)
+        at += p.length
+    }
+    return out
+}
+
 describe("scanUpload", () => {
     test("valid PNG is an image", async () => {
         expect(await scanUpload("photo.png", png())).toMatchObject({kind: "image", mime: "image/png"})
@@ -235,6 +277,23 @@ describe("scanUpload", () => {
     test("a PDF with JavaScript or OpenAction is active content", async () => {
         const pdf = strToU8("%PDF-1.4\n1 0 obj<</OpenAction<</JavaScript(app.alert)>>>>endobj")
         expect(await scanUpload("doc.pdf", pdf)).toEqual({malicious: "active_content"})
+    })
+    test("a PDF with a blocked-extension attachment is active content", async () => {
+        const pdf = pdfWithAttachment("payload.exe", strToU8("not even executable bytes"))
+        expect(await scanUpload("doc.pdf", pdf)).toEqual({malicious: "active_content"})
+    })
+    test("a PDF with an executable disguised under a harmless attachment name is active content", async () => {
+        const elf = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0])
+        const pdf = pdfWithAttachment("notes.txt", elf)
+        expect(await scanUpload("doc.pdf", pdf)).toEqual({malicious: "active_content"})
+    })
+    test("a PDF with a harmless attachment passes", async () => {
+        const pdf = pdfWithAttachment("notes.txt", strToU8("just plain text"))
+        expect(await scanUpload("doc.pdf", pdf)).toEqual({kind: "pdf", mime: "application/pdf"})
+    })
+    test("a PDF with an unreadable attachment is rejected", async () => {
+        const pdf = pdfWithAttachment("notes.txt", null)
+        expect(await scanUpload("doc.pdf", pdf)).toEqual({rejected: "This PDF is damaged or not supported"})
     })
     test("a PDF whose object stream inflates past the budget is rejected", async () => {
         const payload = deflateSync(new Uint8Array(11 * 1024 * 1024))

@@ -4,6 +4,7 @@ import {inflateSync} from "node:zlib"
 import {unzipSync} from "fflate"
 import {DOMParser} from "linkedom"
 import {getResolvedPDFJS} from "unpdf"
+import type {DocumentInitParameters, PDFDocumentLoadingTask, PDFDocumentProxy} from "unpdf/pdfjs"
 import type {UploadThreat} from "#shared/types"
 import {isBlockedUploadExtension, UPLOAD_IMAGE_EXTENSIONS, uploadExtension} from "../../shared/utils/uploads"
 import {DOCX_MIME, imageSize, PPTX_MIME, XLSX_MIME} from "./ingest/binary"
@@ -354,9 +355,9 @@ function canCompileWasm(): boolean {
 }
 
 /** The pdf.js loading task with the same options as unpdf's getDocumentProxy, so a timeout can cancel the parse while the document is still loading. */
-async function pdfLoadingTask(data: Uint8Array, options: Record<string, unknown>): Promise<any> {
+async function pdfLoadingTask(data: Uint8Array, options: DocumentInitParameters): Promise<PDFDocumentLoadingTask> {
     const {getDocument} = await getResolvedPDFJS()
-    let nodeDefaults: Record<string, unknown> = {}
+    let nodeDefaults: DocumentInitParameters = {}
     try {
         const nodeProcess = globalThis.process as any
         const {dirname, join} = nodeProcess.getBuiltinModule("node:path")
@@ -374,16 +375,25 @@ async function pdfLoadingTask(data: Uint8Array, options: Record<string, unknown>
 }
 
 /** Scripts and attachments as the PDF parser sees them. */
-async function inspectPdf(b: Uint8Array, onTask: (task: any) => void): Promise<ScanResult> {
+async function inspectPdf(b: Uint8Array, onTask: (task: PDFDocumentLoadingTask) => void): Promise<ScanResult> {
     // pdf.js may detach the buffer it receives
     const task = await pdfLoadingTask(b.slice(), {maxImageSize: 16_777_216})
     onTask(task)
-    const pdf: any = await task.promise
+    const pdf: PDFDocumentProxy = await task.promise
     try {
         if (await pdf.getJSActions()) return {malicious: "active_content"}
-        const attachments = Object.values((await pdf.getAttachments()) ?? {}) as Array<{filename?: string; content?: Uint8Array}>
-        for (const a of attachments) {
-            if (isBlockedUploadExtension(uploadExtension(String(a.filename ?? ""))) || (a.content && isExecutable(a.content))) return {malicious: "active_content"}
+        const attachments = await pdf.getAttachments()
+        if (attachments) {
+            if (attachments.size > MAX_PDF_STREAMS) return {rejected: "This PDF is too complex to be checked"}
+            let totalBytes = 0
+            for (const [id, a] of attachments) {
+                if (isBlockedUploadExtension(uploadExtension(String(a.filename ?? "")))) return {malicious: "active_content"}
+                const content = a.content ?? (await pdf.getAttachmentContent(id))
+                if (!content) return {rejected: "This PDF is damaged or not supported"}
+                totalBytes += content.byteLength
+                if (totalBytes > MAX_PDF_INFLATED_BYTES) return {rejected: "This PDF is too complex to be checked"}
+                if (isExecutable(content)) return {malicious: "active_content"}
+            }
         }
         return {kind: "pdf", mime: "application/pdf"}
     } finally {

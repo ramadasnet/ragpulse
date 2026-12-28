@@ -32,13 +32,13 @@
         "ipaddr.js": "^2.5.0",
         "linkedom": "^0.18.15",
         "marked": "^18.4.4",
-        "mongodb": "^7.10.1",
+        "mongodb": "^8.0.0",
         "nodemailer": "^11.4.1",
         "nuxt": "^4.7.1",
         "nuxt-auth-utils": "^0.6.5",
         "setmeup": "2.1.1",
         "turndown": "^7.2.5",
-        "unpdf": "^2.2.3",
+        "unpdf": "^3.1.0",
         "vue": "^3.5.48",
         "vue-router": "^5.7.7",
         "zod": "^4.6.7"
@@ -65,5 +65,5 @@
         "bracketSpacing": false,
         "printWidth": 250
     },
-    "version": "26.531.201"
+    "version": "26.532.11"
 }

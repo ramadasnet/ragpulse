@@ -323,16 +323,24 @@ async function scanPdf(b: Uint8Array): Promise<ScanResult> {
         }
     }
     let timer: ReturnType<typeof setTimeout> | undefined
-    let task: {destroy: () => Promise<void>} | undefined
+    let task: PDFDocumentLoadingTask | undefined
+    let timedOut = false
     try {
         const timeout = new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
+                timedOut = true
                 // Actually cancel the parse: without destroy pdf.js keeps running after the race is lost
                 void task?.destroy().catch(() => {})
                 reject(new Error("timeout"))
             }, PDF_TIMEOUT_MS)
         })
-        return await Promise.race([inspectPdf(b, (t) => (task = t)), timeout])
+        return await Promise.race([
+            inspectPdf(b, (t) => {
+                task = t
+                if (timedOut) void t.destroy().catch(() => {})
+            }),
+            timeout
+        ])
     } catch (err: any) {
         if (err?.name === "PasswordException") return {rejected: "Password protected files can't be checked and are not accepted"}
         return {rejected: "This PDF is damaged or not supported"}
@@ -378,9 +386,9 @@ async function pdfLoadingTask(data: Uint8Array, options: DocumentInitParameters)
 async function inspectPdf(b: Uint8Array, onTask: (task: PDFDocumentLoadingTask) => void): Promise<ScanResult> {
     // pdf.js may detach the buffer it receives
     const task = await pdfLoadingTask(b.slice(), {maxImageSize: 16_777_216})
-    onTask(task)
-    const pdf: PDFDocumentProxy = await task.promise
     try {
+        onTask(task)
+        const pdf: PDFDocumentProxy = await task.promise
         if (await pdf.getJSActions()) return {malicious: "active_content"}
         const attachments = await pdf.getAttachments()
         if (attachments) {

@@ -1,4 +1,4 @@
-import {afterEach, describe, expect, mock, test} from "bun:test"
+import {afterEach, describe, expect, mock, spyOn, test} from "bun:test"
 import {deflateSync} from "node:zlib"
 import {strToU8, zipSync} from "fflate"
 
@@ -193,6 +193,18 @@ function pdfWithAttachment(filename: string, content: Uint8Array | null): Uint8A
     return out
 }
 
+async function pdfPrototypes() {
+    const {getResolvedPDFJS} = await import("unpdf")
+    const {getDocument} = await getResolvedPDFJS()
+    const probe = getDocument({data: pdfWithAttachment("probe.txt", strToU8("ok"))})
+    try {
+        const doc = await probe.promise
+        return {taskProto: Object.getPrototypeOf(probe), docProto: Object.getPrototypeOf(doc)}
+    } finally {
+        await probe.destroy()
+    }
+}
+
 describe("scanUpload", () => {
     test("valid PNG is an image", async () => {
         expect(await scanUpload("photo.png", png())).toMatchObject({kind: "image", mime: "image/png"})
@@ -294,6 +306,57 @@ describe("scanUpload", () => {
     test("a PDF with an unreadable attachment is rejected", async () => {
         const pdf = pdfWithAttachment("notes.txt", null)
         expect(await scanUpload("doc.pdf", pdf)).toEqual({rejected: "This PDF is damaged or not supported"})
+    })
+    test("a damaged PDF is rejected and destroys its pdf.js loading task", async () => {
+        const {taskProto} = await pdfPrototypes()
+        const destroyedTasks: Array<{destroyed: boolean}> = []
+        const realDestroy = taskProto.destroy
+        const destroySpy = spyOn(taskProto, "destroy").mockImplementation(function (this: any) {
+            destroyedTasks.push(this)
+            return realDestroy.call(this)
+        })
+        try {
+            const damaged = strToU8("%PDF-1.4\nnot a valid pdf structure")
+            expect(await scanUpload("damaged.pdf", damaged)).toEqual({rejected: "This PDF is damaged or not supported"})
+            expect(destroySpy).toHaveBeenCalledTimes(1)
+            expect(destroyedTasks[0]?.destroyed).toBe(true)
+        } finally {
+            destroySpy.mockRestore()
+        }
+    })
+    test("a valid PDF destroys its pdf.js loading task on normal completion", async () => {
+        const {taskProto} = await pdfPrototypes()
+        const destroyedTasks: Array<{destroyed: boolean}> = []
+        const realDestroy = taskProto.destroy
+        const destroySpy = spyOn(taskProto, "destroy").mockImplementation(function (this: any) {
+            destroyedTasks.push(this)
+            return realDestroy.call(this)
+        })
+        try {
+            const pdf = pdfWithAttachment("notes.txt", strToU8("just plain text"))
+            expect(await scanUpload("doc.pdf", pdf)).toEqual({kind: "pdf", mime: "application/pdf"})
+            expect(destroySpy).toHaveBeenCalledTimes(1)
+            expect(destroyedTasks[0]?.destroyed).toBe(true)
+        } finally {
+            destroySpy.mockRestore()
+        }
+    })
+    test("a post-load PDF inspection error destroys the task without masking the original error", async () => {
+        const {taskProto, docProto} = await pdfPrototypes()
+        const realDestroy = taskProto.destroy
+        const destroySpy = spyOn(taskProto, "destroy").mockImplementationOnce(async function (this: any) {
+            await realDestroy.call(this)
+            throw new Error("cleanup failed")
+        })
+        const jsSpy = spyOn(docProto, "getJSActions").mockRejectedValueOnce(Object.assign(new Error("Password required"), {name: "PasswordException"}))
+        try {
+            const pdf = pdfWithAttachment("notes.txt", strToU8("just plain text"))
+            expect(await scanUpload("locked.pdf", pdf)).toEqual({rejected: "Password protected files can't be checked and are not accepted"})
+            expect(destroySpy).toHaveBeenCalledTimes(1)
+        } finally {
+            jsSpy.mockRestore()
+            destroySpy.mockRestore()
+        }
     })
     test("a PDF whose object stream inflates past the budget is rejected", async () => {
         const payload = deflateSync(new Uint8Array(11 * 1024 * 1024))

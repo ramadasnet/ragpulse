@@ -295,33 +295,597 @@ function isCompoundFile(b: Uint8Array): boolean {
 // ---------- PDF ----------
 
 const PDF_ACTIVE_RE = /\/(?:JavaScript|Launch|RichMedia|GoToE)(?![A-Za-z0-9])/
+const MAX_PDF_PARSE_DEPTH = 32
+const MAX_PDF_REF_DEPTH = 8
+const PDF_EF_PLATFORM_KEYS = ["UF", "F", "Unix", "Mac", "DOS"] as const
 
 /** PDF names may escape characters (`/J#61vaScript`). */
 function unescapePdfNames(raw: string): string {
     return raw.replace(/#([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
 }
 
+interface PdfStream {
+    kind: "stream"
+    dict: Map<string, PdfValue>
+    dataStart: number
+    dataEnd: number
+    raw: string
+    bytes: Uint8Array
+}
+
+type PdfValue = {kind: "name"; value: string} | {kind: "int"; value: number} | {kind: "ref"; obj: number} | {kind: "array"; items: PdfValue[]} | {kind: "dict"; entries: Map<string, PdfValue>} | PdfStream | {kind: "null"} | {kind: "other"}
+
+interface PdfPreScan {
+    hasEncrypt: boolean
+    unvalidatedObjStm: boolean
+    unvalidatedEmbedded: boolean
+    unresolvedEf: boolean
+    malformed: boolean
+    validatedEmbeddedCount: number
+}
+
+function isPdfWs(code: number): boolean {
+    return code === 0x00 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d || code === 0x20
+}
+
+function isPdfDelim(code: number): boolean {
+    return code === 0x28 || code === 0x29 || code === 0x3c || code === 0x3e || code === 0x5b || code === 0x5d || code === 0x7b || code === 0x7d || code === 0x2f || code === 0x25
+}
+
+function isPdfBoundary(raw: string, pos: number, limit: number): boolean {
+    if (pos >= limit) return true
+    const code = raw.charCodeAt(pos)
+    return isPdfWs(code) || isPdfDelim(code)
+}
+
+/** Skips PDF whitespace and `% ...` comments. */
+function skipPdfWs(raw: string, pos: number, limit: number): number {
+    while (pos < limit) {
+        const code = raw.charCodeAt(pos)
+        if (isPdfWs(code)) {
+            pos++
+            continue
+        }
+        if (code === 0x25) {
+            pos++
+            while (pos < limit) {
+                const c = raw.charCodeAt(pos++)
+                if (c === 0x0a || c === 0x0d) break
+            }
+            continue
+        }
+        break
+    }
+    return pos
+}
+
+/** Advances past the EOL after `stream` the same way pdf.js's `Lexer.skipToNextLine` does. */
+function skipPdfToNextLine(raw: string, pos: number, limit: number): number | undefined {
+    while (pos < limit) {
+        const code = raw.charCodeAt(pos++)
+        if (code === 0x0d) {
+            if (pos < limit && raw.charCodeAt(pos) === 0x0a) pos++
+            return pos
+        }
+        if (code === 0x0a) return pos
+    }
+    return undefined
+}
+
+function readPdfToken(raw: string, pos: number, limit: number): {token: string; end: number} {
+    let end = pos
+    while (end < limit) {
+        const code = raw.charCodeAt(end)
+        if (isPdfWs(code) || isPdfDelim(code)) break
+        end++
+    }
+    return {token: raw.slice(pos, end), end}
+}
+
+/** Returns the index right after `endstream` when it sits at `pos` (ignoring whitespace/comments), else -1. */
+function endstreamAt(raw: string, pos: number, limit: number): number {
+    const p = skipPdfWs(raw, pos, limit)
+    if (p + 9 <= limit && raw.startsWith("endstream", p) && isPdfBoundary(raw, p + 9, limit)) return p + 9
+    return -1
+}
+
+/** Matches pdf.js's fallback endstream scan (including its `endsteam`/`endstrea` whitespace tolerance). */
+function findEndstream(raw: string, from: number, limit: number): {end: number; after: number} | undefined {
+    const re = /endstream|endstrea(?=[ \t\r\n\f\0])|endsteam(?=[ \t\r\n\f\0])/g
+    re.lastIndex = from
+    const m = re.exec(raw)
+    if (!m || m.index + m[0].length > limit) return undefined
+    return {end: m.index, after: m.index + m[0].length}
+}
+
+/** Parses one PDF value (including inline streams, which pdf.js accepts inside dictionaries). */
+function readPdfValue(raw: string, bytes: Uint8Array, pos: number, streams: PdfStream[], depth = 0, limit = raw.length): {value: PdfValue; end: number} | undefined {
+    if (depth > MAX_PDF_PARSE_DEPTH) return undefined
+    pos = skipPdfWs(raw, pos, limit)
+    if (pos >= limit) return undefined
+    const ch = raw.charCodeAt(pos)
+    // Literal string (...)
+    if (ch === 0x28) {
+        let p = pos + 1
+        let parens = 1
+        while (p < limit && parens > 0) {
+            const c = raw.charCodeAt(p++)
+            if (c === 0x5c) {
+                if (p < limit) p++
+            } else if (c === 0x28) parens++
+            else if (c === 0x29) parens--
+        }
+        return parens === 0 ? {value: {kind: "other"}, end: p} : undefined
+    }
+    // Dictionary << ... >> (optionally followed by stream ... endstream) or hex string < ... >
+    if (ch === 0x3c) {
+        if (pos + 1 < limit && raw.charCodeAt(pos + 1) === 0x3c) {
+            let p = pos + 2
+            const entries = new Map<string, PdfValue>()
+            while (true) {
+                p = skipPdfWs(raw, p, limit)
+                if (p >= limit) return undefined
+                if (p + 1 < limit && raw.charCodeAt(p) === 0x3e && raw.charCodeAt(p + 1) === 0x3e) {
+                    p += 2
+                    break
+                }
+                if (raw.charCodeAt(p) !== 0x2f) return undefined
+                const keyTok = readPdfToken(raw, p + 1, limit)
+                const key = unescapePdfNames(keyTok.token)
+                const val = readPdfValue(raw, bytes, keyTok.end, streams, depth + 1, limit)
+                if (!val) return undefined
+                entries.set(key, val.value)
+                p = val.end
+            }
+            const afterDict = skipPdfWs(raw, p, limit)
+            if (afterDict + 6 <= limit && raw.startsWith("stream", afterDict) && isPdfBoundary(raw, afterDict + 6, limit)) {
+                const dataStart = skipPdfToNextLine(raw, afterDict + 6, limit)
+                if (dataStart === undefined) return undefined
+                const lenVal = entries.get("Length")
+                if (lenVal?.kind === "int" && lenVal.value >= 0 && dataStart + lenVal.value <= limit) {
+                    const afterEnd = endstreamAt(raw, dataStart + lenVal.value, limit)
+                    if (afterEnd >= 0) {
+                        const stream: PdfStream = {kind: "stream", dict: entries, dataStart, dataEnd: dataStart + lenVal.value, raw, bytes}
+                        streams.push(stream)
+                        return {value: stream, end: afterEnd}
+                    }
+                }
+                const found = findEndstream(raw, dataStart, limit)
+                if (!found) return undefined
+                const stream: PdfStream = {kind: "stream", dict: entries, dataStart, dataEnd: found.end, raw, bytes}
+                streams.push(stream)
+                return {value: stream, end: found.after}
+            }
+            return {value: {kind: "dict", entries}, end: p}
+        }
+        const close = raw.indexOf(">", pos + 1)
+        return close >= 0 && close < limit ? {value: {kind: "other"}, end: close + 1} : undefined
+    }
+    // Array [...]
+    if (ch === 0x5b) {
+        let p = pos + 1
+        const items: PdfValue[] = []
+        while (true) {
+            p = skipPdfWs(raw, p, limit)
+            if (p >= limit) return undefined
+            if (raw.charCodeAt(p) === 0x5d) return {value: {kind: "array", items}, end: p + 1}
+            const item = readPdfValue(raw, bytes, p, streams, depth + 1, limit)
+            if (!item) return undefined
+            items.push(item.value)
+            p = item.end
+        }
+    }
+    // Name /...
+    if (ch === 0x2f) {
+        const tok = readPdfToken(raw, pos + 1, limit)
+        return {value: {kind: "name", value: unescapePdfNames(tok.token)}, end: tok.end}
+    }
+    const {token, end} = readPdfToken(raw, pos, limit)
+    if (!token) return undefined
+    if (token === "null") return {value: {kind: "null"}, end}
+    if (/^\d+$/.test(token)) {
+        const p2 = skipPdfWs(raw, end, limit)
+        const t2 = readPdfToken(raw, p2, limit)
+        if (/^\d+$/.test(t2.token)) {
+            const p3 = skipPdfWs(raw, t2.end, limit)
+            const t3 = readPdfToken(raw, p3, limit)
+            if (t3.token === "R") return {value: {kind: "ref", obj: Number(token)}, end: t3.end}
+        }
+        return {value: {kind: "int", value: Number(token)}, end}
+    }
+    if (/^[+-]\d+$/.test(token)) return {value: {kind: "int", value: Number(token)}, end}
+    return {value: {kind: "other"}, end}
+}
+
+function addPdfObject(objects: Map<number, PdfValue[]>, objNum: number, value: PdfValue): void {
+    const list = objects.get(objNum)
+    if (list) list.push(value)
+    else objects.set(objNum, [value])
+}
+
+/** Resolves direct values or indirect reference chains across all incremental object versions. */
+function resolvePdfValues(value: PdfValue | undefined, objects: Map<number, PdfValue[]>, depth = 0): {values: PdfValue[]; unresolved: boolean} {
+    if (!value) return {values: [], unresolved: false}
+    if (value.kind !== "ref") return {values: [value], unresolved: false}
+    if (depth >= MAX_PDF_REF_DEPTH) return {values: [], unresolved: true}
+    const targets = objects.get(value.obj)
+    if (!targets?.length) return {values: [], unresolved: true}
+    const values: PdfValue[] = []
+    let unresolved = false
+    for (const target of targets) {
+        const res = resolvePdfValues(target, objects, depth + 1)
+        values.push(...res.values)
+        if (res.unresolved) unresolved = true
+    }
+    return {values, unresolved}
+}
+
+/** Single integer value from a dictionary entry, following indirect references. */
+function resolvePdfInt(value: PdfValue | undefined, objects: Map<number, PdfValue[]>): number | undefined {
+    const {values, unresolved} = resolvePdfValues(value, objects)
+    if (unresolved || values.length !== 1 || values[0]?.kind !== "int") return undefined
+    return values[0].value
+}
+
+/** Candidate raw byte slices for a stream, matching pdf.js's indirect `/Length` resolution before `endstream` fallback. */
+function pdfStreamSlices(stream: PdfStream, objects: Map<number, PdfValue[]>): Uint8Array[] {
+    const lenVal = stream.dict.get("Length")
+    if (lenVal?.kind === "ref") {
+        const resolved = resolvePdfValues(lenVal, objects)
+        const slices: Uint8Array[] = []
+        const seen = new Set<number>()
+        for (const v of resolved.values) {
+            if (v.kind !== "int" || v.value < 0 || stream.dataStart + v.value > stream.bytes.length) continue
+            if (endstreamAt(stream.raw, stream.dataStart + v.value, stream.raw.length) >= 0 && !seen.has(v.value)) {
+                seen.add(v.value)
+                slices.push(stream.bytes.subarray(stream.dataStart, stream.dataStart + v.value))
+            }
+        }
+        if (slices.length > 0) return slices
+    }
+    return [stream.bytes.subarray(stream.dataStart, stream.dataEnd)]
+}
+
+/** Whether a FlateDecode `/DecodeParms` (or `/DP`) entry is safe: absent, null, or Predictor <= 1 (no `PredictorStream` row allocation). */
+function isSafeFlateDecodeParms(rawDp: PdfValue | undefined, filterWasArray: boolean, objects: Map<number, PdfValue[]>): boolean {
+    if (!rawDp) return true
+    const resolved = resolvePdfValues(rawDp, objects)
+    if (resolved.unresolved) return false
+    for (const dp of resolved.values) {
+        if (dp.kind === "null") continue
+        if (filterWasArray && dp.kind === "array") {
+            if (dp.items.length > 1) return false
+            if (dp.items.length === 1 && !isSafeFlateDecodeParms(dp.items[0], false, objects)) return false
+            continue
+        }
+        if (dp.kind !== "dict") return false
+        const pred = dp.entries.get("Predictor")
+        if (!pred) continue
+        const predRes = resolvePdfValues(pred, objects)
+        if (predRes.unresolved) return false
+        for (const pv of predRes.values) {
+            if (pv.kind === "null") continue
+            if (pv.kind !== "int" || pv.value > 1) return false
+        }
+    }
+    return true
+}
+
+type StreamFilterKind = {mode: "none"} | {mode: "flate"} | {mode: "unsupported"}
+
+/** Resolves a stream's `/F` or `/Filter` entry: only uncompressed or single-stage FlateDecode without Predictor > 1 is allowed. */
+function classifyStreamFilter(dict: Map<string, PdfValue>, objects: Map<number, PdfValue[]>): StreamFilterKind {
+    const hasF = dict.has("F")
+    const hasFilter = dict.has("Filter")
+    const rawFilter = hasF ? dict.get("F") : dict.get("Filter")
+    if (!rawFilter) return {mode: "none"}
+    // Reject ambiguous streams carrying both /F and /Filter unless /F is null
+    if (hasF && hasFilter && rawFilter.kind !== "null") return {mode: "unsupported"}
+    const effective = hasF && rawFilter.kind === "null" && hasFilter ? dict.get("Filter") : rawFilter
+    const resolved = resolvePdfValues(effective, objects)
+    if (resolved.unresolved || resolved.values.length === 0) return {mode: "unsupported"}
+
+    let mode: "none" | "flate" | undefined
+    let anyArray = false
+    for (const f of resolved.values) {
+        let step: "none" | "flate"
+        if (f.kind === "null") {
+            step = "none"
+        } else if (f.kind === "name") {
+            if (f.value !== "FlateDecode" && f.value !== "Fl") return {mode: "unsupported"}
+            step = "flate"
+        } else if (f.kind === "array") {
+            anyArray = true
+            if (f.items.length === 0) {
+                step = "none"
+            } else if (f.items.length === 1) {
+                const elem = resolvePdfValues(f.items[0], objects)
+                if (elem.unresolved || elem.values.length === 0) return {mode: "unsupported"}
+                if (elem.values.some((v) => v.kind !== "name" || (v.value !== "FlateDecode" && v.value !== "Fl"))) return {mode: "unsupported"}
+                step = "flate"
+            } else {
+                return {mode: "unsupported"}
+            }
+        } else {
+            return {mode: "unsupported"}
+        }
+        if (mode && mode !== step) return {mode: "unsupported"}
+        mode = step
+    }
+    if (mode === "flate") {
+        const hasDp = dict.has("DP")
+        const hasDecodeParms = dict.has("DecodeParms")
+        const rawDp = hasDp ? dict.get("DP") : dict.get("DecodeParms")
+        if (hasDp && hasDecodeParms && rawDp?.kind !== "null") return {mode: "unsupported"}
+        const effectiveDp = hasDp && rawDp?.kind === "null" && hasDecodeParms ? dict.get("DecodeParms") : rawDp
+        if (!isSafeFlateDecodeParms(effectiveDp, anyArray, objects)) return {mode: "unsupported"}
+        return {mode: "flate"}
+    }
+    return {mode: "none"}
+}
+
+type BoundedStreamDecode = {status: "ok"; data: Uint8Array; bytes: number} | {status: "too_complex"} | {status: "unsupported"} | {status: "zlib_error"}
+
+/** Pre-decodes a PDF stream within per-stream and cumulative output budgets. */
+function decodeBoundedPdfStream(stream: PdfStream, objects: Map<number, PdfValue[]>, inflatedSoFar: number, tryFlateWhenUnfiltered = false): BoundedStreamDecode {
+    const filter = classifyStreamFilter(stream.dict, objects)
+    if (filter.mode === "unsupported") return {status: "unsupported"}
+    const slices = pdfStreamSlices(stream, objects)
+    let lastData: Uint8Array = new Uint8Array(0)
+    let bytesUsed = 0
+    for (const slice of slices) {
+        const remaining = MAX_PDF_INFLATED_BYTES - (inflatedSoFar + bytesUsed)
+        if (filter.mode === "none") {
+            if (tryFlateWhenUnfiltered && slice.byteLength > 0) {
+                // ObjStm streams in minimal PDFs may omit /Filter while still carrying Flate data
+                const limit = remaining <= 0 ? 1 : Math.min(MAX_PDF_STREAM_BYTES, remaining)
+                try {
+                    const inflated = inflateSync(slice, {maxOutputLength: limit})
+                    if (inflated.byteLength > remaining) return {status: "too_complex"}
+                    lastData = inflated
+                    bytesUsed += inflated.byteLength
+                    continue
+                } catch (err: any) {
+                    if (err?.code === "ERR_BUFFER_TOO_LARGE") return {status: "too_complex"}
+                }
+            }
+            if (slice.byteLength > remaining) return {status: "too_complex"}
+            lastData = slice
+            bytesUsed += slice.byteLength
+            continue
+        }
+        if (slice.byteLength === 0) {
+            lastData = new Uint8Array(0)
+            continue
+        }
+        const limit = remaining <= 0 ? 1 : Math.min(MAX_PDF_STREAM_BYTES, remaining)
+        try {
+            const inflated = inflateSync(slice, {maxOutputLength: limit})
+            if (inflated.byteLength > remaining) return {status: "too_complex"}
+            lastData = inflated
+            bytesUsed += inflated.byteLength
+        } catch (err: any) {
+            if (err?.code === "ERR_BUFFER_TOO_LARGE") return {status: "too_complex"}
+            return {status: "zlib_error"}
+        }
+    }
+    return {status: "ok", data: lastData, bytes: bytesUsed}
+}
+
+function isObjStmDict(dict: Map<string, PdfValue>, objects: Map<number, PdfValue[]>): boolean {
+    const typeRes = resolvePdfValues(dict.get("Type"), objects)
+    if (typeRes.values.some((v) => v.kind === "name" && v.value === "ObjStm")) return true
+    return dict.has("First") && dict.has("N")
+}
+
+/** Parses objects packed inside an inflated `/ObjStm` stream so `/EF` and indirect stream metadata there are visible before pdf.js runs. */
+function parseObjStmObjects(dict: Map<string, PdfValue>, data: Uint8Array, objects: Map<number, PdfValue[]>, allStreams: PdfStream[]): "ok" | "invalid" | "nested_objstm" {
+    const first = resolvePdfInt(dict.get("First"), objects)
+    const count = resolvePdfInt(dict.get("N"), objects)
+    if (first === undefined || count === undefined || first < 0 || count < 0 || first > data.byteLength) return "invalid"
+    const raw = latin1.decode(data)
+    const objNums: number[] = []
+    const offsets: number[] = []
+    let pos = 0
+    for (let i = 0; i < count; i++) {
+        pos = skipPdfWs(raw, pos, first)
+        const numTok = readPdfToken(raw, pos, first)
+        if (!/^\d+$/.test(numTok.token)) return "invalid"
+        pos = skipPdfWs(raw, numTok.end, first)
+        const offTok = readPdfToken(raw, pos, first)
+        if (!/^\d+$/.test(offTok.token)) return "invalid"
+        objNums.push(Number(numTok.token))
+        offsets.push(Number(offTok.token))
+        pos = offTok.end
+    }
+    const nestedStreams: PdfStream[] = []
+    for (let i = 0; i < count; i++) {
+        const start = first + offsets[i]!
+        const end = i + 1 < count ? first + offsets[i + 1]! : data.byteLength
+        if (start < first || end < start || end > data.byteLength) return "invalid"
+        const parsed = readPdfValue(raw, data, start, nestedStreams, 0, end)
+        if (!parsed) return "invalid"
+        addPdfObject(objects, objNums[i]!, parsed.value)
+    }
+    for (const s of nestedStreams) {
+        if (isObjStmDict(s.dict, objects)) return "nested_objstm"
+        allStreams.push(s)
+    }
+    return "ok"
+}
+
+/** Collects every `/EF`-referenced embedded stream and every `/Type /EmbeddedFile` stream across all parsed PDF objects. */
+function collectEmbeddedStreams(objects: Map<number, PdfValue[]>, trailers: Array<Map<string, PdfValue>>, allStreams: PdfStream[]): {streams: Set<PdfStream>; unresolvedEf: boolean} {
+    const streams = new Set<PdfStream>()
+    let unresolvedEf = false
+
+    const walk = (value: PdfValue, depth: number) => {
+        if (depth > MAX_PDF_PARSE_DEPTH) return
+        if (value.kind === "array") {
+            for (const item of value.items) walk(item, depth + 1)
+            return
+        }
+        const entries = value.kind === "dict" ? value.entries : value.kind === "stream" ? value.dict : undefined
+        if (!entries) return
+        for (const [key, val] of entries) {
+            if (key === "EF") {
+                const efRes = resolvePdfValues(val, objects)
+                if (efRes.unresolved) unresolvedEf = true
+                let foundDict = false
+                for (const ef of efRes.values) {
+                    if (ef.kind === "null") continue
+                    if (ef.kind !== "dict") {
+                        unresolvedEf = true
+                        continue
+                    }
+                    foundDict = true
+                    for (const [efKey, efVal] of ef.entries) {
+                        const targetRes = resolvePdfValues(efVal, objects)
+                        const isPlatformKey = (PDF_EF_PLATFORM_KEYS as readonly string[]).includes(efKey)
+                        if (targetRes.unresolved && isPlatformKey) unresolvedEf = true
+                        let resolvedStream = false
+                        for (const target of targetRes.values) {
+                            if (target.kind === "stream") {
+                                streams.add(target)
+                                resolvedStream = true
+                            }
+                        }
+                        if (isPlatformKey && !resolvedStream && efVal.kind !== "null") unresolvedEf = true
+                    }
+                }
+                if (!foundDict && val.kind !== "null") unresolvedEf = true
+            }
+            walk(val, depth + 1)
+        }
+    }
+
+    for (const versions of objects.values()) {
+        for (const v of versions) walk(v, 0)
+    }
+    for (const t of trailers) walk({kind: "dict", entries: t}, 0)
+    for (const s of allStreams) {
+        const typeRes = resolvePdfValues(s.dict.get("Type"), objects)
+        if (typeRes.values.some((v) => v.kind === "name" && v.value === "EmbeddedFile")) streams.add(s)
+    }
+    return {streams, unresolvedEf}
+}
+
+/** Parses top-level PDF objects, validates `/ObjStm` streams, and pre-bounds every embedded file stream before pdf.js decodes it. */
+function preScanPdf(b: Uint8Array, raw: string): {result: ScanResult} | {preScan: PdfPreScan} {
+    const objects = new Map<number, PdfValue[]>()
+    const trailers: Array<Map<string, PdfValue>> = []
+    const allStreams: PdfStream[] = []
+    let malformed = false
+    let pos = 0
+    while (pos < raw.length) {
+        pos = skipPdfWs(raw, pos, raw.length)
+        if (pos >= raw.length) break
+        const {token, end} = readPdfToken(raw, pos, raw.length)
+        if (!token) {
+            pos++
+            continue
+        }
+        if (token === "trailer") {
+            const afterTrailer = skipPdfWs(raw, end, raw.length)
+            if (afterTrailer + 1 < raw.length && raw.charCodeAt(afterTrailer) === 0x3c && raw.charCodeAt(afterTrailer + 1) === 0x3c) {
+                const parsed = readPdfValue(raw, b, afterTrailer, allStreams)
+                if (parsed) {
+                    if (parsed.value.kind === "dict") trailers.push(parsed.value.entries)
+                    pos = parsed.end
+                    continue
+                }
+                malformed = true
+            }
+            pos = end
+            continue
+        }
+        if (/^\d+$/.test(token)) {
+            const p2 = skipPdfWs(raw, end, raw.length)
+            const t2 = readPdfToken(raw, p2, raw.length)
+            if (/^\d+$/.test(t2.token)) {
+                const p3 = skipPdfWs(raw, t2.end, raw.length)
+                const t3 = readPdfToken(raw, p3, raw.length)
+                if (t3.token === "obj") {
+                    const objNum = Number(token)
+                    const bodyPos = skipPdfWs(raw, t3.end, raw.length)
+                    if (raw.startsWith("endobj", bodyPos) && isPdfBoundary(raw, bodyPos + 6, raw.length)) {
+                        addPdfObject(objects, objNum, {kind: "null"})
+                        pos = bodyPos + 6
+                        continue
+                    }
+                    const parsed = readPdfValue(raw, b, bodyPos, allStreams)
+                    if (parsed) {
+                        addPdfObject(objects, objNum, parsed.value)
+                        pos = parsed.end
+                    } else {
+                        malformed = true
+                        pos = t3.end
+                    }
+                    continue
+                }
+            }
+        }
+        pos = end
+    }
+
+    const hasEncrypt =
+        trailers.some((t) => t.has("Encrypt") && t.get("Encrypt")?.kind !== "null") ||
+        allStreams.some((s) => {
+            const typeRes = resolvePdfValues(s.dict.get("Type"), objects)
+            return typeRes.values.some((v) => v.kind === "name" && v.value === "XRef") && s.dict.has("Encrypt") && s.dict.get("Encrypt")?.kind !== "null"
+        })
+
+    let streamsChecked = 0
+    let inflatedBytes = 0
+    let unvalidatedObjStm = false
+    let unvalidatedEmbedded = false
+
+    // Phase 1: Validate and inflate /ObjStm streams (objects inside them can hold active actions or /EF dicts)
+    for (const stream of [...allStreams]) {
+        if (!isObjStmDict(stream.dict, objects)) continue
+        if (++streamsChecked > MAX_PDF_STREAMS) return {result: {rejected: "This PDF is too complex to be checked"}}
+        const decoded = decodeBoundedPdfStream(stream, objects, inflatedBytes, true)
+        if (decoded.status === "too_complex") return {result: {rejected: "This PDF is too complex to be checked"}}
+        if (decoded.status === "unsupported") return {result: {rejected: "This PDF is damaged or not supported"}}
+        if (decoded.status === "zlib_error") {
+            unvalidatedObjStm = true
+            continue
+        }
+        inflatedBytes += decoded.bytes
+        if (PDF_ACTIVE_RE.test(unescapePdfNames(latin1.decode(decoded.data)))) return {result: {malicious: "active_content"}}
+        const parsedObjStm = parseObjStmObjects(stream.dict, decoded.data, objects, allStreams)
+        if (parsedObjStm === "nested_objstm") return {result: {rejected: "This PDF is too complex to be checked"}}
+        if (parsedObjStm === "invalid") unvalidatedObjStm = true
+    }
+
+    // Phase 2: Pre-validate all embedded file streams before pdf.js can call getAttachmentContent()
+    const {streams: embeddedStreams, unresolvedEf} = collectEmbeddedStreams(objects, trailers, allStreams)
+    let validatedEmbeddedCount = 0
+    for (const stream of embeddedStreams) {
+        if (++streamsChecked > MAX_PDF_STREAMS) return {result: {rejected: "This PDF is too complex to be checked"}}
+        const decoded = decodeBoundedPdfStream(stream, objects, inflatedBytes)
+        if (decoded.status === "too_complex") return {result: {rejected: "This PDF is too complex to be checked"}}
+        if (decoded.status === "unsupported") return {result: {rejected: "This PDF is damaged or not supported"}}
+        if (decoded.status === "zlib_error") {
+            // Encrypted PDFs may still fail with PasswordException in pdf.js; defer rejection until inspectPdf
+            if (hasEncrypt) {
+                unvalidatedEmbedded = true
+                continue
+            }
+            return {result: {rejected: "This PDF is damaged or not supported"}}
+        }
+        inflatedBytes += decoded.bytes
+        validatedEmbeddedCount++
+    }
+
+    return {preScan: {hasEncrypt, unvalidatedObjStm, unvalidatedEmbedded, unresolvedEf, malformed, validatedEmbeddedCount}}
+}
+
 async function scanPdf(b: Uint8Array): Promise<ScanResult> {
     const raw = latin1.decode(b)
     if (PDF_ACTIVE_RE.test(unescapePdfNames(raw))) return {malicious: "active_content"}
-    // Objects may be packed into compressed object streams
-    let streams = 0
-    let inflated = 0
-    for (const match of raw.matchAll(/\/ObjStm\b[\s\S]{0,400}?stream\r?\n/g)) {
-        if (++streams > MAX_PDF_STREAMS) return {rejected: "This PDF is too complex to be checked"}
-        const start = match.index + match[0].length
-        const end = raw.indexOf("endstream", start)
-        try {
-            const data = inflateSync(b.subarray(start, end < 0 ? undefined : end), {maxOutputLength: MAX_PDF_STREAM_BYTES})
-            inflated += data.byteLength
-            if (inflated > MAX_PDF_INFLATED_BYTES) return {rejected: "This PDF is too complex to be checked"}
-            if (PDF_ACTIVE_RE.test(unescapePdfNames(data.toString("latin1")))) return {malicious: "active_content"}
-        } catch (err: any) {
-            // A stream past its budget is a bomb, not an encoding variation
-            if (err?.code === "ERR_BUFFER_TOO_LARGE") return {rejected: "This PDF is too complex to be checked"}
-            // Other encodings are covered by the parsed document below
-        }
-    }
+    const pre = preScanPdf(b, raw)
+    if ("result" in pre) return pre.result
     let timer: ReturnType<typeof setTimeout> | undefined
     let task: PDFDocumentLoadingTask | undefined
     let timedOut = false
@@ -335,7 +899,7 @@ async function scanPdf(b: Uint8Array): Promise<ScanResult> {
             }, PDF_TIMEOUT_MS)
         })
         return await Promise.race([
-            inspectPdf(b, (t) => {
+            inspectPdf(b, pre.preScan, (t) => {
                 task = t
                 if (timedOut) void t.destroy().catch(() => {})
             }),
@@ -383,7 +947,7 @@ async function pdfLoadingTask(data: Uint8Array, options: DocumentInitParameters)
 }
 
 /** Scripts and attachments as the PDF parser sees them. */
-async function inspectPdf(b: Uint8Array, onTask: (task: PDFDocumentLoadingTask) => void): Promise<ScanResult> {
+async function inspectPdf(b: Uint8Array, preScan: PdfPreScan, onTask: (task: PDFDocumentLoadingTask) => void): Promise<ScanResult> {
     // pdf.js may detach the buffer it receives
     const task = await pdfLoadingTask(b.slice(), {maxImageSize: 16_777_216})
     try {
@@ -391,11 +955,18 @@ async function inspectPdf(b: Uint8Array, onTask: (task: PDFDocumentLoadingTask) 
         const pdf: PDFDocumentProxy = await task.promise
         if (await pdf.getJSActions()) return {malicious: "active_content"}
         const attachments = await pdf.getAttachments()
-        if (attachments) {
+        if (attachments && attachments.size > 0) {
             if (attachments.size > MAX_PDF_STREAMS) return {rejected: "This PDF is too complex to be checked"}
+            for (const [, a] of attachments) {
+                if (isBlockedUploadExtension(uploadExtension(String(a.filename ?? "")))) return {malicious: "active_content"}
+            }
+            // Never let pdf.js call stream.getBytes() unboundedly unless every embedded stream was pre-validated
+            const needsDecode = [...attachments.values()].some((a) => !a.content)
+            if (needsDecode && (preScan.hasEncrypt || preScan.unvalidatedObjStm || preScan.unvalidatedEmbedded || preScan.unresolvedEf || preScan.malformed || preScan.validatedEmbeddedCount === 0)) {
+                return {rejected: "This PDF is damaged or not supported"}
+            }
             let totalBytes = 0
             for (const [id, a] of attachments) {
-                if (isBlockedUploadExtension(uploadExtension(String(a.filename ?? "")))) return {malicious: "active_content"}
                 const content = a.content ?? (await pdf.getAttachmentContent(id))
                 if (!content) return {rejected: "This PDF is damaged or not supported"}
                 totalBytes += content.byteLength

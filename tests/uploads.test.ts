@@ -151,8 +151,25 @@ function png(width = 4, height = 4): Uint8Array {
     return b
 }
 
-/** Minimal valid PDF 1.4 with a document-level embedded file (in `/Names/EmbeddedFiles`). */
-function pdfWithAttachment(filename: string, content: Uint8Array | null): Uint8Array {
+interface PdfAttachmentSpec {
+    filename: string
+    content: Uint8Array | null
+    /** Extra stream dictionary entries (e.g. `/Filter /FlateDecode`, `/Filter [/FlateDecode]`, `/DecodeParms ...`). */
+    streamDict?: string
+    /** Omit the optional `/Type /EmbeddedFile` on the stream dictionary. */
+    omitType?: boolean
+    /** Key used inside `/EF << ... >>` (defaults to `F`). */
+    efKey?: string
+    /** Put `/Length` in a separate indirect object instead of inline. */
+    indirectLength?: boolean
+    /** Put `/EF` dictionary in a separate indirect object instead of inline. */
+    indirectEf?: boolean
+    /** Additional raw indirect objects to append (returns their object numbers via `extraObjs`). */
+    extraObjs?: string[]
+}
+
+/** Minimal valid PDF 1.4 with one or more document-level embedded files (in `/Names/EmbeddedFiles`). */
+function pdfWithAttachments(specs: PdfAttachmentSpec[]): Uint8Array {
     const parts: Uint8Array[] = []
     const offsets: number[] = []
     let length = 0
@@ -171,19 +188,105 @@ function pdfWithAttachment(filename: string, content: Uint8Array | null): Uint8A
         return id
     }
     push("%PDF-1.4\n")
-    // 1: Catalog, 2: Pages, 3: Page, 4: FileSpec, 5: EmbeddedFile stream (optional)
-    addObj("<</Type/Catalog/Pages 2 0 R/Names<</EmbeddedFiles<</Names[(att1) 4 0 R]>>>>>>")
+    // Reserve object numbers: 1=Catalog, 2=Pages, 3=Page; FileSpecs & streams follow
+    const fileSpecIds: number[] = []
+    let nextId = 4
+    const plan = specs.map((spec) => {
+        const fsId = nextId++
+        fileSpecIds.push(fsId)
+        const efId = spec.content !== null && spec.indirectEf ? nextId++ : null
+        const streamId = spec.content !== null ? nextId++ : null
+        const lenId = spec.content !== null && spec.indirectLength ? nextId++ : null
+        return {spec, fsId, efId, streamId, lenId}
+    })
+    const namesEntries = plan.map((p, i) => `(att${i + 1}) ${p.fsId} 0 R`).join(" ")
+    addObj(`<</Type/Catalog/Pages 2 0 R/Names<</EmbeddedFiles<</Names[${namesEntries}]>>>>>>`)
     addObj("<</Type/Pages/Kids[3 0 R]/Count 1>>")
     addObj("<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>")
-    const escaped = filename.replace(/([\\()])/g, "\\$1")
-    addObj(content === null ? `<</Type/Filespec/F(${escaped})/UF(${escaped})>>` : `<</Type/Filespec/F(${escaped})/UF(${escaped})/EF<</F 5 0 R>>>>`)
-    if (content !== null) {
-        addObj([`<</Type/EmbeddedFile/Length ${content.length}>>\nstream\n`, content, "\nendstream"])
+    for (const {spec, efId, streamId, lenId} of plan) {
+        const escaped = spec.filename.replace(/([\\()])/g, "\\$1")
+        const efKey = spec.efKey ?? "F"
+        if (spec.content === null) {
+            addObj(`<</Type/Filespec/F(${escaped})/UF(${escaped})>>`)
+            continue
+        }
+        const efEntry = efId ? `/EF ${efId} 0 R` : `/EF<</${efKey} ${streamId} 0 R>>`
+        addObj(`<</Type/Filespec/F(${escaped})/UF(${escaped})${efEntry}>>`)
+        if (efId) addObj(`<</${efKey} ${streamId} 0 R>>`)
+        const typeEntry = spec.omitType ? "" : "/Type/EmbeddedFile"
+        const lenEntry = lenId ? `/Length ${lenId} 0 R` : `/Length ${spec.content.length}`
+        const extraDict = spec.streamDict ?? ""
+        addObj([`<<${typeEntry}${extraDict}${lenEntry}>>\nstream\n`, spec.content, "\nendstream"])
+        if (lenId) addObj(String(spec.content.length))
+    }
+    for (const spec of specs) {
+        for (const extra of spec.extraObjs ?? []) addObj(extra)
     }
     const xrefOffset = length
     push(`xref\n0 ${offsets.length + 1}\n0000000000 65535 f \n`)
     for (const off of offsets) push(`${String(off).padStart(10, "0")} 00000 n \n`)
     push(`trailer\n<</Size ${offsets.length + 1}/Root 1 0 R>>\nstartxref\n${xrefOffset}\n%%EOF\n`)
+    const out = new Uint8Array(length)
+    let at = 0
+    for (const p of parts) {
+        out.set(p, at)
+        at += p.length
+    }
+    return out
+}
+
+/** Minimal valid PDF 1.4 with a document-level embedded file (in `/Names/EmbeddedFiles`). */
+function pdfWithAttachment(filename: string, content: Uint8Array | null, opts: Omit<PdfAttachmentSpec, "filename" | "content"> = {}): Uint8Array {
+    return pdfWithAttachments([{filename, content, ...opts}])
+}
+
+/** Valid PDF 1.5 whose FileSpec (with `/EF`) lives inside a Flate-compressed `/ObjStm` object stream and uses an `/XRef` stream. */
+function pdfWithObjStmAttachment(filename: string, content: Uint8Array, opts: {streamDict?: string; omitType?: boolean} = {}): Uint8Array {
+    const parts: Uint8Array[] = []
+    const offsets = new Map<number, number>()
+    let length = 0
+    const push = (chunk: string | Uint8Array) => {
+        const bytes = typeof chunk === "string" ? strToU8(chunk) : chunk
+        parts.push(bytes)
+        length += bytes.length
+    }
+    const addObj = (id: number, body: string | Array<string | Uint8Array>) => {
+        offsets.set(id, length)
+        push(`${id} 0 obj\n`)
+        if (typeof body === "string") push(body)
+        else for (const chunk of body) push(chunk)
+        push("\nendobj\n")
+    }
+    push("%PDF-1.5\n")
+    // 1: Catalog, 2: Pages, 3: Page, 4: FileSpec (packed inside ObjStm 6), 5: embedded stream, 6: ObjStm, 7: XRef stream
+    addObj(1, "<</Type/Catalog/Pages 2 0 R/Names<</EmbeddedFiles<</Names[(att1) 4 0 R]>>>>>>")
+    addObj(2, "<</Type/Pages/Kids[3 0 R]/Count 1>>")
+    addObj(3, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>")
+    const typeEntry = opts.omitType ? "" : "/Type/EmbeddedFile"
+    addObj(5, [`<<${typeEntry}${opts.streamDict ?? ""}/Length ${content.length}>>\nstream\n`, content, "\nendstream"])
+    const escaped = filename.replace(/([\\()])/g, "\\$1")
+    const header = "4 0 "
+    const objStmBody = deflateSync(strToU8(`${header}<</Type/Filespec/F(${escaped})/UF(${escaped})/EF<</UF 5 0 R>>>>`))
+    addObj(6, [`<</Type/ObjStm/N 1/First ${header.length}/Filter/FlateDecode/Length ${objStmBody.length}>>\nstream\n`, objStmBody, "\nendstream"])
+
+    // Build /Type /XRef stream with /W [1 4 1] (type, field2, field3) for objects 0..7
+    const xrefOffset = length
+    offsets.set(7, xrefOffset)
+    const xrefRaw = new Uint8Array(8 * 6)
+    const dv = new DataView(xrefRaw.buffer)
+    const setEntry = (id: number, type: number, f2: number, f3: number) => {
+        const at = id * 6
+        dv.setUint8(at, type)
+        dv.setUint32(at + 1, f2)
+        dv.setUint8(at + 5, f3)
+    }
+    setEntry(0, 0, 0, 255)
+    for (const id of [1, 2, 3, 5, 6, 7]) setEntry(id, 1, offsets.get(id)!, 0)
+    // Object 4 is compressed inside ObjStm 6 at index 0
+    setEntry(4, 2, 6, 0)
+    const xrefCompressed = deflateSync(xrefRaw)
+    addObj(7, [`<</Type/XRef/Size 8/Root 1 0 R/W[1 4 1]/Filter/FlateDecode/Length ${xrefCompressed.length}>>\nstream\n`, xrefCompressed, "\nendstream"])
+    push(`startxref\n${xrefOffset}\n%%EOF\n`)
     const out = new Uint8Array(length)
     let at = 0
     for (const p of parts) {
@@ -367,6 +470,93 @@ describe("scanUpload", () => {
         pdf.set(payload, head.length)
         pdf.set(tail, head.length + payload.length)
         expect(await scanUpload("doc.pdf", pdf)).toEqual({rejected: "This PDF is too complex to be checked"})
+    })
+    test("a PDF with a valid Flate-compressed harmless attachment passes", async () => {
+        const compressed = deflateSync(strToU8("harmless compressed attachment text"))
+        expect(await scanUpload("doc.pdf", pdfWithAttachment("notes.txt", compressed, {streamDict: "/Filter/FlateDecode"}))).toEqual({kind: "pdf", mime: "application/pdf"})
+        expect(await scanUpload("doc.pdf", pdfWithAttachment("notes.txt", compressed, {streamDict: "/Filter[/FlateDecode]", efKey: "UF", omitType: true, indirectLength: true, indirectEf: true}))).toEqual({
+            kind: "pdf",
+            mime: "application/pdf"
+        })
+        expect(await scanUpload("doc.pdf", pdfWithAttachment("notes.txt", compressed, {streamDict: "/F/Fl/DP<</Predictor 1>>"}))).toEqual({kind: "pdf", mime: "application/pdf"})
+        expect(await scanUpload("doc.pdf", pdfWithObjStmAttachment("notes.txt", compressed, {streamDict: "/Filter/FlateDecode", omitType: true}))).toEqual({kind: "pdf", mime: "application/pdf"})
+    })
+    test("a PDF with a Flate-compressed disguised executable attachment is active content", async () => {
+        const elf = deflateSync(new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]))
+        expect(await scanUpload("doc.pdf", pdfWithAttachment("notes.txt", elf, {streamDict: "/Filter/FlateDecode"}))).toEqual({malicious: "active_content"})
+        // Also confirms unpdf actually reads FileSpec entries packed inside /ObjStm
+        expect(await scanUpload("doc.pdf", pdfWithObjStmAttachment("notes.txt", elf, {streamDict: "/Filter/FlateDecode", omitType: true}))).toEqual({malicious: "active_content"})
+    })
+    test("a PDF with a Flate-compressed embedded file bomb is rejected before getAttachmentContent runs", async () => {
+        const {docProto} = await pdfPrototypes()
+        const getContentSpy = spyOn(docProto, "getAttachmentContent")
+        try {
+            const bomb = deflateSync(new Uint8Array(52 * 1024 * 1024))
+            const pdf = pdfWithAttachment("notes.txt", bomb, {streamDict: "/Filter/FlateDecode"})
+            expect(await scanUpload("doc.pdf", pdf)).toEqual({rejected: "This PDF is too complex to be checked"})
+            expect(getContentSpy).not.toHaveBeenCalled()
+        } finally {
+            getContentSpy.mockRestore()
+        }
+    })
+    test("a PDF whose multiple Flate-compressed attachments exceed the cumulative budget is rejected before getAttachmentContent runs", async () => {
+        const {docProto} = await pdfPrototypes()
+        const getContentSpy = spyOn(docProto, "getAttachmentContent")
+        try {
+            // Each stream is 9 MB (under the 10 MB per-stream cap), 6 streams = 54 MB > 50 MB cumulative cap
+            const chunk = deflateSync(new Uint8Array(9 * 1024 * 1024))
+            const pdf = pdfWithAttachments(Array.from({length: 6}, (_, i) => ({filename: `part${i}.txt`, content: chunk, streamDict: "/Filter/FlateDecode"})))
+            expect(await scanUpload("doc.pdf", pdf)).toEqual({rejected: "This PDF is too complex to be checked"})
+            expect(getContentSpy).not.toHaveBeenCalled()
+        } finally {
+            getContentSpy.mockRestore()
+        }
+    })
+    test("an embedded file bomb referenced via /EF without /Type /EmbeddedFile (including inside /ObjStm) is rejected before getAttachmentContent runs", async () => {
+        const {docProto} = await pdfPrototypes()
+        const getContentSpy = spyOn(docProto, "getAttachmentContent")
+        try {
+            const bomb = deflateSync(new Uint8Array(12 * 1024 * 1024))
+            const viaUf = pdfWithAttachment("notes.txt", bomb, {streamDict: "/Filter[/FlateDecode]", efKey: "UF", omitType: true, indirectEf: true})
+            expect(await scanUpload("doc.pdf", viaUf)).toEqual({rejected: "This PDF is too complex to be checked"})
+            const viaObjStm = pdfWithObjStmAttachment("notes.txt", bomb, {streamDict: "/Filter/FlateDecode", omitType: true})
+            expect(await scanUpload("doc.pdf", viaObjStm)).toEqual({rejected: "This PDF is too complex to be checked"})
+            expect(getContentSpy).not.toHaveBeenCalled()
+        } finally {
+            getContentSpy.mockRestore()
+        }
+    })
+    test("a PDF with unsupported, multi-filter, Predictor-bomb, or inline-stream bomb attachments is rejected before getAttachmentContent runs", async () => {
+        const {docProto} = await pdfPrototypes()
+        const getContentSpy = spyOn(docProto, "getAttachmentContent")
+        try {
+            // Double FlateDecode multi-filter chain
+            const doubleFlate = deflateSync(deflateSync(strToU8("hello")))
+            expect(await scanUpload("doc.pdf", pdfWithAttachment("notes.txt", doubleFlate, {streamDict: "/Filter[/FlateDecode /FlateDecode]"}))).toEqual({rejected: "This PDF is damaged or not supported"})
+            // Unsupported filter (ASCII85Decode)
+            expect(await scanUpload("doc.pdf", pdfWithAttachment("notes.txt", strToU8('87cURD]i,"Ebo7~>'), {streamDict: "/Filter/ASCII85Decode"}))).toEqual({rejected: "This PDF is damaged or not supported"})
+            // Indirect /Filter reference pointing to an unsupported filter (object 6)
+            expect(await scanUpload("doc.pdf", pdfWithAttachment("notes.txt", strToU8("abc"), {streamDict: "/Filter 6 0 R", omitType: true, extraObjs: ["/LZWDecode"]}))).toEqual({
+                rejected: "This PDF is damaged or not supported"
+            })
+            // FlateDecode with Predictor > 1 and huge Columns (PredictorStream row allocation bomb)
+            const tinyFlate = deflateSync(new Uint8Array([0, 65]))
+            expect(await scanUpload("doc.pdf", pdfWithAttachment("notes.txt", tinyFlate, {streamDict: "/Filter/FlateDecode/DecodeParms<</Predictor 15/Columns 100000000>>"}))).toEqual({
+                rejected: "This PDF is damaged or not supported"
+            })
+            // Inline stream bomb directly inside /EF (accepted by pdf.js Parser.getObj)
+            const bomb = deflateSync(new Uint8Array(12 * 1024 * 1024))
+            const head = strToU8(`%PDF-1.4\n1 0 obj\n<</Type/Catalog/Pages 2 0 R/Names<</EmbeddedFiles<</Names[(a) <</Type/Filespec/F(a.txt)/EF<</F <</Filter/FlateDecode/Length ${bomb.length}>>\nstream\n`)
+            const tail = strToU8("\nendstream>>>>]>>>>>>\nendobj\n2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1>>\nendobj\n3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>\nendobj\ntrailer\n<</Root 1 0 R>>\n%%EOF\n")
+            const inlinePdf = new Uint8Array(head.length + bomb.length + tail.length)
+            inlinePdf.set(head)
+            inlinePdf.set(bomb, head.length)
+            inlinePdf.set(tail, head.length + bomb.length)
+            expect(await scanUpload("doc.pdf", inlinePdf)).toEqual({rejected: "This PDF is too complex to be checked"})
+            expect(getContentSpy).not.toHaveBeenCalled()
+        } finally {
+            getContentSpy.mockRestore()
+        }
     })
     test("plain UTF-8 text is text", async () => {
         expect(await scanUpload("notes.txt", strToU8("Hello there, general notes."))).toMatchObject({kind: "text", text: "Hello there, general notes."})

@@ -965,22 +965,25 @@ export async function finishPendingDeletions(limit = 50): Promise<number> {
 }
 
 export type PriorEscalation = Pick<Question, "question" | "status">
+export type SessionEscalation = PriorEscalation & Pick<Question, "_id" | "messageId" | "createdAt" | "repeatedAt">
 
 /** A bounded snapshot for the chat and triage prompts, including recently answered issues without reopening them. */
-export async function sessionEscalations(sessionId: string): Promise<(PriorEscalation & {_id: string})[]> {
+export async function sessionEscalations(sessionId: string): Promise<SessionEscalation[]> {
     const {questions} = await useCollections()
     const prior = await questions
         .find(
             {sessionId, deletion: {$exists: false}, reason: {$ne: "upload_limit"}, $or: [{status: "open"}, {status: "answered", answeredAt: {$gte: new Date(Date.now() - 60 * 60_000)}}]},
-            {projection: {question: 1, status: 1}, sort: {updatedAt: -1}, limit: 10}
+            {projection: {question: 1, status: 1, messageId: 1, createdAt: 1, repeatedAt: 1}, sort: {updatedAt: -1}, limit: 10}
         )
         .toArray()
-    return prior.map(({_id, question, status}) => ({_id, status, question: question.slice(0, 500)}))
+    return prior.map(({_id, question, status, messageId, createdAt, repeatedAt}) => ({_id, status, question: question.slice(0, 500), messageId, createdAt, repeatedAt}))
 }
 
 /** Keep later support replies with their issue when a conversation has several escalation windows. */
-export async function recordChatFollowup(project: Project, message: ChatMessage, history: ChatMessage[], prior: (PriorEscalation & {_id: string})[]): Promise<void> {
-    if (prior.length < 2 || !prior.some((q) => q.status === "open")) return
+export async function recordChatFollowup(project: Project, message: ChatMessage, history: ChatMessage[], prior: SessionEscalation[]): Promise<void> {
+    const open = prior.filter((q) => q.status === "open")
+    if (!open.length) return
+    if (prior.length < 2 && !(await escalationWindow({...open[0]!, sessionId: message.sessionId})).until) return
     const context = history
         .filter((m) => m._id !== message._id)
         .slice(-4)
@@ -1162,7 +1165,7 @@ Rules:
 - Reply with the answer text only.`
 
 /** The time window of a question's escalation, and which of its messages belong to it (a newer escalation takes them over). */
-async function escalationWindow(question: Question) {
+async function escalationWindow(question: Pick<Question, "_id" | "sessionId" | "messageId" | "createdAt" | "repeatedAt">) {
     const {messages, questions, sessions} = await useCollections()
     const asked = question.messageId ? await messages.findOne({_id: question.messageId}, {projection: {createdAt: 1}}) : null
     const since = new Date(asked?.createdAt ?? question.createdAt)

@@ -2,7 +2,8 @@ import {afterEach, describe, expect, spyOn, test} from "bun:test"
 import type {ChatMessage, ChatSession} from "../shared/types"
 import {escapeHtml, type MailOptions} from "../server/utils/mail"
 import {chatEmailUrl, commitSessionMessage, requireChatSession, resumedChatToken} from "../server/utils/chat-public"
-import {claimHumanHandling, classifyUserSpecific, createQuestion, draftAnswerFromChat, extractEscalatedQuestion, replyToQuestion, sendDueAdminReplyEmails, sendDueAnswerEmails} from "../server/utils/questions"
+import {claimHumanHandling, classifyUserSpecific, createQuestion, draftAnswerFromChat, extractEscalatedQuestion, recordChatFollowup, replyToQuestion, sendDueAdminReplyEmails, sendDueAnswerEmails, sessionEscalations} from "../server/utils/questions"
+import {fakeCollection} from "./fake-collection"
 import {cleanFaqText} from "../server/utils/session-learning"
 import logger from "../server/utils/logger"
 import {ESCALATE_TOKEN, generateAnswer, HUMAN_TOKEN, toLlmHistory} from "../server/utils/rag"
@@ -160,11 +161,16 @@ function fakeDb(messages: any[] = []) {
                 findOne: async (filter: any) => questions.find((q) => q.messageId === filter.messageId && q.status === filter.status) ?? null,
                 find: (filter: any) => ({
                     toArray: async () =>
-                        questions.filter(
-                            (q) =>
-                                q.sessionId === filter.sessionId &&
-                                (filter.$or ? !q.deletion && q.reason !== "upload_limit" && (q.status === "open" || (q.status === "answered" && q.answeredAt >= filter.$or[1].answeredAt.$gte)) : q.status === filter.status)
-                        )
+                        questions.filter((q) => {
+                            if (q.sessionId !== filter.sessionId) return false
+                            if (filter._id?.$ne !== undefined) {
+                                if (q._id === filter._id.$ne) return false
+                                const since = filter.$or?.[0]?.createdAt?.$gt
+                                return !since || q.createdAt > since || (q.repeatedAt ?? []).some((at: Date) => at > since)
+                            }
+                            if (filter.$or) return !q.deletion && q.reason !== "upload_limit" && (q.status === "open" || (q.status === "answered" && q.answeredAt >= filter.$or[1].answeredAt.$gte))
+                            return q.status === filter.status
+                        })
                 }),
                 findOneAndUpdate: async (filter: any, update: any) => {
                     const q = questions.find((item) => item._id === filter._id && item.status === filter.status)
@@ -182,6 +188,7 @@ function fakeDb(messages: any[] = []) {
                 }
             },
             messages: {
+                findOne: async (filter: any) => messages.find((m) => m._id === filter._id) ?? null,
                 // Newest first, like the real query
                 find: () => ({sort: () => ({limit: () => ({toArray: async () => [...messages].reverse()})})}),
                 insertOne: async (doc: any) => {
@@ -189,6 +196,7 @@ function fakeDb(messages: any[] = []) {
                 }
             },
             sessions: {
+                findOne: async () => null,
                 updateOne: async (_: unknown, update: any) => {
                     unansweredCount += update.$inc?.unansweredCount ?? 0
                     return {matchedCount: 1}
@@ -906,7 +914,7 @@ describe("automatic escalation triage", () => {
     async function run(content: string, extraction: string | Error, status?: string, token = ESCALATE_TOKEN) {
         const userMessage = {_id: "latest", sessionId: session._id, role: "user", content, createdAt: new Date()} as ChatMessage
         const db = fakeDb([userMessage])
-        if (status) db.questions.push({_id: "prior", sessionId: session._id, messageId: "first", status, question: original, answeredAt: new Date()})
+        if (status) db.questions.push({_id: "prior", sessionId: session._id, messageId: "first", status, question: original, createdAt: new Date(Date.now() - 60_000), answeredAt: new Date()})
         const notifications: string[] = []
         let input: any
         mockEscalation(db, {
@@ -1319,5 +1327,108 @@ test("answer drafts cap the query before a different question takes over and kee
             .slice(150, 250)
             .map((m) => m.content)
             .join("\n\n")
+    })
+})
+
+describe("shadowed follow-up attribution", () => {
+    const base = Date.now() - 4 * 60 * 60_000
+    const at = (minute: number) => new Date(base + minute * 60_000)
+
+    async function setup(seed: {shadow?: Record<string, any>; deletedQuestions?: Array<{id: string; at: Date[]}>; repeatedAt?: Date[]}) {
+        const questions = fakeCollection()
+        const messages = fakeCollection()
+        const sessions = fakeCollection()
+        const projects = fakeCollection()
+        await projects.insertOne({...project})
+        await sessions.insertOne({_id: session._id, projectId: project._id, unansweredCount: 1, ...(seed.deletedQuestions ? {deletedQuestions: seed.deletedQuestions} : {})})
+        const q1 = {
+            _id: "q1",
+            projectId: project._id,
+            sessionId: session._id,
+            messageId: "m1",
+            question: "Export invoices?",
+            reason: "low_confidence",
+            status: "open",
+            createdAt: at(1),
+            updatedAt: at(1),
+            ...(seed.repeatedAt ? {repeatedAt: seed.repeatedAt} : {})
+        }
+        await questions.insertOne(q1)
+        if (seed.shadow) await questions.insertOne(seed.shadow)
+        const history: ChatMessage[] = [
+            {_id: "m1", projectId: project._id, sessionId: session._id, role: "user", content: "Export invoices?", createdAt: at(1)},
+            {_id: "r1", projectId: project._id, sessionId: session._id, role: "agent", content: "Billing -> Export", createdAt: at(2)},
+            {_id: "r2", projectId: project._id, sessionId: session._id, role: "agent", content: "Unrelated shadow reply", createdAt: at(4)},
+            {_id: "m5", projectId: project._id, sessionId: session._id, role: "user", content: "CSV export still gives an empty file.", createdAt: at(5)},
+            {_id: "r3", projectId: project._id, sessionId: session._id, role: "agent", content: "Pick CSV in Export", createdAt: at(6)}
+        ]
+        for (const msg of history) await messages.insertOne(msg)
+        let comparisons = 0
+        Object.assign(globalThis, {
+            useCollections: async () => ({questions, messages, sessions, projects}),
+            hasAiProvider: async () => true,
+            projectModel: async () => "test",
+            getAppSettings: async () => ({decisionModel: "cheap"}),
+            sessionEnded: async () => false,
+            newId: () => "reply-id",
+            chatCompletion: async ({log}: any) => {
+                if (log.action === "Questions.dedupe") {
+                    comparisons++
+                    return {content: "1"}
+                }
+                return {content: "Billing -> Export\n\nPick CSV in Export"}
+            }
+        })
+        return {questions, messages, sessions, followup: history[3]!, history: history.slice(0, 4), getComparisons: () => comparisons}
+    }
+
+    test.each([
+        ["dismissed question", {shadow: {_id: "q2", projectId: project._id, sessionId: session._id, question: "Change plan?", reason: "low_confidence", status: "dismissed", createdAt: at(3), updatedAt: at(3)}}],
+        ["deleted question", {deletedQuestions: [{id: "q2", at: [at(3)]}]}],
+        ["in-flight deleted question", {shadow: {_id: "q2", projectId: project._id, sessionId: session._id, createdAt: at(3), deletion: {wasOpen: true, at: at(4)}}}],
+        ["upload_limit question", {shadow: {_id: "q2", projectId: project._id, sessionId: session._id, question: "Uploaded too many files", reason: "upload_limit", status: "open", createdAt: at(3), updatedAt: at(3)}}],
+        ["older answered question (>60 min)", {shadow: {_id: "q2", projectId: project._id, sessionId: session._id, question: "Change plan?", reason: "low_confidence", status: "answered", createdAt: at(3), answeredAt: at(4), updatedAt: at(4)}}],
+        ["earlier question repeated later", {shadow: {_id: "q2", projectId: project._id, sessionId: session._id, question: "Change plan?", reason: "low_confidence", status: "dismissed", createdAt: at(0), repeatedAt: [at(3)], updatedAt: at(3)}}]
+    ] as const)("records follow-ups for an open question shadowed by a %s", async (_, seed) => {
+        const {questions, followup, history, getComparisons} = await setup(seed)
+        const prior = await sessionEscalations(session._id)
+        expect(prior.map((q) => q._id)).toEqual(["q1"])
+
+        // Before follow-up attribution, the later reply at minute 6 is past the cut-off at minute 3
+        const before = (await questions.findOne({_id: "q1"})) as any
+        Object.assign(globalThis, {hasAiProvider: async () => false})
+        expect(await draftAnswerFromChat(before, project)).toEqual({humanReplies: 1, draft: "Billing -> Export"})
+
+        Object.assign(globalThis, {hasAiProvider: async () => true})
+        await recordChatFollowup(project, followup, history, prior)
+        expect(getComparisons()).toBe(1)
+
+        const after = (await questions.findOne({_id: "q1"})) as any
+        expect(after.repeatedAt).toEqual([followup.createdAt])
+
+        Object.assign(globalThis, {hasAiProvider: async () => false})
+        expect(await draftAnswerFromChat(after, project)).toEqual({humanReplies: 2, draft: "Billing -> Export\n\nPick CSV in Export"})
+
+        // escalationReplyScope also recognizes the unlinked reply at minute 6 as already in chat
+        const reply = await replyToQuestion({questionId: "q1", answer: "Pick CSV in Export", author: {name: "Support", via: "admin"}, addToFaq: false, notifyVisitor: false})
+        expect(reply.alreadyInChat).toBe(true)
+    })
+
+    test.each([
+        ["no other questions", {}],
+        ["an older dismissed question", {shadow: {_id: "q0", projectId: project._id, sessionId: session._id, question: "Old issue?", reason: "low_confidence", status: "dismissed", createdAt: at(0), updatedAt: at(0)}}],
+        ["an older deleted question", {deletedQuestions: [{id: "q0", at: [at(0)]}]}],
+        [
+            "a dismissed question already superseded by repeatedAt",
+            {shadow: {_id: "q2", projectId: project._id, sessionId: session._id, question: "Change plan?", reason: "low_confidence", status: "dismissed", createdAt: at(3), updatedAt: at(3)}, repeatedAt: [at(4)]}
+        ]
+    ] as const)("skips follow-up matching when the sole open question is not shadowed (%s)", async (_, seed) => {
+        const {questions, followup, history, getComparisons} = await setup(seed)
+        const prior = await sessionEscalations(session._id)
+        expect(prior.map((q) => q._id)).toEqual(["q1"])
+
+        await recordChatFollowup(project, followup, history, prior)
+        expect(getComparisons()).toBe(0)
+        expect((await questions.findOne({_id: "q1"}))?.repeatedAt).toEqual(seed.repeatedAt)
     })
 })

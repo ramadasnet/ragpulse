@@ -10,12 +10,12 @@ function matchesValue(values: any[], cond: any): boolean {
         if (op === "$exists") return values.some((v) => v !== undefined) === arg
         if (op === "$ne") return !matchesValue(values, arg)
         if (op === "$not") return !matchesValue(values, arg)
-        if (op === "$in") return values.some((v) => arg.includes(v))
+        if (op === "$in") return values.flat().some((v) => arg.includes(v))
         if (op === "$elemMatch") return values.flat().some((v) => v && matches(v, arg))
-        if (op === "$gt") return values.some((v) => time(v) > time(arg))
-        if (op === "$gte") return values.some((v) => time(v) >= time(arg))
-        if (op === "$lt") return values.some((v) => time(v) < time(arg))
-        if (op === "$lte") return values.some((v) => time(v) <= time(arg))
+        if (op === "$gt") return values.flat().some((v) => time(v) > time(arg))
+        if (op === "$gte") return values.flat().some((v) => time(v) >= time(arg))
+        if (op === "$lt") return values.flat().some((v) => time(v) < time(arg))
+        if (op === "$lte") return values.flat().some((v) => time(v) <= time(arg))
         throw new Error(`Unsupported operator ${op}`)
     })
 }
@@ -44,7 +44,7 @@ function apply(doc: Doc, update: any, filter: Doc): void {
         Object.assign(doc, next)
         return
     }
-    for (const op of Object.keys(update)) if (!["$set", "$unset", "$inc", "$max", "$push", "$pull"].includes(op)) throw new Error(`Unsupported update ${op}`)
+    for (const op of Object.keys(update)) if (!["$set", "$unset", "$inc", "$max", "$push", "$addToSet", "$pull"].includes(op)) throw new Error(`Unsupported update ${op}`)
     for (const [path, value] of Object.entries(update.$set ?? {})) {
         // `list.$.field` sets the element matched by `list.id` in the filter
         const [list, field] = path.split(".$.")
@@ -59,6 +59,7 @@ function apply(doc: Doc, update: any, filter: Doc): void {
     for (const [key, value] of Object.entries<any>(update.$inc ?? {})) doc[key] = (doc[key] ?? 0) + value
     for (const [key, value] of Object.entries<any>(update.$max ?? {})) if (doc[key] === undefined || time(value) > time(doc[key])) doc[key] = value
     for (const [key, value] of Object.entries(update.$push ?? {})) doc[key] = [...(doc[key] ?? []), value]
+    for (const [key, value] of Object.entries(update.$addToSet ?? {})) if (!(doc[key] ?? []).some((item: unknown) => time(item) === time(value))) doc[key] = [...(doc[key] ?? []), value]
     for (const [key, value] of Object.entries<any>(update.$pull ?? {})) if (doc[key]) doc[key] = doc[key].filter((item: Doc) => !matches(item, value))
 }
 
@@ -66,7 +67,7 @@ function apply(doc: Doc, update: any, filter: Doc): void {
 export function fakeCollection() {
     const docs: Doc[] = []
     const copy = (doc?: Doc) => (doc ? structuredClone(doc) : null)
-    const find = (filter: Doc) => {
+    const find = (filter: Doc, options: {sort?: Record<string, 1 | -1>; limit?: number} = {}) => {
         let list = docs.filter((doc) => matches(doc, filter))
         const cursor = {
             sort: (order: Record<string, 1 | -1>) => {
@@ -80,6 +81,8 @@ export function fakeCollection() {
             },
             toArray: async () => list.map((doc) => copy(doc)!)
         }
+        if (options.sort) cursor.sort(options.sort)
+        if (options.limit !== undefined) cursor.limit(options.limit)
         return cursor
     }
     const update = (filter: Doc, change: unknown) => {

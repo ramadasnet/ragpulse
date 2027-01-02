@@ -18,6 +18,8 @@ const names = [
     "searchKnowledge",
     "getAppSettings",
     "streamChatCompletion",
+    "createQuestion",
+    "notifyProject",
     "extractEscalatedQuestion",
     "chatCompletion",
     "projectModel",
@@ -28,10 +30,10 @@ const names = [
     "getRouterParam",
     "getRequestHeader"
 ] as const
-const original = new Map(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
 const originalAppSecret = process.env.NUXT_APP_SECRET
 // Push notifications of escalations are fire-and-forget and never throw; the per-session reply lock is always free unless a test replaces it
 Object.assign(globalThis, {notifyProject: async () => {}, acquireLock: async () => true, releaseLock: async () => {}})
+const original = new Map(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
 
 afterEach(() => {
     for (const name of names) {
@@ -156,7 +158,14 @@ function fakeDb(messages: any[] = []) {
         collections: async () => ({
             questions: {
                 findOne: async (filter: any) => questions.find((q) => q.messageId === filter.messageId && q.status === filter.status) ?? null,
-                find: (filter: any) => ({toArray: async () => questions.filter((q) => q.sessionId === filter.sessionId && q.status === filter.status)}),
+                find: (filter: any) => ({
+                    toArray: async () =>
+                        questions.filter(
+                            (q) =>
+                                q.sessionId === filter.sessionId &&
+                                (filter.$or ? !q.deletion && q.reason !== "upload_limit" && (q.status === "open" || (q.status === "answered" && q.answeredAt >= filter.$or[1].answeredAt.$gte)) : q.status === filter.status)
+                        )
+                }),
                 findOneAndUpdate: async (filter: any, update: any) => {
                     const q = questions.find((item) => item._id === filter._id && item.status === filter.status)
                     if (!q) return null
@@ -190,6 +199,7 @@ function mockEscalation(db: ReturnType<typeof fakeDb>, extra: Record<string, unk
         escapeHtml: (value: string) => value,
         sendMail: async () => false,
         sendEscalationWebhook: async () => {},
+        notifyProject: async () => {},
         hasAiProvider: async () => false,
         projectModel: async () => "project-model",
         ...extra
@@ -781,7 +791,7 @@ test.each([
         chatCompletion: async ({messages}: any) => {
             expect(messages[0].content).toContain(`question in ${expectedLanguage}.`)
             expect(messages[1].content).toContain(userMessage.content)
-            return {content: extracted}
+            return {content: JSON.stringify({question: extracted})}
         }
     })
     expect(await extractEscalatedQuestion({...project, autoTranslate, defaultLanguage: "en"}, [userMessage], userMessage, false)).toBe(extracted)
@@ -864,7 +874,8 @@ test("a new question after the conversation was given back to the agent is escal
     mockEscalation(db, {
         searchKnowledge: async () => [],
         getAppSettings: async () => ({globalInstructions: ""}),
-        hasAiProvider: async () => false,
+        hasAiProvider: async () => true,
+        chatCompletion: async ({log}: any) => ({content: log.action === "Questions.extract" ? JSON.stringify({question: "Can I run it on AWS for free?"}) : "0"}),
         createQuestion,
         extractEscalatedQuestion,
         streamChatCompletion: async function* (opts: any) {
@@ -876,9 +887,88 @@ test("a new question after the conversation was given back to the agent is escal
     db.messages.push(userMessage)
     const events: any[] = []
     for await (const ev of generateAnswer({project, session: {...session, userMessageCount: 2}, userMessage})) events.push(ev)
-    expect(llmMessages.slice(1).map((m) => m.content)).toEqual(["What's the maximum database size?", ESCALATE_TOKEN, "(Support team) For small projects, 512MB max.", "Can I run it on AWS for free?"])
+    expect(llmMessages[1].content).toContain("What's the maximum database size?")
+    expect(llmMessages.slice(2).map((m) => m.content)).toEqual(["What's the maximum database size?", ESCALATE_TOKEN, "(Support team) For small projects, 512MB max.", "Can I run it on AWS for free?"])
     expect(events.at(-1)).toMatchObject({type: "escalated", question: {sessionId: "session", messageId: "m2", status: "open", question: "Can I run it on AWS for free?"}})
     expect(db.questions.map((q) => q.messageId)).toEqual(["m1", "m2"])
+})
+
+describe("automatic escalation triage", () => {
+    const original = "Why is the Cold label missing from the weather description?"
+
+    async function run(content: string, extraction: string | Error, status?: string, token = ESCALATE_TOKEN) {
+        const userMessage = {_id: "latest", sessionId: session._id, role: "user", content, createdAt: new Date()} as ChatMessage
+        const db = fakeDb([userMessage])
+        if (status) db.questions.push({_id: "prior", sessionId: session._id, messageId: "first", status, question: original, answeredAt: new Date()})
+        const notifications: string[] = []
+        let input: any
+        mockEscalation(db, {
+            searchKnowledge: async () => [],
+            getAppSettings: async () => ({globalInstructions: ""}),
+            hasAiProvider: async () => true,
+            sendMail: async () => {
+                notifications.push("email")
+                return false
+            },
+            notifyProject: async () => notifications.push("push"),
+            sendEscalationWebhook: async () => notifications.push("webhook"),
+            createQuestion,
+            extractEscalatedQuestion,
+            streamChatCompletion: async function* () {
+                yield {type: "delta", text: token}
+            },
+            chatCompletion: async ({log, messages}: any) => {
+                if (log.action !== "Questions.extract") return {content: "0"}
+                input = JSON.parse(messages[1].content)
+                if (extraction instanceof Error) throw extraction
+                return {content: extraction}
+            }
+        })
+        const events = []
+        for await (const ev of generateAnswer({project, session, userMessage})) events.push(ev)
+        return {db, notifications, event: events.at(-1), input}
+    }
+
+    test.each(["degress off", "those dont work", "it's broken", "not working"])("asks for details instead of escalating %s", async (fragment) => {
+        const reply = "What did you try, and what result did you expect?"
+        const {db, event, notifications} = await run(fragment, JSON.stringify({reply}))
+        expect(event).toMatchObject({type: "done", message: {content: reply}})
+        expect(db.messages.at(-1).escalated).toBeUndefined()
+        expect(db.questions).toHaveLength(0)
+        expect(notifications).toEqual([])
+    })
+
+    test.each(["open", "answered"])("a troubleshooting update to an %s issue remains in the conversation", async (status) => {
+        const {db, event, notifications, input} = await run("ok i switch it because it seemed off by 10 degress", JSON.stringify({reply: "Thanks for the update."}), status)
+        expect(input.priorEscalations).toEqual([{question: original, status}])
+        expect(event).toMatchObject({type: "done", message: {content: "Thanks for the update."}})
+        expect(db.messages.at(-1).escalated).toBeUndefined()
+        expect(db.questions).toHaveLength(1)
+        expect(db.unansweredCount).toBe(0)
+        expect(notifications).toEqual([])
+    })
+
+    test("deduplication doesn't flag the message even when extraction proposes another escalation", async () => {
+        const {db, event, notifications} = await run("Why does reprocessing still not add the Cold label?", JSON.stringify({question: original}), "open")
+        expect(event).toMatchObject({type: "done"})
+        expect(db.messages.at(-1).escalated).toBeUndefined()
+        expect(db.questions[0].repeatedAt).toHaveLength(1)
+        expect(notifications).toEqual([])
+    })
+
+    test.each(["", "those dont work", '{"question":"why?","reply":"please clarify"}', new Error("unavailable")])("unconfirmed extraction cannot fall back to a raw fragment", async (extraction) => {
+        const {db, event, notifications} = await run("those dont work", extraction)
+        expect(event).toMatchObject({type: "done", message: {content: "What were you trying to do, and what happened instead?"}})
+        expect(db.questions).toHaveLength(0)
+        expect(notifications).toEqual([])
+    })
+
+    test("an explicit handoff still escalates even if extraction fails", async () => {
+        const {db, event, notifications} = await run("Human please", new Error("unavailable"), undefined, HUMAN_TOKEN)
+        expect(event).toMatchObject({type: "escalated", question: {reason: "user_request", question: "Human please"}})
+        expect(db.messages.at(-1).escalated).toBe(true)
+        expect(notifications.sort()).toEqual(["email", "push", "webhook"])
+    })
 })
 
 describe("user-specific questions", () => {

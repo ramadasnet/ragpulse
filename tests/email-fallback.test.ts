@@ -1,5 +1,5 @@
 import {afterEach, expect, mock, test} from "bun:test"
-import {createQuestion, extractEscalatedQuestion, maybePostEmailFallback, postDueEmailFallbacks} from "../server/utils/questions"
+import {createQuestion, maybePostEmailFallback, postDueEmailFallbacks} from "../server/utils/questions"
 import {ESCALATE_TOKEN, generateAnswer} from "../server/utils/rag"
 
 // The chat page helper imports the `#shared` alias, which only Nuxt resolves
@@ -112,7 +112,7 @@ test("an escalation shows the details form right away, without the email notice"
         searchKnowledge: async () => [],
         hasAiProvider: async () => false,
         createQuestion,
-        extractEscalatedQuestion,
+        extractEscalatedQuestion: async () => "Can I run it on AWS for free?",
         streamChatCompletion: async function* () {
             yield {type: "delta", text: ESCALATE_TOKEN}
         }

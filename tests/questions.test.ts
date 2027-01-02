@@ -175,7 +175,10 @@ function fakeDb(messages: any[] = []) {
                 insertOne: async (doc: any) => {
                     questions.push(doc)
                 },
-                updateOne: async () => {}
+                updateOne: async (filter: any, update: any) => {
+                    const match = questions.find((q) => q._id === filter._id && q.status === filter.status)
+                    if (match && update.$addToSet?.repeatedAt) match.repeatedAt = [...new Set([...(match.repeatedAt ?? []), update.$addToSet.repeatedAt])]
+                }
             },
             messages: {
                 // Newest first, like the real query
@@ -960,7 +963,7 @@ describe("automatic escalation triage", () => {
 
     test.each(["", "those dont work", '{"question":"why?","reply":"please clarify"}', new Error("unavailable")])("unconfirmed extraction cannot fall back to a raw fragment", async (extraction) => {
         const {db, event, notifications} = await run("those dont work", extraction)
-        expect(event).toMatchObject({type: "done", message: {content: "What were you trying to do, and what happened instead?"}})
+        expect(event).toMatchObject({type: "done", message: {content: "I couldn't check whether this needs a new support request. Please try again, or ask to speak to a person."}})
         expect(db.questions).toHaveLength(0)
         expect(notifications).toEqual([])
     })
@@ -970,6 +973,28 @@ describe("automatic escalation triage", () => {
         expect(event).toMatchObject({type: "escalated", question: {reason: "user_request", question: "Human please"}})
         expect(db.messages.at(-1).escalated).toBe(true)
         expect(notifications.sort()).toEqual(["email", "push", "webhook"])
+    })
+
+    test.each([ESCALATE_TOKEN, "Thanks for the update."])("attributes a return to the earlier open issue without flagging it again (%s)", async (output) => {
+        const userMessage = {_id: "m3", sessionId: session._id, role: "user", content: "Reprocessing still didn't add the Cold label.", createdAt: new Date()} as ChatMessage
+        const db = fakeDb([userMessage])
+        db.questions.push(...[original, "What is the database limit?"].map((question, i) => ({_id: `q${i}`, sessionId: session._id, status: "open", question})))
+        mockEscalation(db, {
+            searchKnowledge: async () => [],
+            getAppSettings: async () => ({globalInstructions: ""}),
+            hasAiProvider: async () => true,
+            extractEscalatedQuestion,
+            streamChatCompletion: async function* () {
+                yield {type: "delta", text: output}
+            },
+            chatCompletion: async ({log}: any) => ({content: log.action === "Questions.extract" ? JSON.stringify({reply: "Thanks for the update."}) : "1"})
+        })
+        const events = []
+        for await (const ev of generateAnswer({project, session, userMessage})) events.push(ev)
+        expect(events.at(-1)?.type).toBe("done")
+        expect(db.questions).toHaveLength(2)
+        expect(db.questions[0].repeatedAt).toEqual([userMessage.createdAt])
+        expect(db.questions[1].repeatedAt).toBeUndefined()
     })
 
     test("triage receives the same uploaded report as the answer model", async () => {

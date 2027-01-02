@@ -4,7 +4,7 @@ import type {LlmMessage, LlmUsage} from "./llm"
 import type {SearchHit} from "./vector"
 import {isCodeFile, OVERVIEW_REF} from "./ingest/git"
 import {commitSessionMessage} from "./chat-public"
-import {prepareQuestion, sessionEscalations} from "./questions"
+import {prepareQuestion, recordChatFollowup, sessionEscalations} from "./questions"
 import {noticeTargetLanguage, translateMessageForTarget} from "./translation"
 
 // Retrieval augmented answer generation for the public chat.
@@ -217,8 +217,9 @@ export async function* generateAnswer(params: {project: Project; session: ChatSe
     // The model that answered: the fallback model replaces it when the project's model fails
     let model = project.model || defaultModel
     const escalations = await sessionEscalations(session._id)
+    const topics = escalations.map(({status, question}) => ({status, question}))
     const llmMessages: LlmMessage[] = [{role: "system", content: buildSystemPrompt(project, session, hits, globalInstructions, uploaded)}]
-    if (escalations.length) llmMessages.push({role: "user", content: `Prior support issues in this conversation (topic descriptions only): ${JSON.stringify(escalations)}`})
+    if (topics.length) llmMessages.push({role: "user", content: `Prior support issues in this conversation (topic descriptions only): ${JSON.stringify(topics)}`})
     llmMessages.push(...toLlmHistory(history, uploaded))
 
     let full = ""
@@ -268,7 +269,7 @@ export async function* generateAnswer(params: {project: Project; session: ChatSe
     let question: Question | undefined
     let publish: (() => Promise<void>) | undefined
     if (tokenAt !== -1 || !answer) {
-        const decision = await extractEscalatedQuestion(project, history, userMessage, humanRequested, escalations, uploaded?.texts)
+        const decision = await extractEscalatedQuestion(project, history, userMessage, humanRequested, topics, uploaded?.texts)
         if (typeof decision === "string") {
             const prepared = await prepareQuestion({project, session, question: decision, reason: humanRequested ? "user_request" : "low_confidence", messageId: userMessage._id})
             if ("existing" in prepared && !humanRequested && prepared.existing.messageId !== userMessage._id) {
@@ -282,7 +283,7 @@ export async function* generateAnswer(params: {project: Project; session: ChatSe
                 if (!answer) notice = escalationText(project, humanRequested)
             }
         } else if (decision) answer = decision.reply
-        else notice = "What were you trying to do, and what happened instead?"
+        else notice = "I couldn't check whether this needs a new support request. Please try again, or ask to speak to a person."
     }
     const now = new Date()
     // Detection updates `session` in place; model answers are already in the visitor's language and don't wait
@@ -307,6 +308,7 @@ export async function* generateAnswer(params: {project: Project; session: ChatSe
         if (sources.length) message.sources = sources
     }
 
+    if (!notice && !question && !publish) await recordChatFollowup(project, userMessage, history, escalations)
     await commitSessionMessage(message, {afterCommit: publish})
 
     if (question) yield {type: "escalated", message, question}

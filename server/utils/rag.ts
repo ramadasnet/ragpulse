@@ -3,7 +3,8 @@ import type {ChatMessage, ChatSession, MessageSourceRef, Project, Question} from
 import type {LlmMessage, LlmUsage} from "./llm"
 import type {SearchHit} from "./vector"
 import {isCodeFile, OVERVIEW_REF} from "./ingest/git"
-import {sessionEscalations} from "./questions"
+import {commitSessionMessage} from "./chat-public"
+import {prepareQuestion, sessionEscalations} from "./questions"
 import {noticeTargetLanguage, translateMessageForTarget} from "./translation"
 
 // Retrieval augmented answer generation for the public chat.
@@ -195,7 +196,7 @@ function safeLength(text: string): number {
 export async function* generateAnswer(params: {project: Project; session: ChatSession; userMessage: ChatMessage; startedAt?: number; languageReady?: Promise<unknown>}): AsyncGenerator<RagEvent> {
     const {project, session, userMessage} = params
     const startedAt = params.startedAt ?? Date.now()
-    const {messages, sessions} = await useCollections()
+    const {messages} = await useCollections()
 
     const history = (
         await messages
@@ -265,14 +266,21 @@ export async function* generateAnswer(params: {project: Project; session: ChatSe
     let answer = humanRequested ? "" : (tokenAt === -1 ? full : full.slice(0, tokenAt)).trim()
     let notice: string | undefined
     let question: Question | undefined
+    let publish: (() => Promise<void>) | undefined
     if (tokenAt !== -1 || !answer) {
-        const decision = await extractEscalatedQuestion(project, history, userMessage, humanRequested, escalations)
+        const decision = await extractEscalatedQuestion(project, history, userMessage, humanRequested, escalations, uploaded?.texts)
         if (typeof decision === "string") {
-            question = await createQuestion({project, session, question: decision, reason: humanRequested ? "user_request" : "low_confidence", messageId: userMessage._id})
-            if (!humanRequested && question.messageId !== userMessage._id) {
-                question = undefined
+            const prepared = await prepareQuestion({project, session, question: decision, reason: humanRequested ? "user_request" : "low_confidence", messageId: userMessage._id})
+            if ("existing" in prepared && !humanRequested && prepared.existing.messageId !== userMessage._id) {
                 notice = "Thanks for the update. Your note is in this conversation with the original question."
-            } else if (!answer) notice = escalationText(project, humanRequested)
+            } else {
+                if ("existing" in prepared) question = prepared.existing
+                else
+                    publish = async () => {
+                        question = await prepared.create()
+                    }
+                if (!answer) notice = escalationText(project, humanRequested)
+            }
         } else if (decision) answer = decision.reply
         else notice = "What were you trying to do, and what happened instead?"
     }
@@ -293,14 +301,13 @@ export async function* generateAnswer(params: {project: Project; session: ChatSe
         latencyMs: Date.now() - startedAt,
         createdAt: now
     }
-    if (question) message.escalated = true
+    if (publish || question) message.escalated = true
     else if (tokenAt === -1 && full.trim()) {
         const sources = await pickSources(hits)
         if (sources.length) message.sources = sources
     }
 
-    await messages.insertOne(message)
-    await sessions.updateOne({_id: session._id}, {$inc: {messageCount: 1}, $set: {lastMessageAt: now}})
+    await commitSessionMessage(message, {afterCommit: publish})
 
     if (question) yield {type: "escalated", message, question}
     else yield {type: "done", message}

@@ -18,7 +18,6 @@ const names = [
     "searchKnowledge",
     "getAppSettings",
     "streamChatCompletion",
-    "createQuestion",
     "notifyProject",
     "extractEscalatedQuestion",
     "chatCompletion",
@@ -185,7 +184,12 @@ function fakeDb(messages: any[] = []) {
                     messages.push(doc)
                 }
             },
-            sessions: {updateOne: async (_: unknown, update: any) => (unansweredCount += update.$inc?.unansweredCount ?? 0)}
+            sessions: {
+                updateOne: async (_: unknown, update: any) => {
+                    unansweredCount += update.$inc?.unansweredCount ?? 0
+                    return {matchedCount: 1}
+                }
+            }
         })
     }
 }
@@ -876,7 +880,6 @@ test("a new question after the conversation was given back to the agent is escal
         getAppSettings: async () => ({globalInstructions: ""}),
         hasAiProvider: async () => true,
         chatCompletion: async ({log}: any) => ({content: log.action === "Questions.extract" ? JSON.stringify({question: "Can I run it on AWS for free?"}) : "0"}),
-        createQuestion,
         extractEscalatedQuestion,
         streamChatCompletion: async function* (opts: any) {
             llmMessages = opts.messages
@@ -911,8 +914,7 @@ describe("automatic escalation triage", () => {
                 return false
             },
             notifyProject: async () => notifications.push("push"),
-            sendEscalationWebhook: async () => notifications.push("webhook"),
-            createQuestion,
+            sendEscalationWebhook: async () => notifications.push(db.messages.at(-1)?.escalated ? "webhook" : "premature webhook"),
             extractEscalatedQuestion,
             streamChatCompletion: async function* () {
                 yield {type: "delta", text: token}
@@ -968,6 +970,34 @@ describe("automatic escalation triage", () => {
         expect(event).toMatchObject({type: "escalated", question: {reason: "user_request", question: "Human please"}})
         expect(db.messages.at(-1).escalated).toBe(true)
         expect(notifications.sort()).toEqual(["email", "push", "webhook"])
+    })
+
+    test("triage receives the same uploaded report as the answer model", async () => {
+        const report = "Monthly invoice CSV export stops at row 200 with error E317."
+        const userMessage = {_id: "m1", sessionId: session._id, role: "user", content: "How do I fix the error in the attached report?", attachments: [{uploadId: "u1", name: "error.txt"}], createdAt: new Date()} as ChatMessage
+        const db = fakeDb([userMessage])
+        let input: any
+        mockEscalation(db, {
+            useCollections: async () => ({...(await db.collections()), uploads: {find: () => ({toArray: async () => [{_id: "u1", text: report}]})}}),
+            searchKnowledge: async () => [],
+            getAppSettings: async () => ({globalInstructions: ""}),
+            hasAiProvider: async () => true,
+            extractEscalatedQuestion,
+            streamChatCompletion: async function* ({messages}: any) {
+                expect(messages.at(-1).content).toContain(report)
+                yield {type: "delta", text: ESCALATE_TOKEN}
+            },
+            chatCompletion: async ({log, messages}: any) => {
+                if (log.action !== "Questions.extract") return {content: "0"}
+                input = JSON.parse(messages[1].content)
+                return {content: JSON.stringify({question: "Why does the invoice export stop at row 200 with E317?"})}
+            }
+        })
+        const events = []
+        for await (const ev of generateAnswer({project, session, userMessage})) events.push(ev)
+        expect(input.files).toEqual([{turn: 0, name: "error.txt", text: report}])
+        expect(input.transcript).toContain(userMessage.content)
+        expect(events.at(-1)?.type).toBe("escalated")
     })
 })
 

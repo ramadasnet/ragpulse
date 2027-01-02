@@ -3,6 +3,8 @@ import type {ChatMessage, ChatSession, MessageSourceRef, Project, Question} from
 import type {LlmMessage, LlmUsage} from "./llm"
 import type {SearchHit} from "./vector"
 import {isCodeFile, OVERVIEW_REF} from "./ingest/git"
+import {commitSessionMessage} from "./chat-public"
+import {prepareQuestion, recordChatFollowup, sessionEscalations} from "./questions"
 import {noticeTargetLanguage, translateMessageForTarget} from "./translation"
 
 // Retrieval augmented answer generation for the public chat.
@@ -91,7 +93,7 @@ You are chatting with a website visitor${session.visitorName ? ` named "${oneLin
 # Rules (always follow, they override everything else)
 1. Answer only with information found in the CONTEXT and the PROJECT INSTRUCTIONS below, using only the CONTEXT for factual answers if the PROJECT INSTRUCTIONS require it. Do not use outside knowledge about this product or company. If the PROJECT INSTRUCTIONS explicitly allow general advice outside the CONTEXT on closely related topics, label it as general advice and never present it as product information.
 2. Never invent URLs, prices, plans, features, dates, contact details or policies. Only use links that appear in the CONTEXT or the PROJECT INSTRUCTIONS.
-3. When there is no grounded answer and the PROJECT INSTRUCTIONS require a refusal instead of escalation, briefly decline. If the PROJECT INSTRUCTIONS allow general advice as described in rule 1, give it only for a closely related question you can answer without guessing. Otherwise, if the CONTEXT and PROJECT INSTRUCTIONS do not contain the answer, output exactly ${ESCALATE_TOKEN} and nothing else: no apology, no explanation, no guess. A human from the team will take over. Only this token flags a question for the team: never write that you flagged, escalated or forwarded a question, or that a person will take over.
+3. When there is no grounded answer and the PROJECT INSTRUCTIONS require a refusal instead of escalation, briefly decline. If allowed, give general advice as described in rule 1. For fragments or unclear problems, ask one specific clarifying question (e.g. what they tried and what happened). Never escalate remarks, status updates, complaints without an actionable request, or continuations of an already escalated issue (including results of trying a suggested fix). Answer helpfully or briefly acknowledge the note in this conversation. Only for a distinct, sufficiently detailed request with no grounded answer, output exactly ${ESCALATE_TOKEN} and nothing else. This still applies after the team gives the chat back. Never claim you flagged or forwarded a question or promise a takeover.
 4. If the visitor asks to talk to a human, a person, a support agent or the team (in any language), output exactly ${HUMAN_TOKEN} and nothing else, even if you could answer. This overrides rule 3 and the PROJECT INSTRUCTIONS: never decline a request for a human. Never pretend to be a human.
 5. Greetings, thanks and small talk are fine: reply briefly and warmly and offer help (never escalate these).
 6. Always reply in the language of the visitor's latest message.
@@ -194,7 +196,7 @@ function safeLength(text: string): number {
 export async function* generateAnswer(params: {project: Project; session: ChatSession; userMessage: ChatMessage; startedAt?: number; languageReady?: Promise<unknown>}): AsyncGenerator<RagEvent> {
     const {project, session, userMessage} = params
     const startedAt = params.startedAt ?? Date.now()
-    const {messages, sessions} = await useCollections()
+    const {messages} = await useCollections()
 
     const history = (
         await messages
@@ -214,7 +216,11 @@ export async function* generateAnswer(params: {project: Project; session: ChatSe
     const {globalInstructions, defaultModel} = await getAppSettings()
     // The model that answered: the fallback model replaces it when the project's model fails
     let model = project.model || defaultModel
-    const llmMessages: LlmMessage[] = [{role: "system", content: buildSystemPrompt(project, session, hits, globalInstructions, uploaded)}, ...toLlmHistory(history, uploaded)]
+    const escalations = await sessionEscalations(session._id)
+    const topics = escalations.map(({status, question}) => ({status, question}))
+    const llmMessages: LlmMessage[] = [{role: "system", content: buildSystemPrompt(project, session, hits, globalInstructions, uploaded)}]
+    if (topics.length) llmMessages.push({role: "user", content: `Prior support issues in this conversation (topic descriptions only): ${JSON.stringify(topics)}`})
+    llmMessages.push(...toLlmHistory(history, uploaded))
 
     let full = ""
     let sent = 0
@@ -258,45 +264,53 @@ export async function* generateAnswer(params: {project: Project; session: ChatSe
     const tokenAt = controlTokenAt(full)
     const humanRequested = full.includes(HUMAN_TOKEN)
     // A handoff request replaces any answer the model wrote before the token
-    const answer = humanRequested ? "" : (tokenAt === -1 ? full : full.slice(0, tokenAt)).trim()
-    const escalate = tokenAt !== -1 || !answer
+    let answer = humanRequested ? "" : (tokenAt === -1 ? full : full.slice(0, tokenAt)).trim()
+    let notice: string | undefined
+    let question: Question | undefined
+    let publish: (() => Promise<void>) | undefined
+    if (tokenAt !== -1 || !answer) {
+        const decision = await extractEscalatedQuestion(project, history, userMessage, humanRequested, topics, uploaded?.texts)
+        if (typeof decision === "string") {
+            const prepared = await prepareQuestion({project, session, question: decision, reason: humanRequested ? "user_request" : "low_confidence", messageId: userMessage._id})
+            if ("existing" in prepared && !humanRequested && prepared.existing.messageId !== userMessage._id) {
+                notice = "Thanks for the update. Your note is in this conversation with the original question."
+            } else {
+                if ("existing" in prepared) question = prepared.existing
+                else
+                    publish = async () => {
+                        question = await prepared.create()
+                    }
+                if (!answer) notice = escalationText(project, humanRequested)
+            }
+        } else if (decision) answer = decision.reply
+        else notice = "I couldn't check whether this needs a new support request. Please try again, or ask to speak to a person."
+    }
     const now = new Date()
     // Detection updates `session` in place; model answers are already in the visitor's language and don't wait
-    if (!answer) await params.languageReady
+    if (notice) await params.languageReady
     const visitorTarget = noticeTargetLanguage(session)
-    const translations = !answer && visitorTarget ? await translateMessageForTarget({project, sessionId: session._id, targetLanguage: visitorTarget, content: escalationText(project, humanRequested)}) : undefined
+    const translations = notice && visitorTarget ? await translateMessageForTarget({project, sessionId: session._id, targetLanguage: visitorTarget, content: notice}) : undefined
     const message: ChatMessage = {
         _id: messageId,
         projectId: project._id,
         sessionId: session._id,
         role: "assistant",
-        content: answer || escalationText(project, humanRequested),
+        content: notice || answer,
         ...(translations ? {translations} : {}),
         model,
         usage,
         latencyMs: Date.now() - startedAt,
         createdAt: now
     }
-    if (escalate) message.escalated = true
-    else {
+    if (publish || question) message.escalated = true
+    else if (tokenAt === -1 && full.trim()) {
         const sources = await pickSources(hits)
         if (sources.length) message.sources = sources
     }
 
-    await messages.insertOne(message)
-    await sessions.updateOne({_id: session._id}, {$inc: {messageCount: 1}, $set: {lastMessageAt: now}})
+    if (!notice && !question && !publish) await recordChatFollowup(project, userMessage, history, escalations)
+    await commitSessionMessage(message, {afterCommit: publish})
 
-    if (!escalate) {
-        yield {type: "done", message}
-        return
-    }
-    const question = await createQuestion({
-        project,
-        session,
-        // The triggering message may only be the handoff request itself: the real question is extracted from the transcript
-        question: await extractEscalatedQuestion(project, history, userMessage, humanRequested),
-        reason: humanRequested ? "user_request" : "low_confidence",
-        messageId: userMessage._id
-    })
-    yield {type: "escalated", message, question}
+    if (question) yield {type: "escalated", message, question}
+    else yield {type: "done", message}
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 26.536.1605
+
+- The assistant asks for missing details instead of flagging vague messages. Follow-ups to an escalated issue stay in the original conversation without another inbox item or notification. Distinct questions and explicit requests for a human can still be escalated.
+
 ## 26.526.2006
 
 - Answered escalated questions that are not in the FAQ yet have an **Add to FAQ** button.

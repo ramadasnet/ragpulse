@@ -1,9 +1,11 @@
-import {afterEach, describe, expect, test} from "bun:test"
+import {afterEach, describe, expect, spyOn, test} from "bun:test"
 import type {ChatMessage, ChatSession} from "../shared/types"
 import {escapeHtml, type MailOptions} from "../server/utils/mail"
 import {chatEmailUrl, commitSessionMessage, requireChatSession, resumedChatToken} from "../server/utils/chat-public"
-import {claimHumanHandling, classifyUserSpecific, createQuestion, draftAnswerFromChat, extractEscalatedQuestion, replyToQuestion, sendDueAdminReplyEmails, sendDueAnswerEmails} from "../server/utils/questions"
+import {claimHumanHandling, classifyUserSpecific, createQuestion, draftAnswerFromChat, extractEscalatedQuestion, recordChatFollowup, replyToQuestion, sendDueAdminReplyEmails, sendDueAnswerEmails, sessionEscalations} from "../server/utils/questions"
+import {fakeCollection} from "./fake-collection"
 import {cleanFaqText} from "../server/utils/session-learning"
+import logger from "../server/utils/logger"
 import {ESCALATE_TOKEN, generateAnswer, HUMAN_TOKEN, toLlmHistory} from "../server/utils/rag"
 import {defaultSystemInstructions, systemInstructionTemplate} from "../shared/utils/instructions"
 
@@ -18,6 +20,7 @@ const names = [
     "searchKnowledge",
     "getAppSettings",
     "streamChatCompletion",
+    "notifyProject",
     "extractEscalatedQuestion",
     "chatCompletion",
     "projectModel",
@@ -28,10 +31,10 @@ const names = [
     "getRouterParam",
     "getRequestHeader"
 ] as const
-const original = new Map(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
 const originalAppSecret = process.env.NUXT_APP_SECRET
 // Push notifications of escalations are fire-and-forget and never throw; the per-session reply lock is always free unless a test replaces it
 Object.assign(globalThis, {notifyProject: async () => {}, acquireLock: async () => true, releaseLock: async () => {}})
+const original = new Map(names.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
 
 afterEach(() => {
     for (const name of names) {
@@ -156,7 +159,19 @@ function fakeDb(messages: any[] = []) {
         collections: async () => ({
             questions: {
                 findOne: async (filter: any) => questions.find((q) => q.messageId === filter.messageId && q.status === filter.status) ?? null,
-                find: (filter: any) => ({toArray: async () => questions.filter((q) => q.sessionId === filter.sessionId && q.status === filter.status)}),
+                find: (filter: any) => ({
+                    toArray: async () =>
+                        questions.filter((q) => {
+                            if (q.sessionId !== filter.sessionId) return false
+                            if (filter._id?.$ne !== undefined) {
+                                if (q._id === filter._id.$ne) return false
+                                const since = filter.$or?.[0]?.createdAt?.$gt
+                                return !since || q.createdAt > since || (q.repeatedAt ?? []).some((at: Date) => at > since)
+                            }
+                            if (filter.$or) return !q.deletion && q.reason !== "upload_limit" && (q.status === "open" || (q.status === "answered" && q.answeredAt >= filter.$or[1].answeredAt.$gte))
+                            return q.status === filter.status
+                        })
+                }),
                 findOneAndUpdate: async (filter: any, update: any) => {
                     const q = questions.find((item) => item._id === filter._id && item.status === filter.status)
                     if (!q) return null
@@ -167,16 +182,26 @@ function fakeDb(messages: any[] = []) {
                 insertOne: async (doc: any) => {
                     questions.push(doc)
                 },
-                updateOne: async () => {}
+                updateOne: async (filter: any, update: any) => {
+                    const match = questions.find((q) => q._id === filter._id && q.status === filter.status)
+                    if (match && update.$addToSet?.repeatedAt) match.repeatedAt = [...new Set([...(match.repeatedAt ?? []), update.$addToSet.repeatedAt])]
+                }
             },
             messages: {
+                findOne: async (filter: any) => messages.find((m) => m._id === filter._id) ?? null,
                 // Newest first, like the real query
                 find: () => ({sort: () => ({limit: () => ({toArray: async () => [...messages].reverse()})})}),
                 insertOne: async (doc: any) => {
                     messages.push(doc)
                 }
             },
-            sessions: {updateOne: async (_: unknown, update: any) => (unansweredCount += update.$inc?.unansweredCount ?? 0)}
+            sessions: {
+                findOne: async () => null,
+                updateOne: async (_: unknown, update: any) => {
+                    unansweredCount += update.$inc?.unansweredCount ?? 0
+                    return {matchedCount: 1}
+                }
+            }
         })
     }
 }
@@ -190,6 +215,7 @@ function mockEscalation(db: ReturnType<typeof fakeDb>, extra: Record<string, unk
         escapeHtml: (value: string) => value,
         sendMail: async () => false,
         sendEscalationWebhook: async () => {},
+        notifyProject: async () => {},
         hasAiProvider: async () => false,
         projectModel: async () => "project-model",
         ...extra
@@ -781,7 +807,7 @@ test.each([
         chatCompletion: async ({messages}: any) => {
             expect(messages[0].content).toContain(`question in ${expectedLanguage}.`)
             expect(messages[1].content).toContain(userMessage.content)
-            return {content: extracted}
+            return {content: JSON.stringify({question: extracted})}
         }
     })
     expect(await extractEscalatedQuestion({...project, autoTranslate, defaultLanguage: "en"}, [userMessage], userMessage, false)).toBe(extracted)
@@ -864,8 +890,8 @@ test("a new question after the conversation was given back to the agent is escal
     mockEscalation(db, {
         searchKnowledge: async () => [],
         getAppSettings: async () => ({globalInstructions: ""}),
-        hasAiProvider: async () => false,
-        createQuestion,
+        hasAiProvider: async () => true,
+        chatCompletion: async ({log}: any) => ({content: log.action === "Questions.extract" ? JSON.stringify({question: "Can I run it on AWS for free?"}) : "0"}),
         extractEscalatedQuestion,
         streamChatCompletion: async function* (opts: any) {
             llmMessages = opts.messages
@@ -876,9 +902,150 @@ test("a new question after the conversation was given back to the agent is escal
     db.messages.push(userMessage)
     const events: any[] = []
     for await (const ev of generateAnswer({project, session: {...session, userMessageCount: 2}, userMessage})) events.push(ev)
-    expect(llmMessages.slice(1).map((m) => m.content)).toEqual(["What's the maximum database size?", ESCALATE_TOKEN, "(Support team) For small projects, 512MB max.", "Can I run it on AWS for free?"])
+    expect(llmMessages[1].content).toContain("What's the maximum database size?")
+    expect(llmMessages.slice(2).map((m) => m.content)).toEqual(["What's the maximum database size?", ESCALATE_TOKEN, "(Support team) For small projects, 512MB max.", "Can I run it on AWS for free?"])
     expect(events.at(-1)).toMatchObject({type: "escalated", question: {sessionId: "session", messageId: "m2", status: "open", question: "Can I run it on AWS for free?"}})
     expect(db.questions.map((q) => q.messageId)).toEqual(["m1", "m2"])
+})
+
+describe("automatic escalation triage", () => {
+    const original = "Why is the Cold label missing from the weather description?"
+
+    async function run(content: string, extraction: string | Error, status?: string, token = ESCALATE_TOKEN) {
+        const userMessage = {_id: "latest", sessionId: session._id, role: "user", content, createdAt: new Date()} as ChatMessage
+        const db = fakeDb([userMessage])
+        if (status) db.questions.push({_id: "prior", sessionId: session._id, messageId: "first", status, question: original, createdAt: new Date(Date.now() - 60_000), answeredAt: new Date()})
+        const notifications: string[] = []
+        let input: any
+        mockEscalation(db, {
+            searchKnowledge: async () => [],
+            getAppSettings: async () => ({globalInstructions: ""}),
+            hasAiProvider: async () => true,
+            sendMail: async () => {
+                notifications.push("email")
+                return false
+            },
+            notifyProject: async () => notifications.push("push"),
+            sendEscalationWebhook: async () => notifications.push(db.messages.at(-1)?.escalated ? "webhook" : "premature webhook"),
+            extractEscalatedQuestion,
+            streamChatCompletion: async function* () {
+                yield {type: "delta", text: token}
+            },
+            chatCompletion: async ({log, messages}: any) => {
+                if (log.action !== "Questions.extract") return {content: "0"}
+                input = JSON.parse(messages[1].content)
+                if (extraction instanceof Error) throw extraction
+                return {content: extraction}
+            }
+        })
+        const events = []
+        for await (const ev of generateAnswer({project, session, userMessage})) events.push(ev)
+        return {db, notifications, event: events.at(-1), input}
+    }
+
+    test.each(["degress off", "those dont work", "it's broken", "not working"])("asks for details instead of escalating %s", async (fragment) => {
+        const reply = "What did you try, and what result did you expect?"
+        const {db, event, notifications} = await run(fragment, JSON.stringify({reply}))
+        expect(event).toMatchObject({type: "done", message: {content: reply}})
+        expect(db.messages.at(-1).escalated).toBeUndefined()
+        expect(db.questions).toHaveLength(0)
+        expect(notifications).toEqual([])
+    })
+
+    test.each(["open", "answered"])("a troubleshooting update to an %s issue remains in the conversation", async (status) => {
+        const {db, event, notifications, input} = await run("ok i switch it because it seemed off by 10 degress", JSON.stringify({reply: "Thanks for the update."}), status)
+        expect(input.priorEscalations).toEqual([{question: original, status}])
+        expect(event).toMatchObject({type: "done", message: {content: "Thanks for the update."}})
+        expect(db.messages.at(-1).escalated).toBeUndefined()
+        expect(db.questions).toHaveLength(1)
+        expect(db.unansweredCount).toBe(0)
+        expect(notifications).toEqual([])
+    })
+
+    test("deduplication doesn't flag the message even when extraction proposes another escalation", async () => {
+        const {db, event, notifications} = await run("Why does reprocessing still not add the Cold label?", JSON.stringify({question: original}), "open")
+        expect(event).toMatchObject({type: "done"})
+        expect(db.messages.at(-1).escalated).toBeUndefined()
+        expect(db.questions[0].repeatedAt).toHaveLength(1)
+        expect(notifications).toEqual([])
+    })
+
+    test.each(["", "those dont work", '{"question":"why?","reply":"please clarify"}', new Error("unavailable")])("unconfirmed extraction cannot fall back to a raw fragment", async (extraction) => {
+        const {db, event, notifications} = await run("those dont work", extraction)
+        expect(event).toMatchObject({type: "done", message: {content: "I couldn't check whether this needs a new support request. Please try again, or ask to speak to a person."}})
+        expect(db.questions).toHaveLength(0)
+        expect(notifications).toEqual([])
+    })
+
+    test("an explicit handoff still escalates even if extraction fails", async () => {
+        const {db, event, notifications} = await run("Human please", new Error("unavailable"), undefined, HUMAN_TOKEN)
+        expect(event).toMatchObject({type: "escalated", question: {reason: "user_request", question: "Human please"}})
+        expect(db.messages.at(-1).escalated).toBe(true)
+        expect(notifications.sort()).toEqual(["email", "push", "webhook"])
+    })
+
+    test.each([
+        ["VisitorPrivateText", "invalid response format"],
+        [new Error("VisitorPrivateText"), "provider unavailable"]
+    ] as const)("logs only a bounded diagnostic category on triage failure", async (response, category) => {
+        const warn = spyOn(logger, "warn").mockImplementation(() => logger)
+        try {
+            await run("VisitorPrivateText", response)
+            expect(warn.mock.calls).toEqual([["Questions.extract", "Question extraction failed for session session", category]])
+        } finally {
+            warn.mockRestore()
+        }
+    })
+
+    test.each([ESCALATE_TOKEN, "Thanks for the update."])("attributes a return to the earlier open issue without flagging it again (%s)", async (output) => {
+        const userMessage = {_id: "m3", sessionId: session._id, role: "user", content: "Reprocessing still didn't add the Cold label.", createdAt: new Date()} as ChatMessage
+        const db = fakeDb([userMessage])
+        db.questions.push(...[original, "What is the database limit?"].map((question, i) => ({_id: `q${i}`, sessionId: session._id, status: "open", question})))
+        mockEscalation(db, {
+            searchKnowledge: async () => [],
+            getAppSettings: async () => ({globalInstructions: ""}),
+            hasAiProvider: async () => true,
+            extractEscalatedQuestion,
+            streamChatCompletion: async function* () {
+                yield {type: "delta", text: output}
+            },
+            chatCompletion: async ({log}: any) => ({content: log.action === "Questions.extract" ? JSON.stringify({reply: "Thanks for the update."}) : "1"})
+        })
+        const events = []
+        for await (const ev of generateAnswer({project, session, userMessage})) events.push(ev)
+        expect(events.at(-1)?.type).toBe("done")
+        expect(db.questions).toHaveLength(2)
+        expect(db.questions[0].repeatedAt).toEqual([userMessage.createdAt])
+        expect(db.questions[1].repeatedAt).toBeUndefined()
+    })
+
+    test("triage receives the same uploaded report as the answer model", async () => {
+        const report = "Monthly invoice CSV export stops at row 200 with error E317."
+        const userMessage = {_id: "m1", sessionId: session._id, role: "user", content: "How do I fix the error in the attached report?", attachments: [{uploadId: "u1", name: "error.txt"}], createdAt: new Date()} as ChatMessage
+        const db = fakeDb([userMessage])
+        let input: any
+        mockEscalation(db, {
+            useCollections: async () => ({...(await db.collections()), uploads: {find: () => ({toArray: async () => [{_id: "u1", text: report}]})}}),
+            searchKnowledge: async () => [],
+            getAppSettings: async () => ({globalInstructions: ""}),
+            hasAiProvider: async () => true,
+            extractEscalatedQuestion,
+            streamChatCompletion: async function* ({messages}: any) {
+                expect(messages.at(-1).content).toContain(report)
+                yield {type: "delta", text: ESCALATE_TOKEN}
+            },
+            chatCompletion: async ({log, messages}: any) => {
+                if (log.action !== "Questions.extract") return {content: "0"}
+                input = JSON.parse(messages[1].content)
+                return {content: JSON.stringify({question: "Why does the invoice export stop at row 200 with E317?"})}
+            }
+        })
+        const events = []
+        for await (const ev of generateAnswer({project, session, userMessage})) events.push(ev)
+        expect(input.files).toEqual([{turn: 0, name: "error.txt", text: report}])
+        expect(input.transcript).toContain(userMessage.content)
+        expect(events.at(-1)?.type).toBe("escalated")
+    })
 })
 
 describe("user-specific questions", () => {
@@ -1160,5 +1327,108 @@ test("answer drafts cap the query before a different question takes over and kee
             .slice(150, 250)
             .map((m) => m.content)
             .join("\n\n")
+    })
+})
+
+describe("shadowed follow-up attribution", () => {
+    const base = Date.now() - 4 * 60 * 60_000
+    const at = (minute: number) => new Date(base + minute * 60_000)
+
+    async function setup(seed: {shadow?: Record<string, any>; deletedQuestions?: Array<{id: string; at: Date[]}>; repeatedAt?: Date[]}) {
+        const questions = fakeCollection()
+        const messages = fakeCollection()
+        const sessions = fakeCollection()
+        const projects = fakeCollection()
+        await projects.insertOne({...project})
+        await sessions.insertOne({_id: session._id, projectId: project._id, unansweredCount: 1, ...(seed.deletedQuestions ? {deletedQuestions: seed.deletedQuestions} : {})})
+        const q1 = {
+            _id: "q1",
+            projectId: project._id,
+            sessionId: session._id,
+            messageId: "m1",
+            question: "Export invoices?",
+            reason: "low_confidence",
+            status: "open",
+            createdAt: at(1),
+            updatedAt: at(1),
+            ...(seed.repeatedAt ? {repeatedAt: seed.repeatedAt} : {})
+        }
+        await questions.insertOne(q1)
+        if (seed.shadow) await questions.insertOne(seed.shadow)
+        const history: ChatMessage[] = [
+            {_id: "m1", projectId: project._id, sessionId: session._id, role: "user", content: "Export invoices?", createdAt: at(1)},
+            {_id: "r1", projectId: project._id, sessionId: session._id, role: "agent", content: "Billing -> Export", createdAt: at(2)},
+            {_id: "r2", projectId: project._id, sessionId: session._id, role: "agent", content: "Unrelated shadow reply", createdAt: at(4)},
+            {_id: "m5", projectId: project._id, sessionId: session._id, role: "user", content: "CSV export still gives an empty file.", createdAt: at(5)},
+            {_id: "r3", projectId: project._id, sessionId: session._id, role: "agent", content: "Pick CSV in Export", createdAt: at(6)}
+        ]
+        for (const msg of history) await messages.insertOne(msg)
+        let comparisons = 0
+        Object.assign(globalThis, {
+            useCollections: async () => ({questions, messages, sessions, projects}),
+            hasAiProvider: async () => true,
+            projectModel: async () => "test",
+            getAppSettings: async () => ({decisionModel: "cheap"}),
+            sessionEnded: async () => false,
+            newId: () => "reply-id",
+            chatCompletion: async ({log}: any) => {
+                if (log.action === "Questions.dedupe") {
+                    comparisons++
+                    return {content: "1"}
+                }
+                return {content: "Billing -> Export\n\nPick CSV in Export"}
+            }
+        })
+        return {questions, messages, sessions, followup: history[3]!, history: history.slice(0, 4), getComparisons: () => comparisons}
+    }
+
+    test.each([
+        ["dismissed question", {shadow: {_id: "q2", projectId: project._id, sessionId: session._id, question: "Change plan?", reason: "low_confidence", status: "dismissed", createdAt: at(3), updatedAt: at(3)}}],
+        ["deleted question", {deletedQuestions: [{id: "q2", at: [at(3)]}]}],
+        ["in-flight deleted question", {shadow: {_id: "q2", projectId: project._id, sessionId: session._id, createdAt: at(3), deletion: {wasOpen: true, at: at(4)}}}],
+        ["upload_limit question", {shadow: {_id: "q2", projectId: project._id, sessionId: session._id, question: "Uploaded too many files", reason: "upload_limit", status: "open", createdAt: at(3), updatedAt: at(3)}}],
+        ["older answered question (>60 min)", {shadow: {_id: "q2", projectId: project._id, sessionId: session._id, question: "Change plan?", reason: "low_confidence", status: "answered", createdAt: at(3), answeredAt: at(4), updatedAt: at(4)}}],
+        ["earlier question repeated later", {shadow: {_id: "q2", projectId: project._id, sessionId: session._id, question: "Change plan?", reason: "low_confidence", status: "dismissed", createdAt: at(0), repeatedAt: [at(3)], updatedAt: at(3)}}]
+    ] as const)("records follow-ups for an open question shadowed by a %s", async (_, seed) => {
+        const {questions, followup, history, getComparisons} = await setup(seed)
+        const prior = await sessionEscalations(session._id)
+        expect(prior.map((q) => q._id)).toEqual(["q1"])
+
+        // Before follow-up attribution, the later reply at minute 6 is past the cut-off at minute 3
+        const before = (await questions.findOne({_id: "q1"})) as any
+        Object.assign(globalThis, {hasAiProvider: async () => false})
+        expect(await draftAnswerFromChat(before, project)).toEqual({humanReplies: 1, draft: "Billing -> Export"})
+
+        Object.assign(globalThis, {hasAiProvider: async () => true})
+        await recordChatFollowup(project, followup, history, prior)
+        expect(getComparisons()).toBe(1)
+
+        const after = (await questions.findOne({_id: "q1"})) as any
+        expect(after.repeatedAt).toEqual([followup.createdAt])
+
+        Object.assign(globalThis, {hasAiProvider: async () => false})
+        expect(await draftAnswerFromChat(after, project)).toEqual({humanReplies: 2, draft: "Billing -> Export\n\nPick CSV in Export"})
+
+        // escalationReplyScope also recognizes the unlinked reply at minute 6 as already in chat
+        const reply = await replyToQuestion({questionId: "q1", answer: "Pick CSV in Export", author: {name: "Support", via: "admin"}, addToFaq: false, notifyVisitor: false})
+        expect(reply.alreadyInChat).toBe(true)
+    })
+
+    test.each([
+        ["no other questions", {}],
+        ["an older dismissed question", {shadow: {_id: "q0", projectId: project._id, sessionId: session._id, question: "Old issue?", reason: "low_confidence", status: "dismissed", createdAt: at(0), updatedAt: at(0)}}],
+        ["an older deleted question", {deletedQuestions: [{id: "q0", at: [at(0)]}]}],
+        [
+            "a dismissed question already superseded by repeatedAt",
+            {shadow: {_id: "q2", projectId: project._id, sessionId: session._id, question: "Change plan?", reason: "low_confidence", status: "dismissed", createdAt: at(3), updatedAt: at(3)}, repeatedAt: [at(4)]}
+        ]
+    ] as const)("skips follow-up matching when the sole open question is not shadowed (%s)", async (_, seed) => {
+        const {questions, followup, history, getComparisons} = await setup(seed)
+        const prior = await sessionEscalations(session._id)
+        expect(prior.map((q) => q._id)).toEqual(["q1"])
+
+        await recordChatFollowup(project, followup, history, prior)
+        expect(getComparisons()).toBe(0)
+        expect((await questions.findOne({_id: "q1"}))?.repeatedAt).toEqual(seed.repeatedAt)
     })
 })

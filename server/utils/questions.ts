@@ -1028,6 +1028,7 @@ export async function extractEscalatedQuestion(
         .join("\n\n")
         // Keep the tail: the latest visitor message is what triggered the escalation
         .slice(-24_000)
+    let failure = "provider unavailable"
     try {
         if (!(await hasAiProvider())) return fallback
         const {enabled, defaultLanguage} = await resolveAutoTranslate(project)
@@ -1049,7 +1050,8 @@ export async function extractEscalatedQuestion(
             .replace(/^["'“”]+|["'“”]+$/g, "")
             .trim()
             .slice(0, 4000)
-        if (res.truncated || !text) throw new Error("Incomplete extraction")
+        failure = res.truncated || !text ? "incomplete response" : "invalid response format"
+        if (res.truncated || !text) throw new Error(failure)
         if (humanRequested) return text
         const decision = JSON.parse(text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""))
         if (decision && Object.keys(decision).length === 1) {
@@ -1057,8 +1059,8 @@ export async function extractEscalatedQuestion(
             if (typeof decision.question === "string" && decision.question.trim()) return decision.question.trim()
         }
         throw new Error("Invalid extraction format")
-    } catch (err) {
-        logger.warn("Questions.extract", `Question extraction failed for session ${userMessage.sessionId}`, err)
+    } catch {
+        logger.warn("Questions.extract", `Question extraction failed for session ${userMessage.sessionId}`, failure)
         return fallback
     }
 }

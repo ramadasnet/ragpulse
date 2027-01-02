@@ -1,9 +1,10 @@
-import {afterEach, describe, expect, test} from "bun:test"
+import {afterEach, describe, expect, spyOn, test} from "bun:test"
 import type {ChatMessage, ChatSession} from "../shared/types"
 import {escapeHtml, type MailOptions} from "../server/utils/mail"
 import {chatEmailUrl, commitSessionMessage, requireChatSession, resumedChatToken} from "../server/utils/chat-public"
 import {claimHumanHandling, classifyUserSpecific, createQuestion, draftAnswerFromChat, extractEscalatedQuestion, replyToQuestion, sendDueAdminReplyEmails, sendDueAnswerEmails} from "../server/utils/questions"
 import {cleanFaqText} from "../server/utils/session-learning"
+import logger from "../server/utils/logger"
 import {ESCALATE_TOKEN, generateAnswer, HUMAN_TOKEN, toLlmHistory} from "../server/utils/rag"
 import {defaultSystemInstructions, systemInstructionTemplate} from "../shared/utils/instructions"
 
@@ -973,6 +974,19 @@ describe("automatic escalation triage", () => {
         expect(event).toMatchObject({type: "escalated", question: {reason: "user_request", question: "Human please"}})
         expect(db.messages.at(-1).escalated).toBe(true)
         expect(notifications.sort()).toEqual(["email", "push", "webhook"])
+    })
+
+    test.each([
+        ["VisitorPrivateText", "invalid response format"],
+        [new Error("VisitorPrivateText"), "provider unavailable"]
+    ] as const)("logs only a bounded diagnostic category on triage failure", async (response, category) => {
+        const warn = spyOn(logger, "warn").mockImplementation(() => logger)
+        try {
+            await run("VisitorPrivateText", response)
+            expect(warn.mock.calls).toEqual([["Questions.extract", "Question extraction failed for session session", category]])
+        } finally {
+            warn.mockRestore()
+        }
     })
 
     test.each([ESCALATE_TOKEN, "Thanks for the update."])("attributes a return to the earlier open issue without flagging it again (%s)", async (output) => {

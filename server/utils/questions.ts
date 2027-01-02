@@ -1057,8 +1057,8 @@ export async function extractEscalatedQuestion(
             if (typeof decision.question === "string" && decision.question.trim()) return decision.question.trim()
         }
         throw new Error("Invalid extraction format")
-    } catch {
-        logger.warn("Questions.extract", `Question extraction failed for session ${userMessage.sessionId}`)
+    } catch (err) {
+        logger.warn("Questions.extract", `Question extraction failed for session ${userMessage.sessionId}`, err)
         return fallback
     }
 }
